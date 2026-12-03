@@ -7,6 +7,9 @@ rust-version.workspace = true
 description = "Palworld server supervision, console pipeline, REST client, mods, and backups"
 
 [dependencies]
+# GVAS (Unreal save) parser for .sav facts - oMaN-Rod uesave-rs, pinned.
+uesave = { git = "https://github.com/oMaN-Rod/uesave-rs", rev = "1917a22ab69e9a4045e613d9d7f39a49fe00bd46" }
+
 omnipal-core.workspace = true
 anyhow.workspace = true
 chrono.workspace = true

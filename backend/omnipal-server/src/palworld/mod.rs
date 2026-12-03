@@ -15,6 +15,7 @@ pub mod bans;
 pub mod container_env;
 pub mod engine;
 pub mod flags;
+pub mod gvas;
 pub mod rest;
 pub mod saves;
 pub mod settings;

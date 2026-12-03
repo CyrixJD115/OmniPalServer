@@ -12,21 +12,36 @@
 use serde::Serialize;
 use std::path::Path;
 
+use super::gvas;
+
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct SaveWorld {
     /// The directory name (a GUID-like id minted by the server).
     pub id: String,
     /// The `SaveGames/<n>/` group the world sits in (normally "0").
     pub group: String,
-    /// Best-effort world name from `LevelMeta.sav` (zlib-compressed saves
-    /// only; None when the blob uses Oodle or the name is not found).
+    /// World name parsed from `LevelMeta.sav` (None for Oodle-compressed
+    /// blobs, which need the Oodle SDK, or when the field is absent).
     pub name: Option<String>,
     /// `WorldOption.sav` present — its values override PalWorldSettings.ini.
     pub has_world_option: bool,
     pub player_files: usize,
+    /// Parsed character facts per player file (bounded; Oodle saves and
+    /// unparseable files are skipped).
+    pub players: Vec<PlayerFact>,
     pub backup_bytes: u64,
     pub size_bytes: u64,
     pub modified: f64,
+}
+
+/// One parsed `Players/<guid>.sav` (bounded listing).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct PlayerFact {
+    /// The save file stem (the character's in-save GUID).
+    pub file: String,
+    /// Character name (`NickName`), when the blob was parseable.
+    pub name: Option<String>,
+    pub level: Option<i64>,
 }
 
 /// World ids are the server-minted folder names: 32 hex chars, or the
@@ -65,17 +80,46 @@ pub fn list_worlds(save_games_dir: &Path) -> Vec<SaveWorld> {
                 continue;
             }
             let players_dir = path.join("Players");
-            let player_files = std::fs::read_dir(&players_dir)
-                .map(|entries| {
-                    entries
-                        .flatten()
-                        .filter(|e| {
-                            let n = e.file_name().to_string_lossy().to_lowercase();
-                            n.ends_with(".sav") && !n.ends_with("_dps.sav")
-                        })
-                        .count()
-                })
-                .unwrap_or(0);
+            // Facts per player file: bounded so a huge roster cannot stall
+            // the listing (each parse is a decompress + tree walk).
+            const MAX_PLAYER_PARSE: usize = 64;
+            const MAX_PLAYER_BYTES: usize = 48 * 1024 * 1024;
+            let mut player_files = 0usize;
+            let mut players = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(&players_dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let lower = name.to_lowercase();
+                    if !lower.ends_with(".sav") || lower.ends_with("_dps.sav") {
+                        continue;
+                    }
+                    player_files += 1;
+                    if players.len() >= MAX_PLAYER_PARSE {
+                        continue;
+                    }
+                    let Ok(meta) = entry.metadata() else { continue };
+                    if meta.len() as usize > MAX_PLAYER_BYTES {
+                        continue;
+                    }
+                    if let Ok(bytes) = std::fs::read(entry.path()) {
+                        let facts = gvas::player_facts(&bytes);
+                        if facts.name.is_some() || facts.level.is_some() {
+                            players.push(PlayerFact {
+                                file: name.trim_end_matches(".sav").to_owned(),
+                                name: facts.name,
+                                level: facts.level,
+                            });
+                        }
+                    }
+                }
+            }
+            players.sort_by(|a, b| {
+                a.name
+                    .as_deref()
+                    .unwrap_or(&a.file)
+                    .to_lowercase()
+                    .cmp(&b.name.as_deref().unwrap_or(&b.file).to_lowercase())
+            });
             let size_bytes = dir_size(&path);
             let backup_bytes = std::fs::metadata(path.join("backup"))
                 .ok()
@@ -92,13 +136,20 @@ pub fn list_worlds(save_games_dir: &Path) -> Vec<SaveWorld> {
             let meta_path = path.join("LevelMeta.sav");
             let name = std::fs::read(&meta_path)
                 .ok()
-                .and_then(|bytes| world_name_from_level_meta(&bytes));
+                .and_then(|bytes| {
+                    gvas::facts_from_sav(&bytes).and_then(|f| {
+                        f.string("WorldName")
+                            .map(|s| s.chars().filter(|c| !c.is_control()).collect::<String>())
+                    })
+                })
+                .filter(|s| !s.is_empty());
             out.push(SaveWorld {
                 id,
                 group: group_name.clone(),
                 name,
                 has_world_option: path.join("WorldOption.sav").is_file(),
                 player_files,
+                players,
                 backup_bytes,
                 size_bytes,
                 modified,
@@ -107,43 +158,6 @@ pub fn list_worlds(save_games_dir: &Path) -> Vec<SaveWorld> {
     }
     out.sort_by(|a, b| b.modified.total_cmp(&a.modified));
     out
-}
-
-/// Best-effort world name from `LevelMeta.sav`: zlib (`PlZ`) payloads only —
-/// Oodle (`PlM`) blobs are left unparsed rather than half-read.
-///
-/// GVAS serialises a `StrProperty` as `name\0 StrProperty\0 size:u64 pad:u8
-/// len:u32 bytes`; the world meta's `WorldName` is the only such field, so
-/// the marker is searched directly instead of parsing the whole tree.
-fn world_name_from_level_meta(bytes: &[u8]) -> Option<String> {
-    if bytes.len() < 16 || &bytes[0..3] != b"PlZ" {
-        return None;
-    }
-    let mut decoder = flate2::read::ZlibDecoder::new(&bytes[12..]);
-    let mut data = Vec::new();
-    std::io::Read::read_to_end(&mut decoder, &mut data).ok()?;
-    let marker = b"WorldName\0StrProperty\0";
-    let idx = find(&data, marker)?;
-    let after = &data[idx + marker.len()..];
-    if after.len() < 8 + 1 + 4 {
-        return None;
-    }
-    // size:u64 (ignored), pad:u8, len:u32
-    let len = u32::from_le_bytes(after[9..13].try_into().ok()?) as usize;
-    if len == 0 || len > 4096 || 13 + len > after.len() {
-        return None;
-    }
-    let raw = &after[13..13 + len];
-    let text = std::str::from_utf8(raw).ok()?.trim_end_matches('\0');
-    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
-    (!clean.is_empty()).then_some(clean)
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 /// The world the server loads, from
@@ -230,6 +244,58 @@ mod tests {
     }
 
     #[test]
+    fn zlib_level_meta_and_players_parse_via_gvas() {
+        use crate::palworld::gvas::testing::{props, test_save_blob, zlib_frame};
+        use uesave::{Property, StructValue};
+        // A real GVAS blob built through uesave's own writer.
+        let meta = test_save_blob(props(&[(
+            "SaveData",
+            Property::Struct(StructValue::Struct(props(&[(
+                "WorldName",
+                Property::Str("Pal HQ".into()),
+            )]))),
+        )]));
+        let player = test_save_blob(props(&[(
+            "SaveData",
+            Property::Struct(StructValue::Struct(props(&[
+                ("NickName", Property::Str("Pal Trainer".into())),
+                ("Level", Property::Int(42)),
+            ]))),
+        )]));
+        let dir = tempfile::tempdir().unwrap();
+        let save_games = dir.path().join("SaveGames").join("0");
+        let world = save_games.join("3F8B9C2D1E4A5B6C7D8E9F0A1B2C3D4E");
+        std::fs::create_dir_all(world.join("Players")).unwrap();
+        std::fs::write(world.join("Level.sav"), b"PlM-oodle-not-parsed").unwrap();
+        std::fs::write(world.join("LevelMeta.sav"), zlib_frame(&meta)).unwrap();
+        std::fs::write(
+            world.join("Players/AABBCCDD111122223333444455556677.sav"),
+            zlib_frame(&player),
+        )
+        .unwrap();
+        // An unparseable player file is counted but skipped for facts.
+        std::fs::write(
+            world.join("Players/CCBBCCDD111122223333444455556677.sav"),
+            b"PlM-garbage",
+        )
+        .unwrap();
+        let worlds = list_worlds(&dir.path().join("SaveGames"));
+        assert_eq!(worlds.len(), 1);
+        let w = &worlds[0];
+        assert_eq!(w.name.as_deref(), Some("Pal HQ"));
+        assert_eq!(w.player_files, 2);
+        assert_eq!(w.players.len(), 1);
+        assert_eq!(w.players[0].name.as_deref(), Some("Pal Trainer"));
+        assert_eq!(w.players[0].level, Some(42));
+        // An Oodle-compressed LevelMeta degrades to no name, never a guess.
+        let mut oodle_meta = b"PlM".to_vec();
+        oodle_meta.extend_from_slice(&[0u8; 13]);
+        std::fs::write(world.join("LevelMeta.sav"), oodle_meta).unwrap();
+        let worlds = list_worlds(&dir.path().join("SaveGames"));
+        assert_eq!(worlds[0].name, None);
+    }
+
+    #[test]
     fn active_world_reads_game_user_settings() {
         let dir = tempfile::tempdir().unwrap();
         let cfg = dir.path().join("Config/WindowsServer");
@@ -244,31 +310,5 @@ mod tests {
             active_world(dir.path()).as_deref(),
             Some("3F8B9C2D1E4A5B6C7D8E9F0A1B2C3D4E")
         );
-    }
-
-    #[test]
-    fn zlib_level_meta_yields_the_world_name() {
-        use flate2::Compression;
-        use flate2::write::ZlibEncoder;
-        use std::io::Write;
-        // GVAS StrProperty: name\0 StrProperty\0 size:u64 pad:u8 len:u32 bytes
-        let name = b"Pal HQ";
-        let mut payload = b"GVAS\0SaveData\0WorldName\0StrProperty\0".to_vec();
-        payload.extend_from_slice(&(4 + name.len() as u64 + 1).to_le_bytes());
-        payload.push(0);
-        payload.extend_from_slice(&(name.len() as u32 + 1).to_le_bytes());
-        payload.extend_from_slice(name);
-        payload.push(0);
-        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
-        encoder.write_all(&payload).unwrap();
-        let compressed = encoder.finish().unwrap();
-        let mut blob = b"PlZ".to_vec();
-        blob.push(0x31);
-        blob.extend_from_slice(&[0u8; 8]);
-        blob.extend_from_slice(&compressed);
-        assert_eq!(world_name_from_level_meta(&blob).as_deref(), Some("Pal HQ"));
-        let mut oodle = b"PlM".to_vec();
-        oodle.extend_from_slice(&[0u8; 16]);
-        assert_eq!(world_name_from_level_meta(&oodle), None);
     }
 }
