@@ -7,7 +7,10 @@ use super::capabilities::DeployCapabilities;
 use super::capabilities::probe_capabilities;
 use super::consts::DEFAULT_INSTANCE;
 use super::helpers::container_name;
-use super::ports::{ensure_instance_port, legacy_port, port_bindable, ports_overlap};
+use super::ports::{
+    DEFAULT_GAME_PORT, DEFAULT_QUERY_PORT, ensure_instance_port, legacy_port, port_bindable,
+    ports_overlap,
+};
 use super::types::InstanceRecord;
 use crate::palworld::{engine::EngineIni, settings::WorldSettings};
 use crate::server::Status;
@@ -286,7 +289,13 @@ impl InstanceManager {
         if record.port == 0 {
             record.port = self.next_port().await;
         }
-        if record.palworld.query_port == 0 {
+        if record.palworld.query_port == 0
+            || (record.palworld.query_port == DEFAULT_QUERY_PORT
+                && record.port != DEFAULT_GAME_PORT)
+        {
+            // Unset, or the stock pair carried over onto a moved game port:
+            // derive the query port so a non-default game port never collides
+            // with another instance's 27015.
             record.palworld.query_port = super::ports::query_port_for(record.port);
         }
         let mut instances = self.instances.write().await;

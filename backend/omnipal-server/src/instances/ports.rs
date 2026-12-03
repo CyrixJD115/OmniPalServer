@@ -30,9 +30,12 @@ pub fn query_port_for(game_port: u16) -> u16 {
 pub async fn port_bindable(port: u16) -> bool {
     let addr: SocketAddr = ([0, 0, 0, 0], port).into();
     let v4 = tokio::net::UdpSocket::bind(addr).await.is_ok();
-    // Windows/Mac only need the v4 probe; Linux dual-stack hosts get the v6
-    // probe as a bonus check.
-    let v6 = tokio::net::UdpSocket::bind(("[::]", port)).await.is_ok();
+    // The v6 probe is a bonus check on dual-stack hosts: parse the sockaddr
+    // directly (the "(&str, u16)" form resolves through DNS, which fails on
+    // hosts without working name resolution) and treat an unparseable or
+    // unavailable IPv6 stack as advisory, not blocking.
+    let v6_addr = SocketAddr::new(std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED), port);
+    let v6 = tokio::net::UdpSocket::bind(v6_addr).await.is_ok();
     v4 && v6
 }
 
