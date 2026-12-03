@@ -49,7 +49,7 @@
       {#if action === 'permission'}
         <div class="grid grid-cols-3 gap-2">
           {#each [['visitor', 'Visitor', 'Look only'], ['member', 'Member', 'Default play'], ['operator', 'Operator', 'Commands & cheats']] as [v, label, hint] (v)}
-            <label class="mc-slot p-2 text-xs cursor-pointer {level === v ? 'ring-1 ring-bedrock-400' : ''}">
+            <label class="mc-slot p-2 text-xs cursor-pointer {level === v ? 'ring-1 ring-pal-400' : ''}">
               <input type="radio" name="level" value={v} bind:group={level} class="sr-only" />
               <span class="block text-strong font-semibold">{label}</span>
               <span class="block text-[10px] text-deep-400">{hint}</span>

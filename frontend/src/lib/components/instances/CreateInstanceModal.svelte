@@ -58,7 +58,7 @@
         </select>
         <p class="text-[10px] text-deep-400 mt-1">
           {#if form.deployment === 'native'}Limits below are monitored but NOT enforced for native processes.{/if}
-          {#if form.deployment === 'systemd'}Runs as a systemd user service (omnibedrock-&lt;id&gt;.service): MemoryMax/CPUQuota enforced, survives panel restarts.{/if}
+          {#if form.deployment === 'systemd'}Runs as a systemd user service (omnipal-&lt;id&gt;.service): MemoryMax/CPUQuota enforced, survives panel restarts.{/if}
           {#if form.deployment === 'docker'}--memory/--cpus are enforced by the container runtime; the container runs detached under Docker's unless-stopped restart policy, so it survives panel restarts and reboots (turn the instance's auto-restart off to keep it down).{/if}
         </p>
         {#if form.deployment === 'docker' && hostInfo?.capabilities?.platform === 'macos'}
@@ -77,7 +77,7 @@
           <div class="mt-2 space-y-2 border border-deep-600/40 bg-deep-900/30 p-2">
             <div>
               <label for="ci-image-blank-panel-defaul" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default for the runtime)</label>
-              <input id="ci-image-blank-panel-defaul" bind:value={form.dockerImage} placeholder="omnibedrock-vanilla:latest" class="input w-full text-xs mt-1" />
+              <input id="ci-image-blank-panel-defaul" bind:value={form.dockerImage} placeholder="omnipal-vanilla:latest" class="input w-full text-xs mt-1" />
             </div>
             <div>
               <label for="ci-extra-bind-mounts-one-ho" class="text-[10px] uppercase tracking-wider text-deep-400">Extra bind mounts (one host:container[:opts] per line)</label>

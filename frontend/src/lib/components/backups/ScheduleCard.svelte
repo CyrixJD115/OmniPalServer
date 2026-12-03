@@ -80,7 +80,7 @@
       <div class="flex items-center justify-between">
         <h2 class="card-header !mb-0">Schedule</h2>
         <label class="flex items-center gap-2 text-xs cursor-pointer select-none">
-          <input type="checkbox" bind:checked={cfg.enabled} onchange={touch} disabled={!canEdit} class="accent-bedrock-500" />
+          <input type="checkbox" bind:checked={cfg.enabled} onchange={touch} disabled={!canEdit} class="accent-pal-500" />
           <span class="uppercase tracking-wider font-semibold {cfg.enabled ? 'text-teal-300' : 'text-deep-300'}">{cfg.enabled ? 'Enabled' : 'Disabled'}</span>
         </label>
       </div>
@@ -95,9 +95,9 @@
           <input type="number" min="0" max="3650" bind:value={cfg.trash_days} oninput={touch} disabled={!canEdit} class="input w-full text-xs py-1.5" /></label>
       </div>
       <div class="flex flex-wrap gap-x-5 gap-y-2 text-xs text-deep-300">
-        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" bind:checked={cfg.verify} onchange={touch} disabled={!canEdit} class="accent-bedrock-500" /> Verify each backup</label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" bind:checked={cfg.verify} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Verify each backup</label>
         <label class="flex items-center gap-2 cursor-pointer" title="When the server is stopped and no world file changed since the last backup, skip that world">
-          <input type="checkbox" bind:checked={cfg.skip_if_idle} onchange={touch} disabled={!canEdit} class="accent-bedrock-500" /> Skip unchanged worlds</label>
+          <input type="checkbox" bind:checked={cfg.skip_if_idle} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Skip unchanged worlds</label>
         <label class="flex items-center gap-2">Compression
           <select bind:value={cfg.compression} onchange={touch} disabled={!canEdit} class="input text-xs py-1">
             <option value="deflate">Compressed</option><option value="store">Stored</option>
@@ -107,8 +107,8 @@
         <span class="block text-deep-400 text-xs uppercase tracking-wider mb-2">Worlds <span class="normal-case tracking-normal">(none selected = every world)</span></span>
         <div class="flex flex-wrap gap-2">
           {#each worlds as w (w)}
-            <label class="flex items-center gap-1.5 text-xs cursor-pointer px-2 py-1 mc-slot {cfg.worlds?.includes(w) ? 'ring-1 ring-bedrock-400/60' : ''}">
-              <input type="checkbox" checked={cfg.worlds?.includes(w)} onchange={() => toggleWorld(w)} disabled={!canEdit} class="accent-bedrock-500" /> {w}
+            <label class="flex items-center gap-1.5 text-xs cursor-pointer px-2 py-1 mc-slot {cfg.worlds?.includes(w) ? 'ring-1 ring-pal-400/60' : ''}">
+              <input type="checkbox" checked={cfg.worlds?.includes(w)} onchange={() => toggleWorld(w)} disabled={!canEdit} class="accent-pal-500" /> {w}
             </label>
           {/each}
         </div>

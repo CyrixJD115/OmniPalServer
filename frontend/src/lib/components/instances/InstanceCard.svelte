@@ -38,7 +38,7 @@
         <span class="status-dot {instance.status}"></span>
         <h3 class="text-sm font-bold text-strong truncate">{instance.name}</h3>
         {#if active}
-          <span class="px-1.5 py-0.5 border border-bedrock-500/40 bg-bedrock-500/10 text-bedrock-300 text-[10px] uppercase tracking-wider">active</span>
+          <span class="px-1.5 py-0.5 border border-pal-500/40 bg-pal-500/10 text-pal-300 text-[10px] uppercase tracking-wider">active</span>
         {/if}
       </div>
       <p class="text-[10px] uppercase tracking-wider text-deep-400 mt-1">
@@ -71,7 +71,7 @@
         </span>
       </div>
       <div class="h-1.5 bg-deep-700">
-        <div class="h-full bg-bedrock-500" style="width: {memBar(instance)}%"></div>
+        <div class="h-full bg-pal-500" style="width: {memBar(instance)}%"></div>
       </div>
     </div>
     <div>

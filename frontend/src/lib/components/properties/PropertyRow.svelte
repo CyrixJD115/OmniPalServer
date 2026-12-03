@@ -29,7 +29,7 @@
 
 <div class="grid grid-cols-1 md:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] gap-x-4 gap-y-1 px-3 py-2.5 border-b border-deep-700/20 hover:bg-deep-800/20">
   <div class="min-w-0">
-    <p class="font-mono text-xs text-bedrock-300 break-all">{name}</p>
+    <p class="font-mono text-xs text-pal-300 break-all">{name}</p>
     {#if spec.summary}<p class="text-[11px] text-deep-300 leading-snug">{spec.summary}</p>{/if}
     {#if description}
       <button class="mt-0.5 flex items-center gap-1 text-[10px] text-deep-400 hover:text-deep-200" onclick={() => (open = !open)} aria-expanded={open}>
@@ -44,7 +44,7 @@
     {:else if spec.kind === 'bool'}
       <button role="switch" aria-checked={value === 'true'} aria-label={name}
               onclick={() => onchange(value === 'true' ? 'false' : 'true')}
-              class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors {value === 'true' ? 'bg-bedrock-500' : 'bg-deep-600'}">
+              class="relative inline-flex h-5 w-9 items-center rounded-full transition-colors {value === 'true' ? 'bg-pal-500' : 'bg-deep-600'}">
         <span class="inline-block h-4 w-4 rounded-full bg-white shadow transition-transform {value === 'true' ? 'translate-x-4' : 'translate-x-0.5'}"></span>
       </button>
       <span class="ml-2 text-xs font-mono {value === 'true' ? 'text-teal-300' : 'text-deep-400'}">{value}</span>

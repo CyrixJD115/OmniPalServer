@@ -17,7 +17,7 @@
 <div class="space-y-4">
   <div>
     <h1 class="text-lg font-bold text-strong uppercase tracking-widest flex items-center gap-2">
-      <FolderTree size={18} class="text-bedrock-400" /> Files
+      <FolderTree size={18} class="text-pal-400" /> Files
     </h1>
     <div class="pixel-divider mt-2 w-28"></div>
   </div>

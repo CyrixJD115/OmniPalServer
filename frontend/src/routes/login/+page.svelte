@@ -33,8 +33,8 @@
       setToken(res.token);
       authToken.set(res.token);
       currentUser.set(res.user as any);
-      localStorage.setItem('omb_token', res.token);
-      localStorage.setItem('omb_user', JSON.stringify(res.user));
+      localStorage.setItem('op_token', res.token);
+      localStorage.setItem('op_user', JSON.stringify(res.user));
       addToast('Logged in', 'success');
       goto('/');
     } catch (e: any) {
@@ -45,12 +45,12 @@
 </script>
 
 <div class="min-h-screen bg-deep-950 flex items-center justify-center p-4"
-     style="background-image: radial-gradient(ellipse at 50% 30%, rgb(var(--bedrock-500) / 0.07) 0%, transparent 60%);">
+     style="background-image: radial-gradient(ellipse at 50% 30%, rgb(var(--pal-500) / 0.07) 0%, transparent 60%);">
   <div class="card w-full max-w-sm p-8">
     <div class="flex items-center gap-3 mb-6 pb-4 border-b-2 border-deep-600/40">
       <img src="/favicon.png" alt="" class="w-8 h-8" />
       <div>
-        <h1 class="mc-heading text-strong font-bold text-sm uppercase tracking-widest">OmniBedrock</h1>
+        <h1 class="mc-heading text-strong font-bold text-sm uppercase tracking-widest">OmniPal</h1>
         <p class="text-deep-400 text-xs uppercase tracking-wider">Control Panel</p>
       </div>
     </div>

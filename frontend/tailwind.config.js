@@ -1,5 +1,5 @@
 /**
- * OmniBedrock design system — Tailwind bridge.
+ * OmniPal design system — Tailwind bridge.
  *
  * Every palette below resolves to CSS custom properties defined in src/app.css.
  * That keeps components theme-agnostic: switching accent theme or light/dark
@@ -41,17 +41,17 @@ export default {
           950: rgb('--deep-950'),
         },
         bedrock: {
-          50: rgb('--bedrock-50'),
-          100: rgb('--bedrock-100'),
-          200: rgb('--bedrock-200'),
-          300: rgb('--bedrock-300'),
-          400: rgb('--bedrock-400'),
-          500: rgb('--bedrock-500'),
-          600: rgb('--bedrock-600'),
-          700: rgb('--bedrock-700'),
-          800: rgb('--bedrock-800'),
-          900: rgb('--bedrock-900'),
-          950: rgb('--bedrock-950'),
+          50: rgb('--pal-50'),
+          100: rgb('--pal-100'),
+          200: rgb('--pal-200'),
+          300: rgb('--pal-300'),
+          400: rgb('--pal-400'),
+          500: rgb('--pal-500'),
+          600: rgb('--pal-600'),
+          700: rgb('--pal-700'),
+          800: rgb('--pal-800'),
+          900: rgb('--pal-900'),
+          950: rgb('--pal-950'),
         },
         red: {
           100: rgb('--c-red-100'),
@@ -107,7 +107,7 @@ export default {
         block: '3px 3px 0 0 var(--shadow-block)',
         'block-sm': '2px 2px 0 0 var(--shadow-block)',
         'block-lg': '5px 5px 0 0 var(--shadow-block)',
-        'glow-accent': '0 0 16px rgb(var(--bedrock-500) / 0.25)',
+        'glow-accent': '0 0 16px rgb(var(--pal-500) / 0.25)',
         'inner-glow': 'inset 0 1px 0 rgb(255 255 255 / 0.05)',
       },
       animation: {

@@ -138,7 +138,7 @@
             The broadcaster runs on the same host as the server, so its relay target must be
             <span class="font-mono text-strong">127.0.0.1</span> — a public IP breaks every
             friends-list join (hairpin NAT). Fix it on the
-            <a href="/broadcaster" class="text-bedrock-400 hover:underline">Broadcaster page</a>.
+            <a href="/broadcaster" class="text-pal-400 hover:underline">Broadcaster page</a>.
           </p>
         </div>
       </div>
@@ -163,7 +163,7 @@
     <div class="card">
       <div class="flex items-center justify-between mb-3">
         <span class="text-deep-400 text-xs uppercase tracking-wider">Uptime</span>
-        <Clock size={16} class="text-bedrock-400" />
+        <Clock size={16} class="text-pal-400" />
       </div>
       <p class="text-xl font-bold text-strong font-mono">
         {$serverStatus.uptime > 0 ? formatUptime($serverStatus.uptime) : '--:--:--'}
@@ -184,11 +184,11 @@
     <div class="card">
       <div class="flex items-center justify-between mb-3">
         <span class="text-deep-400 text-xs uppercase tracking-wider">Memory</span>
-        <Activity size={16} class="text-bedrock-400" />
+        <Activity size={16} class="text-pal-400" />
       </div>
       <p class="text-xl font-bold text-strong font-mono">{$metrics?.memory_mb ? $metrics.memory_mb.toFixed(0) + ' MB' : '--'}</p>
       <div class="mt-2 h-2 mc-slot overflow-hidden">
-        <div class="h-full bg-bedrock-500 transition-all duration-500" style="width: {Math.min($metrics?.memory_percent ?? 0, 100)}%"></div>
+        <div class="h-full bg-pal-500 transition-all duration-500" style="width: {Math.min($metrics?.memory_percent ?? 0, 100)}%"></div>
       </div>
     </div>
   </div>
@@ -199,19 +199,19 @@
   <div class="card">
     <h2 class="card-header">Quick Actions</h2>
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      <a href="/console" class="flex items-center gap-3 p-3 border border-deep-600/30 hover:border-bedrock-500/30 bg-deep-900/50 hover:bg-deep-800 transition-all">
-        <Terminal size={18} class="text-bedrock-400" />
+      <a href="/console" class="flex items-center gap-3 p-3 border border-deep-600/30 hover:border-pal-500/30 bg-deep-900/50 hover:bg-deep-800 transition-all">
+        <Terminal size={18} class="text-pal-400" />
         <span class="text-xs uppercase tracking-wider font-semibold">Console</span>
       </a>
-      <a href="/backups" class="flex items-center gap-3 p-3 border border-deep-600/30 hover:border-bedrock-500/30 bg-deep-900/50 hover:bg-deep-800 transition-all">
+      <a href="/backups" class="flex items-center gap-3 p-3 border border-deep-600/30 hover:border-pal-500/30 bg-deep-900/50 hover:bg-deep-800 transition-all">
         <HardDrive size={18} class="text-teal-400" />
         <span class="text-xs uppercase tracking-wider font-semibold">Backups</span>
       </a>
-      <a href="/players" class="flex items-center gap-3 p-3 border border-deep-600/30 hover:border-bedrock-500/30 bg-deep-900/50 hover:bg-deep-800 transition-all">
-        <Users size={18} class="text-bedrock-400" />
+      <a href="/players" class="flex items-center gap-3 p-3 border border-deep-600/30 hover:border-pal-500/30 bg-deep-900/50 hover:bg-deep-800 transition-all">
+        <Users size={18} class="text-pal-400" />
         <span class="text-xs uppercase tracking-wider font-semibold">Players</span>
       </a>
-      <a href="/worlds" class="flex items-center gap-3 p-3 border border-deep-600/30 hover:border-bedrock-500/30 bg-deep-900/50 hover:bg-deep-800 transition-all">
+      <a href="/worlds" class="flex items-center gap-3 p-3 border border-deep-600/30 hover:border-pal-500/30 bg-deep-900/50 hover:bg-deep-800 transition-all">
         <Globe size={18} class="text-teal-400" />
         <span class="text-xs uppercase tracking-wider font-semibold">Worlds</span>
       </a>

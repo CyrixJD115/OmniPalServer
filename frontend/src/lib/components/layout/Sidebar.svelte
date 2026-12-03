@@ -65,7 +65,7 @@
   function navClass(href: string): string {
     const active = currentPath === href;
     const base = 'flex items-center gap-3 px-3 py-2.5 text-sm font-medium uppercase tracking-wider transition-all duration-150 border-l-2';
-    if (active) return `${base} bg-bedrock-500/15 border-bedrock-400 text-bedrock-300`;
+    if (active) return `${base} bg-pal-500/15 border-pal-400 text-pal-300`;
     return `${base} border-transparent text-deep-300 hover:bg-deep-700/60 hover:border-deep-500 hover:text-deep-100`;
   }
 
@@ -82,8 +82,8 @@
   <div class="flex items-center justify-between p-4 border-b-2 border-deep-700/60">
     {#if sidebarOpen}
       <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-4 h-4 shrink-0 bg-bedrock-500 shadow-glow-accent"></div>
-        <span class="mc-heading font-bold text-strong text-sm uppercase tracking-widest truncate">OmniBedrock</span>
+        <div class="w-4 h-4 shrink-0 bg-pal-500 shadow-glow-accent"></div>
+        <span class="mc-heading font-bold text-strong text-sm uppercase tracking-widest truncate">OmniPal</span>
       </div>
     {/if}
     <button onclick={() => sidebarOpen = !sidebarOpen}
@@ -96,7 +96,7 @@
   <!-- User info -->
   {#if sidebarOpen && $currentUser}
     <div class="px-4 py-3 border-b border-deep-700/40 flex items-center gap-2.5">
-      <UserCircle size={18} class="text-bedrock-400 shrink-0" />
+      <UserCircle size={18} class="text-pal-400 shrink-0" />
       <div class="min-w-0">
         <p class="text-xs font-medium text-strong truncate">{$currentUser.display_name}</p>
         <p class="text-[10px] uppercase tracking-wider text-deep-400">{$currentUser.role}</p>
@@ -129,7 +129,7 @@
         </div>
       {/if}
       <button onclick={() => goto('/instances')}
-              class="mt-2 w-full text-left text-[10px] uppercase tracking-wider text-bedrock-400 hover:text-bedrock-300 transition-colors px-1 flex items-center gap-1">
+              class="mt-2 w-full text-left text-[10px] uppercase tracking-wider text-pal-400 hover:text-pal-300 transition-colors px-1 flex items-center gap-1">
         <Layers size={10} /> Manage instances
       </button>
     </div>
@@ -171,7 +171,7 @@
     {/if}
     <div class="flex items-center {sidebarOpen ? 'gap-2' : 'justify-center'}">
       <button onclick={cycleMode} title={modeTitle} aria-label={modeTitle}
-              class="flex items-center {sidebarOpen ? 'gap-3 px-3 py-2 flex-1' : 'p-2'} text-xs uppercase tracking-wider text-deep-400 hover:text-bedrock-300 hover:bg-deep-700/60 transition-colors border-l-2 border-transparent hover:border-bedrock-500/50 rounded-none">
+              class="flex items-center {sidebarOpen ? 'gap-3 px-3 py-2 flex-1' : 'p-2'} text-xs uppercase tracking-wider text-deep-400 hover:text-pal-300 hover:bg-deep-700/60 transition-colors border-l-2 border-transparent hover:border-pal-500/50 rounded-none">
         {#key $themeMode}
           <ModeIcon size={14} class="shrink-0" />
         {/key}

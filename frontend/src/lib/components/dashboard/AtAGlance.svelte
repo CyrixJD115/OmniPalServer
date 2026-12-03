@@ -67,15 +67,15 @@
 
 <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
   {#if can('PLAYERS_VIEW')}
-    <a href="/players" class="card !p-4 hover:border-bedrock-500/40 transition-colors block">
-      <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Players online</span><Users size={15} class="text-bedrock-400" /></div>
+    <a href="/players" class="card !p-4 hover:border-pal-500/40 transition-colors block">
+      <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Players online</span><Users size={15} class="text-pal-400" /></div>
       <p class="mt-2 text-xl font-bold font-mono text-strong">{players ? players.online.length : '–'}{#if players?.max}<span class="text-deep-400 text-sm"> / {players.max}</span>{/if}</p>
       <p class="text-[11px] text-deep-400 truncate">{players?.online.length ? players.online.join(', ') : $serverStatus.status === 'running' ? 'Nobody online' : 'Server stopped'}</p>
     </a>
   {/if}
   {#if can('BACKUPS_VIEW')}
-    <a href="/backups" class="card !p-4 hover:border-bedrock-500/40 transition-colors block">
-      <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Last backup</span><HardDrive size={15} class="text-bedrock-400" /></div>
+    <a href="/backups" class="card !p-4 hover:border-pal-500/40 transition-colors block">
+      <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Last backup</span><HardDrive size={15} class="text-pal-400" /></div>
       <p class="mt-2 text-xl font-bold text-strong {backup && !backup.at ? 'text-yellow-300' : ''}">{backup ? (backup.at ? ago(backup.at) : 'Never') : '–'}</p>
       <p class="text-[11px] text-deep-400 truncate">
         {#if backup?.verified === false}<span class="text-red-300">failed verification · </span>{:else if backup?.verified}<span class="text-teal-300">verified · </span>{/if}
@@ -84,7 +84,7 @@
     </a>
   {/if}
   {#if can('ADDONS_VIEW')}
-    <a href="/addons" class="card !p-4 hover:border-bedrock-500/40 transition-colors block {health?.critical ? 'border-l-4 border-l-red-400' : ''}">
+    <a href="/addons" class="card !p-4 hover:border-pal-500/40 transition-colors block {health?.critical ? 'border-l-4 border-l-red-400' : ''}">
       <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Pack health</span>
         {#if health && (health.bad || health.critical)}<ShieldAlert size={15} class="text-red-400" />{:else}<ShieldCheck size={15} class="text-teal-400" />{/if}</div>
       <p class="mt-2 text-xl font-bold text-strong">{health ? (health.bad ? `${health.bad} pack${health.bad === 1 ? '' : 's'} failing` : 'Healthy') : '–'}</p>
@@ -92,7 +92,7 @@
     </a>
   {/if}
   <div class="card !p-4">
-    <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Version</span><Tag size={15} class="text-bedrock-400" /></div>
+    <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Version</span><Tag size={15} class="text-pal-400" /></div>
     <p class="mt-2 text-sm font-bold font-mono text-strong truncate">{version ?? 'unknown'}</p>
     <p class="text-[11px] text-deep-400"><a href="/settings#server" class="hover:text-deep-200">Change version →</a></p>
   </div>

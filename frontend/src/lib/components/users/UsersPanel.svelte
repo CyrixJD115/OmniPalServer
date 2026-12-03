@@ -157,7 +157,7 @@
               {#if canEdit || canDelete}
                 <td class="py-1.5 px-3 text-right">
                   {#if canEdit}
-                    <button onclick={() => openEdit(u)} class="btn-ghost p-1 text-bedrock-400" title="Edit"><UserCog size={12} /></button>
+                    <button onclick={() => openEdit(u)} class="btn-ghost p-1 text-pal-400" title="Edit"><UserCog size={12} /></button>
                   {/if}
                   {#if canDelete}
                     <button onclick={() => deleting = u.username} class="btn-ghost p-1 text-red-400" title="Delete"><ShieldOff size={12} /></button>
@@ -199,7 +199,7 @@
                      style={form.roles.has(r.name)
                        ? `color:${hexColor(r.color)}; border-color:${hexColor(r.color)}88; background:${hexColor(r.color)}1a`
                        : 'color:var(--deep-300); border-color:rgb(var(--deep-600) / 0.5)'}>
-                <input type="checkbox" class="accent-bedrock-500 w-3 h-3" checked={form.roles.has(r.name)}
+                <input type="checkbox" class="accent-pal-500 w-3 h-3" checked={form.roles.has(r.name)}
                        onchange={() => form.roles = toggleRole(form.roles, r.name)} />
                 {r.display_name}
               </label>
@@ -232,7 +232,7 @@
                      style={editForm.roles.has(r.name)
                        ? `color:${hexColor(r.color)}; border-color:${hexColor(r.color)}88; background:${hexColor(r.color)}1a`
                        : 'color:var(--deep-300); border-color:rgb(var(--deep-600) / 0.5)'}>
-                <input type="checkbox" class="accent-bedrock-500 w-3 h-3" checked={editForm.roles.has(r.name)}
+                <input type="checkbox" class="accent-pal-500 w-3 h-3" checked={editForm.roles.has(r.name)}
                        onchange={() => editForm.roles = toggleRole(editForm.roles, r.name)} />
                 {r.display_name}
               </label>

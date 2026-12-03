@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /* ============================================================================
-   OmniBedrock design tokens
+   OmniPal design tokens
    ----------------------------------------------------------------------------
    All values live on <html> as RGB channel triplets so Tailwind's opacity
    modifiers keep working. Selectors, in override order (later wins at equal
@@ -71,61 +71,61 @@
   --c-indigo-400: 129 140 248;
 
   /* -- accent · cyan (default) · dark ---------------------------------- */
-  --bedrock-50: 236 254 255; --bedrock-100: 207 250 254; --bedrock-200: 165 243 252;
-  --bedrock-300: 103 232 249; --bedrock-400: 34 211 238; --bedrock-500: 6 182 212;
-  --bedrock-600: 8 145 178; --bedrock-700: 14 116 144; --bedrock-800: 21 94 117;
-  --bedrock-900: 22 78 99; --bedrock-950: 8 51 68;
+  --pal-50: 236 254 255; --pal-100: 207 250 254; --pal-200: 165 243 252;
+  --pal-300: 103 232 249; --pal-400: 34 211 238; --pal-500: 6 182 212;
+  --pal-600: 8 145 178; --pal-700: 14 116 144; --pal-800: 21 94 117;
+  --pal-900: 22 78 99; --pal-950: 8 51 68;
 }
 
 /* -- accent ramps · dark variants ---------------------------------------- */
 :root[data-theme='cyan'] {
-  --bedrock-50: 236 254 255; --bedrock-100: 207 250 254; --bedrock-200: 165 243 252;
-  --bedrock-300: 103 232 249; --bedrock-400: 34 211 238; --bedrock-500: 6 182 212;
-  --bedrock-600: 8 145 178; --bedrock-700: 14 116 144; --bedrock-800: 21 94 117;
-  --bedrock-900: 22 78 99; --bedrock-950: 8 51 68;
+  --pal-50: 236 254 255; --pal-100: 207 250 254; --pal-200: 165 243 252;
+  --pal-300: 103 232 249; --pal-400: 34 211 238; --pal-500: 6 182 212;
+  --pal-600: 8 145 178; --pal-700: 14 116 144; --pal-800: 21 94 117;
+  --pal-900: 22 78 99; --pal-950: 8 51 68;
 }
 :root[data-theme='blue'] {
-  --bedrock-50: 239 246 255; --bedrock-100: 219 234 254; --bedrock-200: 191 219 254;
-  --bedrock-300: 147 197 253; --bedrock-400: 96 165 250; --bedrock-500: 59 130 246;
-  --bedrock-600: 37 99 235; --bedrock-700: 29 78 216; --bedrock-800: 30 64 175;
-  --bedrock-900: 30 58 138; --bedrock-950: 23 37 84;
+  --pal-50: 239 246 255; --pal-100: 219 234 254; --pal-200: 191 219 254;
+  --pal-300: 147 197 253; --pal-400: 96 165 250; --pal-500: 59 130 246;
+  --pal-600: 37 99 235; --pal-700: 29 78 216; --pal-800: 30 64 175;
+  --pal-900: 30 58 138; --pal-950: 23 37 84;
 }
 :root[data-theme='purple'] {
-  --bedrock-50: 245 243 255; --bedrock-100: 237 233 254; --bedrock-200: 221 214 254;
-  --bedrock-300: 196 181 253; --bedrock-400: 167 139 250; --bedrock-500: 139 92 246;
-  --bedrock-600: 124 58 237; --bedrock-700: 109 40 217; --bedrock-800: 91 33 182;
-  --bedrock-900: 76 29 149; --bedrock-950: 46 16 101;
+  --pal-50: 245 243 255; --pal-100: 237 233 254; --pal-200: 221 214 254;
+  --pal-300: 196 181 253; --pal-400: 167 139 250; --pal-500: 139 92 246;
+  --pal-600: 124 58 237; --pal-700: 109 40 217; --pal-800: 91 33 182;
+  --pal-900: 76 29 149; --pal-950: 46 16 101;
 }
 :root[data-theme='red'] {
-  --bedrock-50: 254 242 242; --bedrock-100: 254 226 226; --bedrock-200: 254 202 202;
-  --bedrock-300: 252 165 165; --bedrock-400: 248 113 113; --bedrock-500: 239 68 68;
-  --bedrock-600: 220 38 38; --bedrock-700: 185 28 28; --bedrock-800: 153 27 27;
-  --bedrock-900: 127 29 29; --bedrock-950: 69 10 10;
+  --pal-50: 254 242 242; --pal-100: 254 226 226; --pal-200: 254 202 202;
+  --pal-300: 252 165 165; --pal-400: 248 113 113; --pal-500: 239 68 68;
+  --pal-600: 220 38 38; --pal-700: 185 28 28; --pal-800: 153 27 27;
+  --pal-900: 127 29 29; --pal-950: 69 10 10;
 }
 :root[data-theme='orange'] {
-  --bedrock-50: 255 247 237; --bedrock-100: 255 237 213; --bedrock-200: 254 215 170;
-  --bedrock-300: 253 186 116; --bedrock-400: 251 146 60; --bedrock-500: 249 115 22;
-  --bedrock-600: 234 88 12; --bedrock-700: 194 65 12; --bedrock-800: 154 52 18;
-  --bedrock-900: 124 45 18; --bedrock-950: 67 20 7;
+  --pal-50: 255 247 237; --pal-100: 255 237 213; --pal-200: 254 215 170;
+  --pal-300: 253 186 116; --pal-400: 251 146 60; --pal-500: 249 115 22;
+  --pal-600: 234 88 12; --pal-700: 194 65 12; --pal-800: 154 52 18;
+  --pal-900: 124 45 18; --pal-950: 67 20 7;
 }
 :root[data-theme='pink'] {
-  --bedrock-50: 253 242 248; --bedrock-100: 252 231 243; --bedrock-200: 251 207 232;
-  --bedrock-300: 249 168 212; --bedrock-400: 244 114 182; --bedrock-500: 236 72 153;
-  --bedrock-600: 219 39 119; --bedrock-700: 190 24 93; --bedrock-800: 157 23 77;
-  --bedrock-900: 131 24 67; --bedrock-950: 80 7 36;
+  --pal-50: 253 242 248; --pal-100: 252 231 243; --pal-200: 251 207 232;
+  --pal-300: 249 168 212; --pal-400: 244 114 182; --pal-500: 236 72 153;
+  --pal-600: 219 39 119; --pal-700: 190 24 93; --pal-800: 157 23 77;
+  --pal-900: 131 24 67; --pal-950: 80 7 36;
 }
 :root[data-theme='teal'] {
-  --bedrock-50: 240 253 250; --bedrock-100: 204 251 241; --bedrock-200: 153 246 228;
-  --bedrock-300: 94 234 212; --bedrock-400: 45 212 191; --bedrock-500: 20 184 166;
-  --bedrock-600: 13 148 136; --bedrock-700: 15 118 110; --bedrock-800: 17 94 89;
-  --bedrock-900: 19 78 74; --bedrock-950: 4 47 46;
+  --pal-50: 240 253 250; --pal-100: 204 251 241; --pal-200: 153 246 228;
+  --pal-300: 94 234 212; --pal-400: 45 212 191; --pal-500: 20 184 166;
+  --pal-600: 13 148 136; --pal-700: 15 118 110; --pal-800: 17 94 89;
+  --pal-900: 19 78 74; --pal-950: 4 47 46;
 }
 /* Minecraft: Bedrock-green accent + earthy deepslate surfaces (dark). */
 :root[data-theme='minecraft'] {
-  --bedrock-50: 240 253 244; --bedrock-100: 199 240 208; --bedrock-200: 148 220 163;
-  --bedrock-300: 103 197 124; --bedrock-400: 74 167 62; --bedrock-500: 60 133 39;
-  --bedrock-600: 47 106 31; --bedrock-700: 38 86 25; --bedrock-800: 29 66 19;
-  --bedrock-900: 22 51 14; --bedrock-950: 13 30 8;
+  --pal-50: 240 253 244; --pal-100: 199 240 208; --pal-200: 148 220 163;
+  --pal-300: 103 197 124; --pal-400: 74 167 62; --pal-500: 60 133 39;
+  --pal-600: 47 106 31; --pal-700: 38 86 25; --pal-800: 29 66 19;
+  --pal-900: 22 51 14; --pal-950: 13 30 8;
 
   --deep-50: 237 240 227; --deep-100: 212 220 198; --deep-200: 180 192 162;
   --deep-300: 147 163 126; --deep-400: 113 131 92; --deep-500: 74 88 57;
@@ -180,117 +180,117 @@
 
 /* -- accent ramps · light variants (text shades deepen for contrast) ----- */
 :root[data-theme='cyan'][data-mode='light'] {
-  --bedrock-200: 103 232 249; --bedrock-300: 14 116 144; --bedrock-400: 14 116 144;
-  --bedrock-500: 6 182 212; --bedrock-600: 8 145 178; --bedrock-700: 14 116 144;
+  --pal-200: 103 232 249; --pal-300: 14 116 144; --pal-400: 14 116 144;
+  --pal-500: 6 182 212; --pal-600: 8 145 178; --pal-700: 14 116 144;
 }
 :root[data-theme='blue'][data-mode='light'] {
-  --bedrock-200: 147 197 253; --bedrock-300: 37 99 235; --bedrock-400: 37 99 235;
-  --bedrock-500: 59 130 246; --bedrock-600: 37 99 235; --bedrock-700: 29 78 216;
+  --pal-200: 147 197 253; --pal-300: 37 99 235; --pal-400: 37 99 235;
+  --pal-500: 59 130 246; --pal-600: 37 99 235; --pal-700: 29 78 216;
 }
 :root[data-theme='purple'][data-mode='light'] {
-  --bedrock-200: 221 214 254; --bedrock-300: 124 58 237; --bedrock-400: 109 40 217;
-  --bedrock-500: 139 92 246; --bedrock-600: 109 40 217; --bedrock-700: 91 33 182;
+  --pal-200: 221 214 254; --pal-300: 124 58 237; --pal-400: 109 40 217;
+  --pal-500: 139 92 246; --pal-600: 109 40 217; --pal-700: 91 33 182;
 }
 :root[data-theme='red'][data-mode='light'] {
-  --bedrock-200: 254 202 202; --bedrock-300: 185 28 28; --bedrock-400: 185 28 28;
-  --bedrock-500: 220 38 38; --bedrock-600: 185 28 28; --bedrock-700: 153 27 27;
+  --pal-200: 254 202 202; --pal-300: 185 28 28; --pal-400: 185 28 28;
+  --pal-500: 220 38 38; --pal-600: 185 28 28; --pal-700: 153 27 27;
 }
 :root[data-theme='orange'][data-mode='light'] {
-  --bedrock-200: 254 215 170; --bedrock-300: 194 65 12; --bedrock-400: 194 65 12;
-  --bedrock-500: 234 88 12; --bedrock-600: 194 65 12; --bedrock-700: 154 52 18;
+  --pal-200: 254 215 170; --pal-300: 194 65 12; --pal-400: 194 65 12;
+  --pal-500: 234 88 12; --pal-600: 194 65 12; --pal-700: 154 52 18;
 }
 :root[data-theme='pink'][data-mode='light'] {
-  --bedrock-200: 251 207 232; --bedrock-300: 190 24 93; --bedrock-400: 190 24 93;
-  --bedrock-500: 219 39 119; --bedrock-600: 190 24 93; --bedrock-700: 157 23 77;
+  --pal-200: 251 207 232; --pal-300: 190 24 93; --pal-400: 190 24 93;
+  --pal-500: 219 39 119; --pal-600: 190 24 93; --pal-700: 157 23 77;
 }
 :root[data-theme='teal'][data-mode='light'] {
-  --bedrock-200: 153 246 228; --bedrock-300: 13 148 136; --bedrock-400: 13 148 136;
-  --bedrock-500: 13 148 136; --bedrock-600: 15 118 110; --bedrock-700: 17 94 89;
+  --pal-200: 153 246 228; --pal-300: 13 148 136; --pal-400: 13 148 136;
+  --pal-500: 13 148 136; --pal-600: 15 118 110; --pal-700: 17 94 89;
 }
 :root[data-theme='emerald'] {
-  --bedrock-50: 236 253 245; --bedrock-100: 209 250 229; --bedrock-200: 167 243 208;
-  --bedrock-300: 110 231 183; --bedrock-400: 52 211 153; --bedrock-500: 16 185 129;
-  --bedrock-600: 5 150 105; --bedrock-700: 4 120 87; --bedrock-800: 6 95 70;
-  --bedrock-900: 4 78 56; --bedrock-950: 2 44 34;
+  --pal-50: 236 253 245; --pal-100: 209 250 229; --pal-200: 167 243 208;
+  --pal-300: 110 231 183; --pal-400: 52 211 153; --pal-500: 16 185 129;
+  --pal-600: 5 150 105; --pal-700: 4 120 87; --pal-800: 6 95 70;
+  --pal-900: 4 78 56; --pal-950: 2 44 34;
 }
 :root[data-theme='lime'] {
-  --bedrock-50: 247 254 231; --bedrock-100: 236 252 203; --bedrock-200: 217 249 157;
-  --bedrock-300: 190 242 100; --bedrock-400: 163 230 53; --bedrock-500: 132 204 22;
-  --bedrock-600: 101 163 13; --bedrock-700: 77 124 15; --bedrock-800: 63 98 18;
-  --bedrock-900: 41 66 16; --bedrock-950: 26 46 5;
+  --pal-50: 247 254 231; --pal-100: 236 252 203; --pal-200: 217 249 157;
+  --pal-300: 190 242 100; --pal-400: 163 230 53; --pal-500: 132 204 22;
+  --pal-600: 101 163 13; --pal-700: 77 124 15; --pal-800: 63 98 18;
+  --pal-900: 41 66 16; --pal-950: 26 46 5;
 }
 :root[data-theme='amber'] {
-  --bedrock-50: 255 251 235; --bedrock-100: 254 243 199; --bedrock-200: 253 230 138;
-  --bedrock-300: 252 211 77; --bedrock-400: 251 191 36; --bedrock-500: 245 158 11;
-  --bedrock-600: 217 119 6; --bedrock-700: 180 83 9; --bedrock-800: 146 64 14;
-  --bedrock-900: 120 53 15; --bedrock-950: 69 26 3;
+  --pal-50: 255 251 235; --pal-100: 254 243 199; --pal-200: 253 230 138;
+  --pal-300: 252 211 77; --pal-400: 251 191 36; --pal-500: 245 158 11;
+  --pal-600: 217 119 6; --pal-700: 180 83 9; --pal-800: 146 64 14;
+  --pal-900: 120 53 15; --pal-950: 69 26 3;
 }
 :root[data-theme='rose'] {
-  --bedrock-50: 255 241 242; --bedrock-100: 255 228 230; --bedrock-200: 254 205 211;
-  --bedrock-300: 253 164 175; --bedrock-400: 251 113 133; --bedrock-500: 244 63 94;
-  --bedrock-600: 225 29 72; --bedrock-700: 190 18 60; --bedrock-800: 159 18 57;
-  --bedrock-900: 136 19 55; --bedrock-950: 76 5 25;
+  --pal-50: 255 241 242; --pal-100: 255 228 230; --pal-200: 254 205 211;
+  --pal-300: 253 164 175; --pal-400: 251 113 133; --pal-500: 244 63 94;
+  --pal-600: 225 29 72; --pal-700: 190 18 60; --pal-800: 159 18 57;
+  --pal-900: 136 19 55; --pal-950: 76 5 25;
 }
 :root[data-theme='fuchsia'] {
-  --bedrock-50: 253 244 255; --bedrock-100: 250 232 255; --bedrock-200: 245 208 254;
-  --bedrock-300: 240 171 252; --bedrock-400: 232 121 249; --bedrock-500: 217 70 239;
-  --bedrock-600: 192 38 211; --bedrock-700: 162 28 175; --bedrock-800: 134 25 143;
-  --bedrock-900: 112 26 117; --bedrock-950: 74 4 78;
+  --pal-50: 253 244 255; --pal-100: 250 232 255; --pal-200: 245 208 254;
+  --pal-300: 240 171 252; --pal-400: 232 121 249; --pal-500: 217 70 239;
+  --pal-600: 192 38 211; --pal-700: 162 28 175; --pal-800: 134 25 143;
+  --pal-900: 112 26 117; --pal-950: 74 4 78;
 }
 :root[data-theme='sky'] {
-  --bedrock-50: 240 249 255; --bedrock-100: 224 242 254; --bedrock-200: 186 230 253;
-  --bedrock-300: 125 211 252; --bedrock-400: 56 189 248; --bedrock-500: 14 165 233;
-  --bedrock-600: 2 132 199; --bedrock-700: 3 105 161; --bedrock-800: 7 89 133;
-  --bedrock-900: 12 74 110; --bedrock-950: 8 47 73;
+  --pal-50: 240 249 255; --pal-100: 224 242 254; --pal-200: 186 230 253;
+  --pal-300: 125 211 252; --pal-400: 56 189 248; --pal-500: 14 165 233;
+  --pal-600: 2 132 199; --pal-700: 3 105 161; --pal-800: 7 89 133;
+  --pal-900: 12 74 110; --pal-950: 8 47 73;
 }
 :root[data-theme='indigo'] {
-  --bedrock-50: 238 242 255; --bedrock-100: 224 231 255; --bedrock-200: 199 210 254;
-  --bedrock-300: 165 180 252; --bedrock-400: 129 140 248; --bedrock-500: 99 102 241;
-  --bedrock-600: 79 70 229; --bedrock-700: 67 56 202; --bedrock-800: 55 48 163;
-  --bedrock-900: 49 46 129; --bedrock-950: 30 27 75;
+  --pal-50: 238 242 255; --pal-100: 224 231 255; --pal-200: 199 210 254;
+  --pal-300: 165 180 252; --pal-400: 129 140 248; --pal-500: 99 102 241;
+  --pal-600: 79 70 229; --pal-700: 67 56 202; --pal-800: 55 48 163;
+  --pal-900: 49 46 129; --pal-950: 30 27 75;
 }
 :root[data-theme='slate'] {
-  --bedrock-50: 248 250 252; --bedrock-100: 241 245 249; --bedrock-200: 226 232 240;
-  --bedrock-300: 203 213 225; --bedrock-400: 148 163 184; --bedrock-500: 100 116 139;
-  --bedrock-600: 71 85 105; --bedrock-700: 51 65 85; --bedrock-800: 30 41 59;
-  --bedrock-900: 15 23 42; --bedrock-950: 2 6 23;
+  --pal-50: 248 250 252; --pal-100: 241 245 249; --pal-200: 226 232 240;
+  --pal-300: 203 213 225; --pal-400: 148 163 184; --pal-500: 100 116 139;
+  --pal-600: 71 85 105; --pal-700: 51 65 85; --pal-800: 30 41 59;
+  --pal-900: 15 23 42; --pal-950: 2 6 23;
 }
 :root[data-theme='emerald'][data-mode='light'] {
-  --bedrock-200: 167 243 208; --bedrock-300: 4 120 87; --bedrock-400: 5 150 105;
-  --bedrock-500: 16 185 129; --bedrock-600: 5 150 105; --bedrock-700: 4 120 87;
+  --pal-200: 167 243 208; --pal-300: 4 120 87; --pal-400: 5 150 105;
+  --pal-500: 16 185 129; --pal-600: 5 150 105; --pal-700: 4 120 87;
 }
 :root[data-theme='lime'][data-mode='light'] {
-  --bedrock-200: 217 249 157; --bedrock-300: 77 124 15; --bedrock-400: 101 163 13;
-  --bedrock-500: 132 204 22; --bedrock-600: 101 163 13; --bedrock-700: 77 124 15;
+  --pal-200: 217 249 157; --pal-300: 77 124 15; --pal-400: 101 163 13;
+  --pal-500: 132 204 22; --pal-600: 101 163 13; --pal-700: 77 124 15;
 }
 :root[data-theme='amber'][data-mode='light'] {
-  --bedrock-200: 253 230 138; --bedrock-300: 180 83 9; --bedrock-400: 217 119 6;
-  --bedrock-500: 245 158 11; --bedrock-600: 217 119 6; --bedrock-700: 180 83 9;
+  --pal-200: 253 230 138; --pal-300: 180 83 9; --pal-400: 217 119 6;
+  --pal-500: 245 158 11; --pal-600: 217 119 6; --pal-700: 180 83 9;
 }
 :root[data-theme='rose'][data-mode='light'] {
-  --bedrock-200: 254 205 211; --bedrock-300: 190 18 60; --bedrock-400: 225 29 72;
-  --bedrock-500: 244 63 94; --bedrock-600: 225 29 72; --bedrock-700: 190 18 60;
+  --pal-200: 254 205 211; --pal-300: 190 18 60; --pal-400: 225 29 72;
+  --pal-500: 244 63 94; --pal-600: 225 29 72; --pal-700: 190 18 60;
 }
 :root[data-theme='fuchsia'][data-mode='light'] {
-  --bedrock-200: 245 208 254; --bedrock-300: 162 28 175; --bedrock-400: 192 38 211;
-  --bedrock-500: 217 70 239; --bedrock-600: 192 38 211; --bedrock-700: 162 28 175;
+  --pal-200: 245 208 254; --pal-300: 162 28 175; --pal-400: 192 38 211;
+  --pal-500: 217 70 239; --pal-600: 192 38 211; --pal-700: 162 28 175;
 }
 :root[data-theme='sky'][data-mode='light'] {
-  --bedrock-200: 186 230 253; --bedrock-300: 3 105 161; --bedrock-400: 2 132 199;
-  --bedrock-500: 14 165 233; --bedrock-600: 2 132 199; --bedrock-700: 3 105 161;
+  --pal-200: 186 230 253; --pal-300: 3 105 161; --pal-400: 2 132 199;
+  --pal-500: 14 165 233; --pal-600: 2 132 199; --pal-700: 3 105 161;
 }
 :root[data-theme='indigo'][data-mode='light'] {
-  --bedrock-200: 199 210 254; --bedrock-300: 67 56 202; --bedrock-400: 79 70 229;
-  --bedrock-500: 99 102 241; --bedrock-600: 79 70 229; --bedrock-700: 67 56 202;
+  --pal-200: 199 210 254; --pal-300: 67 56 202; --pal-400: 79 70 229;
+  --pal-500: 99 102 241; --pal-600: 79 70 229; --pal-700: 67 56 202;
 }
 :root[data-theme='slate'][data-mode='light'] {
-  --bedrock-200: 226 232 240; --bedrock-300: 51 65 85; --bedrock-400: 71 85 105;
-  --bedrock-500: 100 116 139; --bedrock-600: 71 85 105; --bedrock-700: 51 65 85;
+  --pal-200: 226 232 240; --pal-300: 51 65 85; --pal-400: 71 85 105;
+  --pal-500: 100 116 139; --pal-600: 71 85 105; --pal-700: 51 65 85;
 }
 /* Minecraft light: Bedrock-green accent + warm stone surfaces. */
 :root[data-theme='minecraft'][data-mode='light'] {
-  --bedrock-200: 148 220 163; --bedrock-300: 44 106 28; --bedrock-400: 47 106 31;
-  --bedrock-500: 60 133 39; --bedrock-600: 47 106 31; --bedrock-700: 38 86 25;
+  --pal-200: 148 220 163; --pal-300: 44 106 28; --pal-400: 47 106 31;
+  --pal-500: 60 133 39; --pal-600: 47 106 31; --pal-700: 38 86 25;
 
   --deep-50: 28 33 20;
   --deep-100: 44 51 35;
@@ -331,7 +331,7 @@
     /* Faint accent glow + a barely-there block grid: our Minecraft nod
        without hurting readability. */
     background-image:
-      radial-gradient(ellipse at 50% 0%, rgb(var(--bedrock-500) / var(--glow-alpha)) 0%, transparent 60%),
+      radial-gradient(ellipse at 50% 0%, rgb(var(--pal-500) / var(--glow-alpha)) 0%, transparent 60%),
       linear-gradient(rgb(var(--grid-line) / var(--grid-alpha)) 1px, transparent 1px),
       linear-gradient(90deg, rgb(var(--grid-line) / var(--grid-alpha)) 1px, transparent 1px);
     background-size: 100% 100%, 24px 24px, 24px 24px;
@@ -340,12 +340,12 @@
   }
 
   ::selection {
-    @apply bg-bedrock-500/30;
+    @apply bg-pal-500/30;
   }
 
   /* Comfortable focus for keyboard users on anything interactive. */
   :focus-visible {
-    outline: 2px solid rgb(var(--bedrock-400));
+    outline: 2px solid rgb(var(--pal-400));
     outline-offset: 2px;
   }
 
@@ -374,13 +374,13 @@
     height: 6px;
     transform: scale(0);
     transition: transform 80ms steps(2);
-    background: rgb(var(--bedrock-300));
+    background: rgb(var(--pal-300));
     box-shadow: 1px 1px 0 rgb(0 0 0 / 0.35);
   }
   input[type='checkbox']:checked,
   input[type='radio']:checked {
-    background: rgb(var(--bedrock-600));
-    border-color: rgb(var(--bedrock-400));
+    background: rgb(var(--pal-600));
+    border-color: rgb(var(--pal-400));
   }
   input[type='checkbox']:checked::before,
   input[type='radio']:checked::before {
@@ -471,10 +471,10 @@
 
   .btn-primary {
     @apply btn;
-    background: rgb(var(--bedrock-600));
-    border: 2px solid rgb(var(--bedrock-700) / 0.6);
+    background: rgb(var(--pal-600));
+    border: 2px solid rgb(var(--pal-700) / 0.6);
   }
-  .btn-primary:hover:not(:disabled) { background: rgb(var(--bedrock-500)); }
+  .btn-primary:hover:not(:disabled) { background: rgb(var(--pal-500)); }
 
   .btn-secondary {
     @apply btn;
@@ -524,10 +524,10 @@
   .input::placeholder { color: rgb(var(--deep-400)); }
   .input:focus {
     outline: none;
-    border-color: rgb(var(--bedrock-500));
+    border-color: rgb(var(--pal-500));
     box-shadow:
       inset 2px 2px 0 rgb(0 0 0 / 0.18),
-      0 0 0 2px rgb(var(--bedrock-500) / 0.25);
+      0 0 0 2px rgb(var(--pal-500) / 0.25);
   }
   .input:disabled { opacity: 0.5; cursor: not-allowed; }
   select.input option { background: rgb(var(--deep-900)); color: rgb(var(--deep-50)); }
@@ -557,9 +557,9 @@
   }
   .badge-info {
     @apply badge;
-    background: rgb(var(--bedrock-500) / 0.15);
-    color: rgb(var(--bedrock-300));
-    border: 1px solid rgb(var(--bedrock-500) / 0.3);
+    background: rgb(var(--pal-500) / 0.15);
+    color: rgb(var(--pal-300));
+    border: 1px solid rgb(var(--pal-500) / 0.3);
   }
 
   .mc-border {
@@ -611,8 +611,8 @@
     height: 2px;
     background: repeating-linear-gradient(
       90deg,
-      rgb(var(--bedrock-500) / 0.8) 0px,
-      rgb(var(--bedrock-500) / 0.8) 4px,
+      rgb(var(--pal-500) / 0.8) 0px,
+      rgb(var(--pal-500) / 0.8) 4px,
       transparent 4px,
       transparent 8px
     );

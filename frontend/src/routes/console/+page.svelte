@@ -24,9 +24,9 @@
   }
 
   let tab = $state<'console' | 'errors'>(
-    loadSetting('omb_console_tab', 'console' as string) === 'errors' ? 'errors' : 'console'
+    loadSetting('op_console_tab', 'console' as string) === 'errors' ? 'errors' : 'console'
   );
-  $effect(() => { saveSetting('omb_console_tab', tab); });
+  $effect(() => { saveSetting('op_console_tab', tab); });
 
   async function send(cmd: string) {
     try {
@@ -129,7 +129,7 @@
     {#each tabs as t (t.id)}
       <button role="tab" aria-selected={tab === t.id} onclick={() => (tab = t.id)}
               class="text-xs px-4 py-2 uppercase tracking-wider font-semibold transition rounded-t flex items-center gap-1.5
-                     {tab === t.id ? 'bg-deep-800/60 text-strong border-b-2 border-bedrock-500' : 'text-deep-400 hover:text-deep-200'}">
+                     {tab === t.id ? 'bg-deep-800/60 text-strong border-b-2 border-pal-500' : 'text-deep-400 hover:text-deep-200'}">
         <t.icon size={12} class={t.id === 'errors' && errorCount > 0 ? 'text-red-400' : ''} />
         {t.label}
         {#if t.count !== null}<span class="font-normal {errorCount > 0 ? 'text-red-400' : 'text-deep-400'}">({t.count})</span>{/if}

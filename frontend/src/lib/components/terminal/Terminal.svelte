@@ -41,7 +41,7 @@
 
   // Intentionally captured once: a terminal instance never changes identity.
   // svelte-ignore state_referenced_locally
-  const storeKey = `omb_term_${heightKey || title}`;
+  const storeKey = `op_term_${heightKey || title}`;
 
   // ─── toolbar state (all persisted) ─────────────────────────────────────────
   let filterText = $state(loadSetting(`${storeKey}_filter`, ''));
@@ -225,7 +225,7 @@
   }
 
   const btnClass = 'flex items-center justify-center w-7 h-7 rounded text-deep-400 hover:text-strong hover:bg-deep-700/50 transition-colors text-[11px] font-mono shrink-0';
-  const btnActive = 'text-bedrock-400 bg-deep-700/50';
+  const btnActive = 'text-pal-400 bg-deep-700/50';
 </script>
 
 <div class="terminal-surface relative border-2 border-deep-600/50 overflow-hidden rounded-sm">
@@ -287,7 +287,7 @@
         <button onclick={onclear} class="{btnClass}" title="Clear view (backend history keeps flowing)"><Trash2 size={12} /></button>
       {/if}
       <label class="flex items-center gap-1 text-[10px] uppercase tracking-wider text-deep-400 cursor-pointer select-none ml-1">
-        <input type="checkbox" bind:checked={autoScroll} class="accent-bedrock-500" />
+        <input type="checkbox" bind:checked={autoScroll} class="accent-pal-500" />
         Scroll
       </label>
     </div>
@@ -327,7 +327,7 @@
     {#if (!stick && lines.length > 0) || newCount > 0}
       <button onclick={jumpToLatest}
               class="absolute bottom-4 right-4 z-10 flex items-center gap-1.5 px-3 py-1.5 text-[11px] uppercase tracking-wider
-                     bg-deep-900/95 border-2 border-bedrock-500/60 text-bedrock-300 hover:text-strong hover:border-bedrock-400 shadow-block transition-colors">
+                     bg-deep-900/95 border-2 border-pal-500/60 text-pal-300 hover:text-strong hover:border-pal-400 shadow-block transition-colors">
         <ArrowDown size={12} />
         {newCount > 0 ? `Jump to latest (+${newCount})` : 'Jump to latest'}
       </button>
@@ -337,7 +337,7 @@
       role="separator"
       aria-orientation="horizontal"
       aria-label="Resize terminal"
-      class="absolute bottom-0 left-0 right-0 h-1.5 cursor-ns-resize hover:bg-bedrock-500/40 transition-colors {dragging ? 'bg-bedrock-500/60' : ''}"
+      class="absolute bottom-0 left-0 right-0 h-1.5 cursor-ns-resize hover:bg-pal-500/40 transition-colors {dragging ? 'bg-pal-500/60' : ''}"
       onpointerdown={onResizeStart}
     ></div>
   </div>
@@ -374,9 +374,9 @@
     font-size: 10px;
     font-family: 'JetBrains Mono', 'VT323', monospace;
     border-radius: 2px;
-    color: rgb(var(--bedrock-300));
-    background: rgb(var(--bedrock-500) / 0.12);
-    border: 1px solid rgb(var(--bedrock-500) / 0.35);
+    color: rgb(var(--pal-300));
+    background: rgb(var(--pal-500) / 0.12);
+    border: 1px solid rgb(var(--pal-500) / 0.35);
   }
   :global(.console-match-active) {
     background: rgb(var(--term-info) / 0.15);

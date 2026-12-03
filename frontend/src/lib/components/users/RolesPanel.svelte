@@ -207,7 +207,7 @@
             <div class="flex items-center gap-0.5 shrink-0">
               <button onclick={() => move(r, 1)} disabled={sorted.indexOf(r) === 0} class="btn-ghost !p-1.5" title="Move up"><ChevronUp size={13} /></button>
               <button onclick={() => move(r, -1)} disabled={sorted.indexOf(r) === sorted.length - 1} class="btn-ghost !p-1.5" title="Move down"><ChevronDown size={13} /></button>
-              <button onclick={() => openEdit(r)} class="btn-ghost !p-1.5 text-bedrock-400" title="Edit"><Pencil size={12} /></button>
+              <button onclick={() => openEdit(r)} class="btn-ghost !p-1.5 text-pal-400" title="Edit"><Pencil size={12} /></button>
               <button onclick={() => openDuplicate(r)} class="btn-ghost !p-1.5" title="Duplicate"><Copy size={12} /></button>
               {#if !r.builtin}
                 <button onclick={() => deleting = r} class="btn-ghost !p-1.5 text-red-400" title="Delete"><Trash2 size={12} /></button>
@@ -271,7 +271,7 @@
         <div class="flex items-center justify-between border border-deep-600/40 bg-deep-900/40 px-3 py-2">
           <span class="text-xs text-deep-300">Default role for new users</span>
           <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" class="accent-bedrock-500 w-4 h-4" checked={editing.is_default}
+            <input type="checkbox" class="accent-pal-500 w-4 h-4" checked={editing.is_default}
                    onchange={(e) => editing!.is_default = e.currentTarget.checked} />
             <span class="text-xs">{editing.is_default ? 'Default' : 'Not default'}</span>
           </label>
@@ -294,7 +294,7 @@
                       const allOn = perms.every((p) => editing!.permissions.has(p));
                       setGroup(perms, !allOn);
                     }}
-                    class="text-[10px] uppercase tracking-wider text-bedrock-300 hover:text-bedrock-200">
+                    class="text-[10px] uppercase tracking-wider text-pal-300 hover:text-pal-200">
                     toggle all
                   </button>
                 </div>
@@ -302,9 +302,9 @@
                   {#each group.perms as pm (pm.perm)}
                     <button onclick={() => toggle(pm.perm)} role="checkbox" aria-checked={editing.permissions.has(pm.perm)}
                             class={"flex items-start gap-2 text-left px-2 py-1.5 transition-colors " + (editing.permissions.has(pm.perm)
-                              ? 'bg-bedrock-500/10 border border-bedrock-500/40'
+                              ? 'bg-pal-500/10 border border-pal-500/40'
                               : 'border border-transparent hover:bg-deep-700/40')}>
-                      <span class="mt-0.5 w-3.5 h-3.5 shrink-0 border flex items-center justify-center {editing.permissions.has(pm.perm) ? 'bg-bedrock-500 border-bedrock-400' : 'border-deep-500'}">
+                      <span class="mt-0.5 w-3.5 h-3.5 shrink-0 border flex items-center justify-center {editing.permissions.has(pm.perm) ? 'bg-pal-500 border-pal-400' : 'border-deep-500'}">
                         {#if editing.permissions.has(pm.perm)}<Check size={11} class="text-white" />{/if}
                       </span>
                       <span class="min-w-0">

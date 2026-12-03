@@ -87,8 +87,8 @@
       </div>
     </div>
     <div class="flex flex-wrap gap-x-5 gap-y-2 text-xs text-deep-300">
-      <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" bind:checked={verify} class="accent-bedrock-500" /> Verify after writing</label>
-      <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" bind:checked={dryRun} class="accent-bedrock-500" /> Dry run (hooks only, no archive)</label>
+      <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" bind:checked={verify} class="accent-pal-500" /> Verify after writing</label>
+      <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" bind:checked={dryRun} class="accent-pal-500" /> Dry run (hooks only, no archive)</label>
     </div>
     <p class="flex items-start gap-2 text-[11px] text-deep-400 leading-relaxed">
       {#if running}

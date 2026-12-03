@@ -65,12 +65,12 @@
     <button
       onclick={() => { activeTab = 'before'; addingTo = 'before'; }}
       class="text-xs px-3 py-1 rounded uppercase tracking-wider font-semibold transition
-             {activeTab === 'before' ? 'bg-bedrock-600 text-white' : 'text-deep-300 hover:text-deep-100 bg-deep-800/60'}"
+             {activeTab === 'before' ? 'bg-pal-600 text-white' : 'text-deep-300 hover:text-deep-100 bg-deep-800/60'}"
     >Before</button>
     <button
       onclick={() => { activeTab = 'after'; addingTo = 'after'; }}
       class="text-xs px-3 py-1 rounded uppercase tracking-wider font-semibold transition
-             {activeTab === 'after' ? 'bg-bedrock-600 text-white' : 'text-deep-300 hover:text-deep-100 bg-deep-800/60'}"
+             {activeTab === 'after' ? 'bg-pal-600 text-white' : 'text-deep-300 hover:text-deep-100 bg-deep-800/60'}"
     >After</button>
   </div>
 
@@ -96,7 +96,7 @@
     {/each}
   </div>
 
-  <button onclick={addEntry} class="btn-ghost text-xs px-3 py-1 rounded uppercase tracking-wider border border-deep-600/30 text-bedrock-400 hover:bg-bedrock-500/10">
+  <button onclick={addEntry} class="btn-ghost text-xs px-3 py-1 rounded uppercase tracking-wider border border-deep-600/30 text-pal-400 hover:bg-pal-500/10">
     + Add Entry
   </button>
 </div>

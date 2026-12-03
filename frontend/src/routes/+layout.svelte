@@ -64,8 +64,8 @@
   themeUnsub = initTheme();
 
   function logout() {
-    localStorage.removeItem('omb_token');
-    localStorage.removeItem('omb_user');
+    localStorage.removeItem('op_token');
+    localStorage.removeItem('op_user');
     setToken('');
     instances.set([]);
     connectedInstances = '';
@@ -105,8 +105,8 @@
     // instance listing used to run unauthenticated here, 401, and its failure
     // handler reset the persisted instance scope to 'default' — clobbering
     // the user's selection on every page reload.
-    const savedToken = typeof localStorage !== 'undefined' ? localStorage.getItem('omb_token') || '' : '';
-    const savedUser = typeof localStorage !== 'undefined' ? localStorage.getItem('omb_user') || '' : '';
+    const savedToken = typeof localStorage !== 'undefined' ? localStorage.getItem('op_token') || '' : '';
+    const savedUser = typeof localStorage !== 'undefined' ? localStorage.getItem('op_user') || '' : '';
     if (savedToken) {
       setToken(savedToken);
       authToken.set(savedToken);
@@ -133,7 +133,7 @@
         try {
           const user = await api.getMe();
           currentUser.set(user as any);
-          localStorage.setItem('omb_user', JSON.stringify(user));
+          localStorage.setItem('op_user', JSON.stringify(user));
           finish();
           return;
         } catch {
@@ -146,7 +146,7 @@
       try {
         const user = await api.getMe();
         currentUser.set(user as any);
-        localStorage.setItem('omb_user', JSON.stringify(user));
+        localStorage.setItem('op_user', JSON.stringify(user));
         finish();
         if ($page.url.pathname === '/login') goto('/');
         return;
@@ -221,7 +221,7 @@
 
 {#if checkingAuth}
   <div class="min-h-screen bg-deep-950 flex items-center justify-center">
-    <div class="w-5 h-5 bg-bedrock-500 animate-pulse shadow-glow-accent"></div>
+    <div class="w-5 h-5 bg-pal-500 animate-pulse shadow-glow-accent"></div>
   </div>
 {:else if isLoginPage}
   {@render children()}
@@ -245,13 +245,13 @@
            onmousedown={(e) => e.stopPropagation()}>
         <h2 class="mc-heading text-sm font-bold uppercase tracking-widest mb-4">Keyboard Shortcuts</h2>
         <div class="space-y-2 text-xs">
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-bedrock-400">?</kbd> — Help</span><span class="text-deep-400">Toggle this overlay</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-bedrock-400">Ctrl+1</kbd> — Dashboard</span><span class="text-deep-400">Go to Dashboard</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-bedrock-400">Ctrl+2</kbd> — Console</span><span class="text-deep-400">Go to Console</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-bedrock-400">Ctrl+3</kbd> — Properties</span><span class="text-deep-400">Go to Properties</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-bedrock-400">Ctrl+4</kbd> — Backups</span><span class="text-deep-400">Go to Backups</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-bedrock-400">Ctrl+5</kbd> — Players</span><span class="text-deep-400">Go to Players</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-bedrock-400">Ctrl+6</kbd> — Performance</span><span class="text-deep-400">Go to Performance</span></div>
+          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">?</kbd> — Help</span><span class="text-deep-400">Toggle this overlay</span></div>
+          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+1</kbd> — Dashboard</span><span class="text-deep-400">Go to Dashboard</span></div>
+          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+2</kbd> — Console</span><span class="text-deep-400">Go to Console</span></div>
+          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+3</kbd> — Properties</span><span class="text-deep-400">Go to Properties</span></div>
+          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+4</kbd> — Backups</span><span class="text-deep-400">Go to Backups</span></div>
+          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+5</kbd> — Players</span><span class="text-deep-400">Go to Players</span></div>
+          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+6</kbd> — Performance</span><span class="text-deep-400">Go to Performance</span></div>
         </div>
         <p class="text-[10px] text-deep-400 mt-4 text-center uppercase tracking-wider">Press ? or click anywhere to close</p>
       </div>

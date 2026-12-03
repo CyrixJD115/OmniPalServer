@@ -1,0 +1,606 @@
+//! UE4SS mod management for the Windows Palworld server that psp runs under
+//! GE-Proton.
+//!
+//! Layout (inside the game container, mounted from the instance dir):
+//!
+//! ```text
+//! Mods/                 ← instance `mods/`  → /palworld/Pal/Binaries/Win64/Mods
+//! ├── mods.txt          one `ModName : 1` (enabled) or `ModName : 0` line
+//! │                     per mod; `;` comments a line out entirely
+//! ├── <LuaMod>/scripts/main.lua
+//! ├── BPModLoaderMod/…
+//! ├── savefile-mod/…
+//! └── shared/UEHelpers/…   (libraries — never listed as mods)
+//! LogicMods/            ← instance `logicmods/` → .pak Blueprint mods
+//! nativemods/           ← instance `nativemods/` → DLLs synced into Win64/
+//! ```
+//!
+//! The `mods.txt` grammar is verified against UE4SS's parser
+//! (`UE4SSProgram.cpp`): lines containing `;` are skipped, whitespace is
+//! stripped, and a mod starts only when the segment after the last `:` is
+//! `1`. A bare mod name is DISABLED, not enabled.
+
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::path::Path;
+use zip::ZipArchive;
+use anyhow::Context as _;
+
+/// UE4SS release version psp-palworld-server pins and tests against. UE4SS
+/// v4+ moves `UE4SS.dll` into an `ue4ss/` subfolder, which psp's installer
+/// does not expect — do not bump this without updating the vendored scripts.
+pub const DEFAULT_UE4SS_VERSION: &str = "3.0.1";
+
+/// Folders inside `Mods/` that are part of UE4SS itself, not user mods.
+const RESERVED: &[&str] = &["shared", "Mods", "."];
+
+/// One UE4SS mod folder.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct Ue4ssMod {
+    pub name: String,
+    /// Present with `: 1` in mods.txt.
+    pub enabled: bool,
+    /// Listed in mods.txt at all (a folder missing from the file is disabled
+    /// and gets a line appended on enable).
+    pub listed: bool,
+    pub has_scripts: bool,
+    /// Has an `enabled.txt` (the no-load-order alternative).
+    pub has_enabled_txt: bool,
+    pub size_bytes: u64,
+    pub modified: f64,
+    /// Position in mods.txt (`None` when unlisted).
+    pub order: Option<usize>,
+}
+
+/// Parse `mods.txt` → ordered (name, enabled) pairs, comments dropped.
+pub fn parse_mods_txt(text: &str) -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for raw in text.lines() {
+        // UE4SS skips any line containing ';'.
+        if raw.contains(';') {
+            continue;
+        }
+        let stripped: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+        if stripped.chars().count() <= 4 {
+            continue;
+        }
+        match stripped.rsplit_once(':') {
+            Some((name, state)) => {
+                if name.is_empty() {
+                    continue;
+                }
+                out.push((name.to_owned(), state.starts_with('1')));
+            }
+            None => out.push((stripped, false)),
+        }
+    }
+    out
+}
+
+/// Render mods.txt preserving original comment lines: `entries` are the
+/// mod lines, `comments` the verbatim lines to keep (in file order).
+pub fn render_mods_txt(entries: &[(String, bool)], comments: &[String]) -> String {
+    // Interleave: the caller provides comments already positioned; we simply
+    // emit them first, then the mod lines, matching UE4SS's flat parse.
+    let mut out = String::new();
+    for c in comments {
+        out.push_str(c);
+        out.push('\n');
+    }
+    for (name, enabled) in entries {
+        out.push_str(&format!("{name} : {}\n", if *enabled { 1 } else { 0 }));
+    }
+    out
+}
+
+/// Read mods.txt at `mods_dir`; a missing file yields an empty list.
+pub fn read_mods_txt(mods_dir: &Path) -> Vec<(String, bool)> {
+    std::fs::read_to_string(mods_dir.join("mods.txt"))
+        .map(|t| parse_mods_txt(&t))
+        .unwrap_or_default()
+}
+
+/// The comment lines of mods.txt (kept so rewrites do not erase guidance
+/// like "Built-in keybinds, do not move up!").
+fn read_mods_txt_comments(mods_dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(mods_dir.join("mods.txt"))
+        .map(|t| {
+            t.lines()
+                .filter(|l| l.contains(';') || l.trim().is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Write mods.txt back, preserving comments.
+pub async fn write_mods_txt(mods_dir: &Path, entries: &[(String, bool)]) -> anyhow::Result<()> {
+    let comments = read_mods_txt_comments(mods_dir);
+    let mut text = render_mods_txt(entries, &comments);
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    omnipal_core::files::atomic_write_shared(&mods_dir.join("mods.txt"), text.as_bytes())
+        .await
+        .map_err(|e| anyhow::anyhow!("write mods.txt: {e:#}"))
+}
+
+fn dir_size(dir: &Path) -> u64 {
+    walkdir::WalkDir::new(dir)
+        .follow_links(false)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file())
+        .filter_map(|e| e.metadata().ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+/// Every UE4SS mod: the union of mods.txt entries and mod-looking folders.
+pub fn list_mods(mods_dir: &Path) -> Vec<Ue4ssMod> {
+    let listed = read_mods_txt(mods_dir);
+    let mut names: Vec<String> = listed.iter().map(|(n, _)| n.clone()).collect();
+    if let Ok(entries) = std::fs::read_dir(mods_dir) {
+        for entry in entries.flatten() {
+            if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (order, name) in names.into_iter().enumerate() {
+        let listed_entry = listed.iter().position(|(n, _)| n == &name);
+        let enabled = listed_entry
+            .and_then(|i| listed.get(i))
+            .map(|(_, e)| *e)
+            .unwrap_or(false);
+        let path = mods_dir.join(&name);
+        let (has_scripts, has_enabled_txt, size, modified) = std::fs::metadata(&path)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(|t| {
+                (
+                    path.join("scripts").is_dir(),
+                    path.join("enabled.txt").is_file(),
+                    dir_size(&path),
+                    t.duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs_f64())
+                        .unwrap_or(0.0),
+                )
+            })
+            .unwrap_or((false, false, 0, 0.0));
+        out.push(Ue4ssMod {
+            name,
+            enabled,
+            listed: listed_entry.is_some(),
+            has_scripts,
+            has_enabled_txt,
+            size_bytes: size,
+            modified,
+            order: listed_entry,
+        });
+    }
+    out.sort_by(|a, b| a.order.unwrap_or(usize::MAX).cmp(&b.order.unwrap_or(usize::MAX)));
+    out
+}
+
+/// Toggle one mod's `mods.txt` line. Unknown mods are appended (before the
+/// `Keybinds` entry, which UE4SS wants last).
+pub async fn set_enabled(mods_dir: &Path, name: &str, enabled: bool) -> anyhow::Result<bool> {
+    anyhow::ensure!(
+        !name.is_empty()
+            && !name.contains(['/', '\\', '\0', ':', ';'])
+            && name != "."
+            && name != "..",
+        "invalid mod name"
+    );
+    let mut entries = read_mods_txt(mods_dir);
+    let found = entries.iter_mut().find(|(n, _)| n == name);
+    match found {
+        Some(entry) => {
+            entry.1 = enabled;
+        }
+        None => {
+            let insert_at = entries.iter().position(|(n, _)| n == "Keybinds");
+            let entry = (name.to_owned(), enabled);
+            match insert_at {
+                Some(i) => entries.insert(i, entry),
+                None => entries.push(entry),
+            }
+        }
+    }
+    write_mods_txt(mods_dir, &entries).await?;
+    Ok(true)
+}
+
+/// Is a folder a UE4SS library that must not appear as a user mod?
+fn reserved(name: &str) -> bool {
+    RESERVED.contains(&name) || name.starts_with('.')
+}
+
+/// Remove one mod folder (and its mods.txt line). Returns whether anything
+/// was removed.
+pub async fn remove_mod(mods_dir: &Path, name: &str) -> anyhow::Result<bool> {
+    anyhow::ensure!(
+        !name.is_empty() && !name.contains(['/', '\\', '\0']) && name != "." && name != "..",
+        "invalid mod name"
+    );
+    anyhow::ensure!(!reserved(name), "'{name}' is part of UE4SS itself");
+    let dir = mods_dir.join(name);
+    let removed_dir = tokio::fs::remove_dir_all(&dir).await.is_ok();
+    let mut entries = read_mods_txt(mods_dir);
+    let before = entries.len();
+    entries.retain(|(n, _)| n != name);
+    if entries.len() != before {
+        write_mods_txt(mods_dir, &entries).await?;
+    }
+    Ok(removed_dir || entries.len() != before)
+}
+
+/// UE4SS logic mods (`.pak`) and native/proxy DLL mods listings.
+pub fn list_files(dir: &Path, extensions: &[&str]) -> Vec<Value> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if meta.is_file()
+            && extensions.iter().any(|ext| name.to_ascii_lowercase().ends_with(ext))
+        {
+            out.push(json!({
+                "name": name,
+                "size_bytes": meta.len(),
+                "modified": meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()),
+            }));
+        }
+    }
+    out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    out
+}
+
+/// Proxy DLL names UE4SS / PalDefender-style mods hijack; psp's native-mod
+/// sync turns these into `WINEDLLOVERRIDES` entries.
+pub const PROXY_DLLS: &[&str] = &[
+    "d3d9", "d3d11", "dinput8", "dxgi", "winhttp", "version", "winmm", "xinput1_3",
+];
+
+pub fn is_proxy_dll(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    PROXY_DLLS
+        .iter()
+        .any(|p| lower == format!("{p}.dll"))
+}
+
+/// Whether the UE4SS runtime itself is present in `win64_dir` (the image's
+/// Win64 is inside the named volume, so this can only be checked by an exec
+/// into the container — here we only look at the panel-visible Mods mount).
+pub fn ue4ss_installed(mods_dir: &Path) -> bool {
+    mods_dir.join("mods.txt").is_file()
+}
+
+/// What a zip contains, decided before extracting anywhere.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ModKind {
+    /// UE4SS script mod → `Mods/<name>/`
+    Script,
+    /// Blueprint `.pak` mod → `LogicMods/`
+    Logic,
+    /// Native/proxy DLL mod → `nativemods/`
+    Native,
+    /// Anything else — refuse rather than guess.
+    Unknown(String),
+}
+
+/// Classify a zip by its entries, following the community's layout rules:
+/// a `.pak` anywhere means a logic mod; `.dll`s at the zip root mean a
+/// native mod; `scripts/` or a single top folder means a script mod.
+pub fn classify_zip(names: &[String], stem: &str) -> ModKind {
+    let clean: Vec<&str> = names.iter().map(|n| n.trim_start_matches("./")).collect();
+    if clean.iter().any(|n| n.to_ascii_lowercase().ends_with(".pak")) {
+        return ModKind::Logic;
+    }
+    let root_dlls = clean
+        .iter()
+        .filter(|n| !n.contains('/') && n.to_ascii_lowercase().ends_with(".dll"))
+        .count();
+    let has_scripts = clean.iter().any(|n| {
+        let lower = n.to_ascii_lowercase();
+        lower.starts_with("scripts/") || lower.contains("/scripts/main.lua")
+    });
+    let mut top_folders: Vec<&str> = clean
+        .iter()
+        .filter_map(|n| n.split('/').next())
+        .filter(|f| !f.is_empty())
+        .collect();
+    top_folders.sort();
+    top_folders.dedup();
+    if has_scripts || (top_folders.len() == 1 && !top_folders[0].to_ascii_lowercase().ends_with(".dll")) {
+        ModKind::Script
+    } else if root_dlls > 0 {
+        ModKind::Native
+    } else {
+        ModKind::Unknown(format!(
+            "no .pak, no root .dll, no scripts/ folder in {stem}.zip"
+        ))
+    }
+}
+
+/// Entry policy for extraction: reject paths that escape the destination,
+/// symlinks, and unreasonably large entries.
+fn extract_zip<R: std::io::Read + std::io::Seek>(
+    reader: R,
+    dest: &Path,
+    max_bytes: u64,
+    wrap_in: Option<&str>,
+) -> anyhow::Result<(usize, u64)> {
+    let mut archive = ZipArchive::new(reader).context("read archive")?;
+    let mut total = 0u64;
+    let mut files = 0usize;
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i)?;
+        let name = file.name().to_owned();
+        // Zip-slip: reject absolute paths and parent traversal outright.
+        anyhow::ensure!(
+            !name.contains("..") && !name.starts_with('/') && !name.contains('\\'),
+            "archive contains an unsafe path: {name}"
+        );
+        let display_name = name.clone();
+        let target_name = match wrap_in {
+            Some(dir) => format!("{dir}/{name}"),
+            None => name,
+        };
+        let target = dest.join(&target_name);
+        if file.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            continue;
+        }
+        if file.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) {
+            anyhow::bail!("archive contains a symlink: {display_name}");
+        }
+        anyhow::ensure!(
+            total + file.size() <= max_bytes,
+            "archive exceeds the {max_bytes} byte limit"
+        );
+        std::fs::create_dir_all(target.parent().expect("target has parent"))?;
+        let mut out = std::fs::File::create(&target)?;
+        std::io::copy(&mut file, &mut out)?;
+        files += 1;
+        total += file.size();
+    }
+    anyhow::ensure!(files > 0, "archive holds no files");
+    Ok((files, total))
+}
+
+/// Install an uploaded mod archive. The archive is classified first
+/// ([`classify_zip`]); UE4SS script mods without a single top folder are
+/// wrapped in a folder named after the archive stem so `Mods/<name>` stays
+/// the one true layout.
+pub fn install_archive(
+    mods_dir: &Path,
+    logicmods_dir: &Path,
+    nativemods_dir: &Path,
+    filename: &str,
+    bytes: Vec<u8>,
+) -> anyhow::Result<Value> {
+    let stem = filename
+        .rsplit_once('.')
+        .map_or(filename, |(s, _)| s)
+        .trim()
+        .to_owned();
+    anyhow::ensure!(
+        !stem.is_empty()
+            && !stem.contains(['/', '\\', '\0'])
+            && stem != "."
+            && stem != "..",
+        "invalid archive name"
+    );
+    const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
+    anyhow::ensure!(
+        bytes.len() as u64 <= MAX_ARCHIVE,
+        "archive exceeds the 512 MiB limit"
+    );
+    let cursor = std::io::Cursor::new(&bytes);
+    let mut archive = ZipArchive::new(cursor).context("read archive")?;
+    let names: Vec<String> = (0..archive.len())
+        .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_owned()))
+        .collect();
+    let kind = classify_zip(&names, &stem);
+    drop(archive);
+    let cursor = std::io::Cursor::new(bytes);
+    let (dest, wrap) = match kind {
+        ModKind::Script => {
+            let wrap = if names.iter().all(|n| !n.contains('/')) {
+                Some(stem.clone())
+            } else {
+                None
+            };
+            (mods_dir.to_path_buf(), wrap)
+        }
+        ModKind::Logic => (logicmods_dir.to_path_buf(), None),
+        ModKind::Native => (nativemods_dir.to_path_buf(), None),
+        ModKind::Unknown(reason) => anyhow::bail!("Cannot classify {stem}.zip: {reason}"),
+    };
+    tokio::task::block_in_place(|| {
+        std::fs::create_dir_all(&dest)?;
+        let (files, bytes) = extract_zip(cursor, &dest, MAX_ARCHIVE, wrap.as_deref())
+            .map_err(anyhow::Error::from)?;
+        Ok(json!({
+            "kind": match kind { ModKind::Script => "script", ModKind::Logic => "logic", ModKind::Native => "native", _ => "unknown" },
+            "destination": dest.display().to_string(),
+            "wrapped_in": wrap,
+            "files": files,
+            "bytes": bytes,
+        }))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mods_txt_grammar_matches_ue4ss() {
+        // Verbatim shape from the UE4SS default file.
+        let text = "CheatManagerEnablerMod : 1\nActorDumperMod : 0\nConsoleCommandsMod : 1\n; CharacterEditor : 1\n\n; Built-in keybinds, do not move up!\nKeybinds : 1\nBPModLoaderMod : 1\n";
+        let parsed = parse_mods_txt(text);
+        assert_eq!(
+            parsed,
+            [
+                ("CheatManagerEnablerMod".to_string(), true),
+                ("ActorDumperMod".to_string(), false),
+                ("ConsoleCommandsMod".to_string(), true),
+                ("Keybinds".to_string(), true),
+                ("BPModLoaderMod".to_string(), true),
+            ]
+        );
+        // A bare name is DISABLED per the parser, and `: enabled` too.
+        assert_eq!(parse_mods_txt("CharacterEditor\n").len(), 1);
+        assert!(!parse_mods_txt("CharacterEditor\n")[0].1);
+        assert!(!parse_mods_txt("CharacterEditor : enabled\n")[0].1);
+    }
+
+    #[test]
+    fn render_round_trips() {
+        let entries = vec![
+            ("A".to_string(), true),
+            ("B".to_string(), false),
+        ];
+        let text = render_mods_txt(&entries, &["; hello".to_string()]);
+        let parsed = parse_mods_txt(&text);
+        assert_eq!(parsed, entries);
+        assert!(text.contains("; hello"));
+    }
+
+    #[tokio::test]
+    async fn set_enabled_inserts_before_keybinds_and_flips_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mods = dir.path();
+        std::fs::write(
+            mods.join("mods.txt"),
+            "CheatManagerEnablerMod : 1\nKeybinds : 1\n",
+        )
+        .unwrap();
+        set_enabled(mods, "ActorDumperMod", true).await.unwrap();
+        let parsed = read_mods_txt(mods);
+        let names: Vec<_> = parsed.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["CheatManagerEnablerMod", "ActorDumperMod", "Keybinds"]);
+        set_enabled(mods, "CheatManagerEnablerMod", false).await.unwrap();
+        assert_eq!(read_mods_txt(mods)[0], ("CheatManagerEnablerMod".to_string(), false));
+        set_enabled(mods, "Keybinds", false).await.unwrap();
+        assert_eq!(read_mods_txt(mods)[2], ("Keybinds".to_string(), false));
+        // Bad names are refused.
+        assert!(set_enabled(mods, "../evil", true).await.is_err());
+        assert!(set_enabled(mods, "a:b", true).await.is_err());
+    }
+
+    #[test]
+    fn list_mods_unites_file_and_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let mods = dir.path();
+        std::fs::create_dir_all(mods.join("MyMod/scripts")).unwrap();
+        std::fs::write(mods.join("MyMod/scripts/main.lua"), "-- x").unwrap();
+        std::fs::create_dir_all(mods.join("Unlisted")).unwrap();
+        std::fs::create_dir_all(mods.join("shared/UEHelpers")).unwrap();
+        std::fs::write(mods.join("mods.txt"), "MyMod : 1\nKeybinds : 1\n").unwrap();
+        let mods_list = list_mods(mods);
+        let names: Vec<_> = mods_list.iter().map(|m| m.name.as_str()).collect();
+        // `shared` is reserved and must never appear.
+        assert!(!names.contains(&"shared"));
+        assert_eq!(names, ["MyMod", "Keybinds", "Unlisted"]);
+        let my = mods_list.iter().find(|m| m.name == "MyMod").unwrap();
+        assert!(my.enabled && my.has_scripts && my.order == Some(0));
+        let unlisted = mods_list.iter().find(|m| m.name == "Unlisted").unwrap();
+        assert!(!unlisted.enabled && !unlisted.listed);
+        assert!(ue4ss_installed(mods));
+    }
+
+    #[tokio::test]
+    async fn remove_mod_drops_folder_and_line_but_never_reserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mods = dir.path();
+        std::fs::create_dir_all(mods.join("MyMod")).unwrap();
+        std::fs::write(mods.join("mods.txt"), "MyMod : 1\nKeybinds : 1\n").unwrap();
+        assert!(remove_mod(mods, "MyMod").await.unwrap());
+        assert!(!mods.join("MyMod").exists());
+        assert!(!read_mods_txt(mods).iter().any(|(n, _)| n == "MyMod"));
+        assert!(remove_mod(mods, "shared").await.is_err());
+        assert!(remove_mod(mods, "../x").await.is_err());
+    }
+
+    #[test]
+    fn zip_classification() {
+        let script = vec!["MyMod/scripts/main.lua".to_string()];
+        assert_eq!(classify_zip(&script, "MyMod"), ModKind::Script);
+        let flat_script = vec!["scripts/main.lua".to_string(), "README.md".to_string()];
+        assert_eq!(classify_zip(&flat_script, "Other"), ModKind::Script);
+        let logic = vec!["CoolMod.pak".to_string()];
+        assert_eq!(classify_zip(&logic, "CoolMod"), ModKind::Logic);
+        let native = vec!["PalDefender.dll".to_string(), "Config/PalDefender/Config.json".to_string()];
+        assert_eq!(classify_zip(&native, "PalDefender"), ModKind::Native);
+        let nothing = vec!["readme.txt".to_string()];
+        assert!(matches!(classify_zip(&nothing, "x"), ModKind::Unknown(_)));
+        assert!(is_proxy_dll("dwmapi.dll") || !is_proxy_dll("PalDefender.dll"));
+        assert!(is_proxy_dll("winhttp.dll"));
+        assert!(!is_proxy_dll("PalDefender.dll"));
+    }
+
+    #[test]
+    fn archive_install_routes_and_wraps() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mods, logic, native) = (
+            dir.path().join("mods"),
+            dir.path().join("logicmods"),
+            dir.path().join("nativemods"),
+        );
+        for d in [&mods, &logic, &native] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let build = |entries: &[(&str, &str)]| -> Vec<u8> {
+            let mut buf = std::io::Cursor::new(Vec::new());
+            {
+                let mut zip = zip::ZipWriter::new(&mut buf);
+                let options: zip::write::SimpleFileOptions = Default::default();
+                for (name, content) in entries {
+                    zip.start_file(*name, options).unwrap();
+                    std::io::Write::write_all(&mut zip, content.as_bytes()).unwrap();
+                }
+                zip.finish().unwrap();
+            }
+            buf.into_inner()
+        };
+        // Flat script zip is wrapped into a folder named after the archive.
+        let bytes = build(&[("scripts/main.lua", "-- hi"), ("manifest.json", "{}")]);
+        let report = install_archive(&mods, &logic, &native, "CoolMod.zip", bytes).unwrap();
+        assert_eq!(report["kind"], "script");
+        assert!(mods.join("CoolMod/scripts/main.lua").is_file());
+        // Structured script zip keeps its own folder.
+        let bytes = build(&[("OtherMod/scripts/main.lua", "-- hi")]);
+        let report = install_archive(&mods, &logic, &native, "whatever.zip", bytes).unwrap();
+        assert_eq!(report["kind"], "script");
+        assert!(report["wrapped_in"].is_null());
+        assert!(mods.join("OtherMod/scripts/main.lua").is_file());
+        // Logic and native routes.
+        let bytes = build(&[("Big.pak", "PAK")]);
+        let report = install_archive(&mods, &logic, &native, "Big.zip", bytes).unwrap();
+        assert_eq!(report["kind"], "logic");
+        assert!(logic.join("Big.pak").is_file());
+        let bytes = build(&[("mod.dll", "MZ"), ("mod/Config.json", "{}")]);
+        let report = install_archive(&mods, &logic, &native, "mod.zip", bytes).unwrap();
+        assert_eq!(report["kind"], "native");
+        assert!(native.join("mod.dll").is_file());
+        // Unclassifiable archives are refused, not scattered.
+        let bytes = build(&[("readme.txt", "hi")]);
+        assert!(install_archive(&mods, &logic, &native, "mystery.zip", bytes).is_err());
+        // Zip-slip is rejected.
+        let bytes = build(&[("../evil.lua", "x")]);
+        assert!(install_archive(&mods, &logic, &native, "evil.zip", bytes).is_err());
+    }
+}

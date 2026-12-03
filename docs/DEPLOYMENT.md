@@ -1,6 +1,6 @@
 # Deployment & Resource Enforcement
 
-OmniBedrock can manage several Minecraft Bedrock instances side by side, each
+OmniPal can manage several Minecraft Bedrock instances side by side, each
 with its own runtime (vanilla BDS or Endstone), world data, console, backups,
 users, and resource limits. **A configured limit is only as strong as the
 deployment backend that runs the instance** — this document states exactly
@@ -46,7 +46,7 @@ Notes:
 The panel shells out to the `docker` CLI and runs each instance as:
 
 ```
-docker run -i --rm --name omnibedrock-<id> \
+docker run -i --rm --name omnipal-<id> \
   [--memory <mb>m --memory-swap <mb>m] [--cpus <n>] \
   -p <port>:19132/udp \
   -v <instance server dir>:/data -w /data \
@@ -59,24 +59,24 @@ touches them. Containers run as the **panel user's uid/gid** (`--user`), so
 files written into `/data` stay owned by the panel user and deletable by it;
 no container runs as root (Bedrock's UDP ports are unprivileged). Build the
 images once from the repo root, or let the panel do
-it: when a configured `omnibedrock-*` image is missing, the first instance
+it: when a configured `omnipal-*` image is missing, the first instance
 start generates the same Dockerfile under `<cache>/docker/` and builds it,
 streaming progress into the instance console (this needs network access to
 pull the base image):
 
 ```sh
-docker build -f deploy/docker/Dockerfile.vanilla   -t omnibedrock-vanilla:latest .
-docker build -f deploy/docker/Dockerfile.endstone  -t omnibedrock-endstone:latest .
+docker build -f deploy/docker/Dockerfile.vanilla   -t omnipal-vanilla:latest .
+docker build -f deploy/docker/Dockerfile.endstone  -t omnipal-endstone:latest .
 # optional: pin the Endstone version
-docker build -f deploy/docker/Dockerfile.endstone --build-arg ENDSTONE_VERSION=0.11.16 -t omnibedrock-endstone:latest .
+docker build -f deploy/docker/Dockerfile.endstone --build-arg ENDSTONE_VERSION=0.11.16 -t omnipal-endstone:latest .
 ```
 
 Custom (e.g. registry) images can be configured (`config.toml`, env, or
 CLI); custom images are never auto-built — pull or build them yourself:
 
 ```toml
-docker_image_vanilla = "registry.example.com/omnibedrock-vanilla:latest"
-docker_image_endstone = "registry.example.com/omnibedrock-endstone:latest"
+docker_image_vanilla = "registry.example.com/omnipal-vanilla:latest"
+docker_image_endstone = "registry.example.com/omnipal-endstone:latest"
 ```
 
 Console input/output is piped through the container, so the panel Console,
@@ -104,7 +104,7 @@ enforce disk quotas. Honest per-platform reality:
 
 | Platform | Enforceable per-instance disk quota? |
 |---|---|
-| Docker (`--storage-opt size=…`) | Only when the daemon uses overlay2 on an XFS backing filesystem mounted with `pquota`. Without that (ext4, Docker Desktop), the flag makes container creation **fail** — so OmniBedrock does not set it by default. |
+| Docker (`--storage-opt size=…`) | Only when the daemon uses overlay2 on an XFS backing filesystem mounted with `pquota`. Without that (ext4, Docker Desktop), the flag makes container creation **fail** — so OmniPal does not set it by default. |
 | systemd/cgroups | cgroup v2 has no filesystem-size controller; enforcement needs filesystem-level project quotas (`xfs_quota`/`f2fs` project quotas) applied to the instance directories by the admin. |
 | Native (any OS) | None from the panel. |
 
@@ -116,7 +116,7 @@ them to `<data_dir>/instances/<id>` manually; the panel will not fight you.
 
 ## Container health checks and restarts
 
-OmniBedrock containers are started **without** a Docker `HEALTHCHECK` and
+OmniPal containers are started **without** a Docker `HEALTHCHECK` and
 **without** `--restart`: both jobs are done by the panel's supervisor, which
 owns the lifecycle.
 
@@ -140,17 +140,17 @@ owns the lifecycle.
 
 The panel runs its instances as the panel's own user. For hardened operation,
 run the whole panel under a dedicated account with a hardened systemd unit —
-instance services (`omnibedrock-*.service`) then live under that user's
+instance services (`omnipal-*.service`) then live under that user's
 slice and inherit its restrictions:
 
 ```ini
-# ~/.config/systemd/user/omnibedrock.service  (enable with systemctl --user enable --now omnibedrock)
+# ~/.config/systemd/user/omnipal.service  (enable with systemctl --user enable --now omnipal)
 [Unit]
-Description=OmniBedrock panel
+Description=OmniPal panel
 After=network-online.target
 
 [Service]
-ExecStart=%h/omnibedrock/omnibedrock --portable
+ExecStart=%h/omnipal/omnipal --portable
 # Hardening: the OS tree is read-only; the panel's own home tree and the
 # docker socket stay writable.
 ProtectSystem=full
@@ -174,7 +174,7 @@ Notes:
 ## systemd specifics: real user service units
 
 Each `systemd` instance runs inside a persistent **user** unit,
-`omnibedrock-<id>.service`, written to `~/.config/systemd/user/`. The panel
+`omnipal-<id>.service`, written to `~/.config/systemd/user/`. The panel
 never needs root, and it never touches system-level units. The unit's
 `ExecStart` points back at the panel binary running a hidden
 `__unit-helper` subcommand that:
@@ -182,7 +182,7 @@ never needs root, and it never touches system-level units. The unit's
 - spawns the actual game server with stdin wired to a FIFO
   (`<instance dir>/stdin.fifo`) that the panel writes console commands into,
 - inherits stdout/stderr so the journal captures them (`journalctl --user -u
-  omnibedrock-<id>`, mirrored live into the panel Console),
+  omnipal-<id>`, mirrored live into the panel Console),
 - shuts down gracefully when asked: `stop` command first, then SIGTERM, then
   SIGKILL — the same ladder the panel uses for owned processes.
 
@@ -204,7 +204,7 @@ Because systemd parents the process:
   loginctl enable-linger $USER
   ```
 
-Unit files carry a `# Managed by OmniBedrock` header. A pre-existing file
+Unit files carry a `# Managed by OmniPal` header. A pre-existing file
 without it is never overwritten — remove or rename it and the panel will
 manage the unit again. The unit is regenerated on every start (so a moved
 panel binary heals the `ExecStart` path), removed when the instance is
@@ -213,8 +213,8 @@ deleted, and disabled when the deployment switches away from systemd.
 Inspect a running instance:
 
 ```sh
-systemctl --user status omnibedrock-<id>.service
-journalctl --user -u omnibedrock-<id>.service -f
+systemctl --user status omnipal-<id>.service
+journalctl --user -u omnipal-<id>.service -f
 ```
 
 When the panel runs as a system service without a user manager (e.g. under a
@@ -283,5 +283,5 @@ Roles, memberships, and shares are audited (`roles.*`, user role changes, access
 ```
 
 The migrated `default` instance keeps its pre-multi-instance paths
-(`<bedrock_server_dir>`, `<data_dir>/server_settings.yaml`, …) exactly as
+(`<server_dir>`, `<data_dir>/server_settings.yaml`, …) exactly as
 before; upgrading an existing installation moves nothing.

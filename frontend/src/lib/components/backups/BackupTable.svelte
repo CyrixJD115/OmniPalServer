@@ -44,7 +44,7 @@
         <tr class="border-b border-deep-700/20 hover:bg-deep-800/30">
           <td class="py-2 px-3 min-w-0">
             <p class="flex items-center gap-1.5">
-              {#if b.kind === 'auto'}<Clock size={11} class="text-bedrock-300 shrink-0" />{/if}
+              {#if b.kind === 'auto'}<Clock size={11} class="text-pal-300 shrink-0" />{/if}
               <span class="text-strong font-medium">{b.world}</span>
               <span class="{b.kind === 'auto' ? 'badge-info' : 'badge-running'} !text-[8px] !py-0 !px-1">{b.kind}</span>
             </p>

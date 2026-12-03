@@ -37,7 +37,7 @@
   const scalarClass = $derived.by(() => {
     const v = value;
     if (typeof v === 'number') return 'text-teal-300';
-    if (typeof v === 'boolean') return 'text-bedrock-300';
+    if (typeof v === 'boolean') return 'text-pal-300';
     if (v === null || v === undefined) return 'text-deep-500';
     return 'text-deep-100';
   });
@@ -59,7 +59,7 @@
     >
       {#if open}<ChevronDown size={11} class="text-deep-400 shrink-0" />
       {:else}<ChevronRight size={11} class="text-deep-400 shrink-0" />{/if}
-      {#if label}<span class="text-bedrock-300">{label}</span><span class="text-deep-500">:</span>{/if}
+      {#if label}<span class="text-pal-300">{label}</span><span class="text-deep-500">:</span>{/if}
       <span class="text-deep-400 text-[10px] font-mono">
         {Array.isArray(value) ? `[${entries.length}]` : `{${entries.length}}`}
       </span>
@@ -75,7 +75,7 @@
 {:else}
   <div class="leading-6 flex items-baseline gap-1.5">
     <span class="w-[11px] shrink-0"></span>
-    {#if label}<span class="text-bedrock-300">{label}</span><span class="text-deep-500">:</span>{/if}
+    {#if label}<span class="text-pal-300">{label}</span><span class="text-deep-500">:</span>{/if}
     <span class={scalarClass + ' break-all'}>{scalarText}</span>
   </div>
 {/if}

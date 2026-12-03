@@ -3,7 +3,7 @@
    * Personal API keys. Keys authenticate on the panel's existing URL and
    * port — no extra listener — with two headers:
    *   X-API-User: <username>
-   *   X-API-Key:  omb_…
+   *   X-API-Key:  op_…
    * A key acts with its owner's permissions (read-only keys: GET only), the
    * plaintext is shown exactly once, and keys can't manage keys.
    */
@@ -97,7 +97,7 @@
 <div class="card">
   <div class="flex items-center justify-between gap-2">
     <h2 class="card-header flex items-center gap-2"><KeyRound size={13} /> API Keys</h2>
-    <a href="/api-docs" target="_blank" rel="noopener" class="text-[10px] uppercase tracking-wider text-bedrock-300 hover:underline flex items-center gap-1">
+    <a href="/api-docs" target="_blank" rel="noopener" class="text-[10px] uppercase tracking-wider text-pal-300 hover:underline flex items-center gap-1">
       <BookOpen size={11} /> API reference
     </a>
   </div>
@@ -107,16 +107,16 @@
     <div class="mc-slot p-3 space-y-2 text-xs">
       <div class="flex items-center justify-between gap-2">
         <span class="text-deep-400 uppercase tracking-wider text-[10px]">Base URL — same address &amp; port as this panel</span>
-        <button onclick={() => copy(baseUrl, 'Base URL copied')} class="text-bedrock-400 hover:text-bedrock-300" title="Copy base URL"><Copy size={12} /></button>
+        <button onclick={() => copy(baseUrl, 'Base URL copied')} class="text-pal-400 hover:text-pal-300" title="Copy base URL"><Copy size={12} /></button>
       </div>
       <code class="block font-mono text-strong break-all">{baseUrl}</code>
       <div class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-[11px] pt-1">
         <span class="text-deep-400">X-API-User</span><span class="text-strong">{username}</span>
-        <span class="text-deep-400">X-API-Key</span><span class="text-strong">omb_…</span>
+        <span class="text-deep-400">X-API-Key</span><span class="text-strong">op_…</span>
         <span class="text-deep-400">X-Instance</span><span class="text-deep-300">{instanceId} <span class="text-deep-500">(optional, picks the server)</span></span>
       </div>
       <p class="text-[10px] text-deep-400 leading-snug">
-        <span class="font-mono">Authorization: Bearer omb_…</span> works too. WebSockets: call
+        <span class="font-mono">Authorization: Bearer op_…</span> works too. WebSockets: call
         <span class="font-mono">POST /auth/download-token</span> with your key and pass the result as <span class="font-mono">?dt=</span>.
       </p>
     </div>
@@ -133,7 +133,7 @@
         </div>
         <pre class="font-mono text-[10px] text-deep-300 bg-black/30 p-2 overflow-x-auto whitespace-pre">{curlExample(created.key)}</pre>
         <div class="flex justify-between items-center">
-          <button onclick={() => copy(curlExample(created!.key), 'curl example copied')} class="text-[10px] text-bedrock-400 hover:underline">copy curl example</button>
+          <button onclick={() => copy(curlExample(created!.key), 'curl example copied')} class="text-[10px] text-pal-400 hover:underline">copy curl example</button>
           <button onclick={() => (created = null)} class="text-[10px] text-deep-400 hover:text-strong">I saved it — hide</button>
         </div>
       </div>
@@ -172,7 +172,7 @@
         <span class="text-[10px] uppercase tracking-wider text-deep-400">{keys.length} key{keys.length === 1 ? '' : 's'}</span>
         {#if canSeeAll}
           <label class="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-deep-400">
-            <input type="checkbox" bind:checked={showAll} onchange={load} class="accent-bedrock-500" /> all accounts
+            <input type="checkbox" bind:checked={showAll} onchange={load} class="accent-pal-500" /> all accounts
           </label>
         {/if}
       </div>
@@ -188,7 +188,7 @@
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="text-strong font-semibold">{key.name}</span>
                   <span class="font-mono text-[10px] text-deep-400">{key.prefix}…</span>
-                  <span class="text-[9px] uppercase tracking-wider px-1.5 py-0.5 border {key.scope === 'full' ? 'border-bedrock-500/40 text-bedrock-300' : 'border-teal-500/40 text-teal-300'}">
+                  <span class="text-[9px] uppercase tracking-wider px-1.5 py-0.5 border {key.scope === 'full' ? 'border-pal-500/40 text-pal-300' : 'border-teal-500/40 text-teal-300'}">
                     {key.scope === 'full' ? 'full' : 'read-only'}
                   </span>
                   {#if key.expired}<span class="text-[9px] uppercase tracking-wider px-1.5 py-0.5 border border-red-500/40 text-red-300">expired</span>{/if}

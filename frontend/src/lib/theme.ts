@@ -36,7 +36,7 @@ export interface ThemeMeta {
 }
 
 export const THEMES: ThemeMeta[] = [
-  { id: 'cyan', label: 'Cyan', hint: 'OmniBedrock default', swatch: ['#22d3ee', '#0891b2'] },
+  { id: 'cyan', label: 'Cyan', hint: 'OmniPal default', swatch: ['#22d3ee', '#0891b2'] },
   { id: 'minecraft', label: 'Minecraft', hint: 'Bedrock green & stone', swatch: ['#4aa73e', '#3c8527'] },
   { id: 'blue', label: 'Blue', hint: 'Classic panel blue', swatch: ['#60a5fa', '#2563eb'] },
   { id: 'purple', label: 'Purple', hint: 'End portal vibes', swatch: ['#a78bfa', '#7c3aed'] },
@@ -69,13 +69,13 @@ const isDensity = (v: unknown): v is UiDensity =>
   v === 'comfortable' || v === 'compact';
 
 /** Persisted accent choice. Keys mirror the pre-paint script in app.html. */
-export const theme = persisted<ThemeId>('omb.theme', 'cyan');
-export const themeMode = persisted<ThemeMode>('omb.theme-mode', 'dark');
+export const theme = persisted<ThemeId>('op.theme', 'cyan');
+export const themeMode = persisted<ThemeMode>('op.theme-mode', 'dark');
 /** Base color for the 'custom' theme (any #rrggbb). */
-export const customAccent = persisted<string>('omb.theme-custom-hex', '#38bdf8');
-export const uiDensity = persisted<UiDensity>('omb.ui-density', 'comfortable');
+export const customAccent = persisted<string>('op.theme-custom-hex', '#38bdf8');
+export const uiDensity = persisted<UiDensity>('op.ui-density', 'comfortable');
 /** UI font-size multiplier (0.9–1.2); drives the root font-size. */
-export const uiFontScale = persisted<number>('omb.ui-font-scale', 1);
+export const uiFontScale = persisted<number>('op.ui-font-scale', 1);
 
 export const isHexColor = (v: unknown): v is string =>
   typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
@@ -111,7 +111,7 @@ function hslToRgbTriplet(h: number, s: number, l: number): string {
  * Derive the full accent ramp from one base hex. `dark` is the saturated
  * ramp used in dark mode; `light` mirrors the hand-tuned light overrides in
  * app.css (300/400 deepen for contrast, the pale end stays). Values are
- * 'r g b' channel triplets ready for `--bedrock-<stop>`.
+ * 'r g b' channel triplets ready for `--pal-<stop>`.
  */
 export function accentRamp(hex: string): { dark: string[]; light: string[] } {
   if (!isHexColor(hex)) return accentRamp(CUSTOM_FALLBACK);
@@ -160,7 +160,7 @@ export function resolvedMode(mode: ThemeMode = themeModeCurrent()): 'dark' | 'li
 
 function themeModeCurrent(): ThemeMode {
   // Direct read so the derived store below stays honest without a subscribe.
-  return readStored('omb.theme-mode', isThemeMode, 'dark');
+  return readStored('op.theme-mode', isThemeMode, 'dark');
 }
 
 /** The mode actually painted right now (resolves 'system'). */
@@ -181,19 +181,19 @@ function applyToDocument(id: ThemeId, mode: ThemeMode) {
   // The custom theme has no static CSS block: its ramp is set inline. Any
   // leftover inline values from a previous custom session are removed so
   // presets are not shadowed.
-  const hex = readStored('omb.theme-custom-hex', isHexColor, CUSTOM_FALLBACK);
+  const hex = readStored('op.theme-custom-hex', isHexColor, CUSTOM_FALLBACK);
   if (id === 'custom') {
     const { dark, light } = accentRamp(hex);
     const ramp = resolved === 'light' ? light : dark;
-    ACCENT_STOPS.forEach((stop, i) => root.style.setProperty(`--bedrock-${stop}`, ramp[i]));
+    ACCENT_STOPS.forEach((stop, i) => root.style.setProperty(`--pal-${stop}`, ramp[i]));
   } else {
-    ACCENT_STOPS.forEach((stop) => root.style.removeProperty(`--bedrock-${stop}`));
+    ACCENT_STOPS.forEach((stop) => root.style.removeProperty(`--pal-${stop}`));
   }
 }
 
 function applyUi(root: HTMLElement = document.documentElement) {
-  root.dataset.density = readStored('omb.ui-density', isDensity, 'comfortable');
-  const scale = readStored('omb.ui-font-scale', (v): v is number => typeof v === 'number' && v >= 0.9 && v <= 1.2, 1);
+  root.dataset.density = readStored('op.ui-density', isDensity, 'comfortable');
+  const scale = readStored('op.ui-font-scale', (v): v is number => typeof v === 'number' && v >= 0.9 && v <= 1.2, 1);
   root.style.fontSize = `${Math.round(scale * 100)}%`;
 }
 
@@ -203,20 +203,20 @@ function applyUi(root: HTMLElement = document.documentElement) {
  */
 export function initTheme(): () => void {
   const root = document.documentElement;
-  applyToDocument(readStored('omb.theme', isThemeId, 'cyan'), readStored('omb.theme-mode', isThemeMode, 'dark'));
+  applyToDocument(readStored('op.theme', isThemeId, 'cyan'), readStored('op.theme-mode', isThemeMode, 'dark'));
   applyUi(root);
 
   const unsubTheme = theme.subscribe((id) => {
     if (!isThemeId(id)) return;
-    applyToDocument(id, readStored('omb.theme-mode', isThemeMode, 'dark'));
+    applyToDocument(id, readStored('op.theme-mode', isThemeMode, 'dark'));
   });
   const unsubMode = themeMode.subscribe((mode) => {
     if (!isThemeMode(mode)) return;
-    applyToDocument(readStored('omb.theme', isThemeId, 'cyan'), mode);
+    applyToDocument(readStored('op.theme', isThemeId, 'cyan'), mode);
   });
   const unsubAccent = customAccent.subscribe(() => {
-    if (readStored('omb.theme', isThemeId, 'cyan') !== 'custom') return;
-    applyToDocument('custom', readStored('omb.theme-mode', isThemeMode, 'dark'));
+    if (readStored('op.theme', isThemeId, 'cyan') !== 'custom') return;
+    applyToDocument('custom', readStored('op.theme-mode', isThemeMode, 'dark'));
   });
   const unsubDensity = uiDensity.subscribe(() => applyUi(root));
   const unsubScale = uiFontScale.subscribe(() => applyUi(root));
@@ -225,7 +225,7 @@ export function initTheme(): () => void {
     const mq = matchMedia('(prefers-color-scheme: light)');
     const onChange = () => {
       if (themeModeCurrent() === 'system') {
-        applyToDocument(readStored('omb.theme', isThemeId, 'cyan'), 'system');
+        applyToDocument(readStored('op.theme', isThemeId, 'cyan'), 'system');
       }
     };
     mq.addEventListener('change', onChange);
@@ -246,7 +246,7 @@ export function initTheme(): () => void {
 /** Cycle dark → light → system, used by the sidebar quick toggle. */
 export function cycleMode(): ThemeMode {
   const order: ThemeMode[] = ['dark', 'light', 'system'];
-  const current = readStored('omb.theme-mode', isThemeMode, 'dark');
+  const current = readStored('op.theme-mode', isThemeMode, 'dark');
   const next = order[(order.indexOf(current) + 1) % order.length];
   themeMode.set(next);
   return next;

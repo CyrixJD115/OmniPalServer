@@ -78,7 +78,7 @@
                 <button onclick={() => onaction('kick', p)} class="btn-ghost p-1.5 text-yellow-400" title="Kick"><LogOut size={12} /></button>
               {/if}
               {#if can.op}
-                <button onclick={() => onaction('permission', p)} class="btn-ghost p-1.5 text-bedrock-300" title="Permission level"><ShieldHalf size={12} /></button>
+                <button onclick={() => onaction('permission', p)} class="btn-ghost p-1.5 text-pal-300" title="Permission level"><ShieldHalf size={12} /></button>
                 {#if p.allowlisted}
                   <button onclick={() => onaction('allowlist_remove', p)} class="btn-ghost p-1.5 text-deep-300" title="Remove from allowlist"><ListX size={12} /></button>
                 {:else}

@@ -7,7 +7,7 @@ import type { Instance, HostInfo } from '$types/index';
 
 export const instances = writable<Instance[]>([]);
 export const hostInfo = writable<HostInfo | null>(null);
-export const activeInstanceId = persisted<string>('omnibedrock.active-instance', 'default');
+export const activeInstanceId = persisted<string>('omnipal.active-instance', 'default');
 
 /** The instance every page currently operates on. */
 export const activeInstance = derived(

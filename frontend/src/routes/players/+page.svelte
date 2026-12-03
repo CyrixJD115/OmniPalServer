@@ -122,7 +122,7 @@
     {#each tabs as t (t.id)}
       <button role="tab" aria-selected={tab === t.id} onclick={() => (tab = t.id)}
               class="text-xs px-4 py-2 uppercase tracking-wider font-semibold transition rounded-t flex items-center gap-1.5
-                     {tab === t.id ? 'bg-deep-800/60 text-strong border-b-2 border-bedrock-500' : 'text-deep-400 hover:text-deep-200'}">
+                     {tab === t.id ? 'bg-deep-800/60 text-strong border-b-2 border-pal-500' : 'text-deep-400 hover:text-deep-200'}">
         <t.icon size={12} /> {t.label} <span class="font-normal text-deep-400">({t.count})</span>
       </button>
     {/each}
@@ -158,7 +158,7 @@
         <ul class="mc-slot divide-y divide-deep-600/20">
           {#each data.allowlist as a (a.name)}
             <li class="flex items-center justify-between gap-3 px-3 py-2 text-xs">
-              <span><span class="text-strong">{a.name}</span>{#if a.xuid}<span class="font-mono text-[10px] text-deep-400"> · {a.xuid}</span>{/if}{#if a.ignoresPlayerLimit}<span class="text-[10px] text-bedrock-300"> · ignores player limit</span>{/if}</span>
+              <span><span class="text-strong">{a.name}</span>{#if a.xuid}<span class="font-mono text-[10px] text-deep-400"> · {a.xuid}</span>{/if}{#if a.ignoresPlayerLimit}<span class="text-[10px] text-pal-300"> · ignores player limit</span>{/if}</span>
               {#if can.op}<button class="btn-ghost p-1 text-deep-300" title="Remove" onclick={() => run('allowlist_remove', a.name)}><X size={12} /></button>{/if}
             </li>
           {:else}

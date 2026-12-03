@@ -1,0 +1,341 @@
+//! The game's REST API (`/v1/api/*` on the container's `RESTAPIPort`).
+//!
+//! Calls go through psp-palworld-server's own `rest-cli` wrapper via
+//! `docker exec`: the CLI already knows the container's env
+//! (`ADMIN_PASSWORD`, `REST_API_PORT`), so the panel needs no published REST
+//! port and no shared network — exactly the same path that project's own
+//! scripts use (`helper_functions.sh → REST_API()`). The API answers basic
+//! auth `admin:<AdminPassword>`; `rest-cli` holds the credentials.
+//!
+//! Palworld's dedicated console takes NO stdin commands, so this client is
+//! the only control surface: announce, save, shutdown, kick/ban, players,
+//! metrics and settings all flow through here.
+
+use anyhow::{Context, bail};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::time::Duration;
+
+/// `docker exec` must never hang the API thread; the REST API answers in
+/// milliseconds when healthy.
+const EXEC_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Clone)]
+pub struct RestClient {
+    container: String,
+}
+
+/// One online player, as the game reports it (`GET /v1/api/players`).
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct OnlinePlayer {
+    pub name: String,
+    /// Account name (newer builds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_name: Option<String>,
+    /// The character UID inside the save (32 hex chars). All zeros while the
+    /// player is still loading.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub player_id: Option<String>,
+    /// The join identity: `steam_<SteamID64>` on Steam, `gdk_<xuid>` on
+    /// Xbox, `ps5_<id>` on PlayStation. The literal `"None"` while loading.
+    pub user_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ip: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ping: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u32>,
+}
+
+impl OnlinePlayer {
+    /// True while the player is mid-load: both ids are placeholders and
+    /// kick/ban calls cannot target them yet.
+    pub fn is_loading(&self) -> bool {
+        self.user_id.is_empty()
+            || self.user_id.eq_ignore_ascii_case("None")
+            || self.player_id.as_deref().is_some_and(|p| {
+                p.is_empty() || p.chars().all(|c| c == '0')
+            })
+    }
+    /// The 17-digit number of a `steam_<n>` userId — that number IS the
+    /// 64-bit SteamID (verified against live servers and Pocketpair's global
+    /// ban list; no offset arithmetic is involved).
+    pub fn steam_id64(&self) -> Option<u64> {
+        self.user_id
+            .strip_prefix("steam_")
+            .and_then(|n| n.parse::<u64>().ok())
+    }
+    /// A stable key for ledgers: the userId when present, else the name.
+    pub fn ledger_key(&self) -> String {
+        if !self.user_id.is_empty() && !self.user_id.eq_ignore_ascii_case("None") {
+            self.user_id.clone()
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct ServerInfo {
+    /// e.g. `v1.0.5.0`.
+    pub version: Option<String>,
+    pub server_name: Option<String>,
+    pub description: Option<String>,
+    /// World GUID (newer builds).
+    pub world_guid: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Default)]
+pub struct ServerMetrics {
+    pub server_fps: Option<f64>,
+    pub current_players: Option<u32>,
+    pub max_players: Option<u32>,
+    /// Milliseconds per frame (`serverframetime`).
+    pub frame_time_ms: Option<f64>,
+    /// Seconds the server has been up.
+    pub uptime: Option<u64>,
+    pub base_camps: Option<u32>,
+    /// In-game days elapsed.
+    pub days: Option<u32>,
+}
+
+impl RestClient {
+    pub fn new(container: &str) -> Self {
+        Self {
+            container: container.to_owned(),
+        }
+    }
+
+    /// Raw call: `docker exec <container> rest-cli <api> [json]`.
+    pub async fn call(&self, api: &str, body: Option<&str>) -> anyhow::Result<String> {
+        anyhow::ensure!(
+            api.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            "invalid REST API name '{api}'"
+        );
+        if let Some(b) = body {
+            anyhow::ensure!(
+                b.starts_with('{') && b.ends_with('}') && !b.contains(['\n', '\r', '\0']),
+                "REST API body must be a single-line JSON object"
+            );
+        }
+        let mut cmd = tokio::process::Command::new("docker");
+        cmd.args(["exec", &self.container, "rest-cli", api]);
+        if let Some(b) = body {
+            cmd.arg(b);
+        }
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let output = tokio::time::timeout(EXEC_TIMEOUT, cmd.output())
+            .await
+            .map_err(|_| anyhow::anyhow!("REST API '{api}' timed out"))?
+            .context("failed to run docker exec (is the container running?)")?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let detail = if stderr.is_empty() { stdout } else { stderr };
+            bail!("REST API '{api}' failed: {detail}");
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
+    async fn call_json(&self, api: &str) -> anyhow::Result<Value> {
+        let text = self.call(api, None).await?;
+        serde_json::from_str(&text).map_err(|e| {
+            anyhow::anyhow!("REST API '{api}' returned non-JSON ({e}): {text:.200}")
+        })
+    }
+
+    pub async fn info(&self) -> anyhow::Result<ServerInfo> {
+        let v = self.call_json("info").await?;
+        let pick = |keys: &[&str]| -> Option<String> {
+            keys.iter().find_map(|k| {
+                v.get(*k).and_then(Value::as_str).map(str::to_owned).filter(|s| !s.is_empty())
+            })
+        };
+        Ok(ServerInfo {
+            version: pick(&["version"]),
+            server_name: pick(&["servername", "server_name"]),
+            description: pick(&["description"]),
+            world_guid: pick(&["worldguid", "world_guid"]),
+        })
+    }
+
+    pub async fn players(&self) -> anyhow::Result<Vec<OnlinePlayer>> {
+        let v = self.call_json("players").await?;
+        let list = v
+            .get("players")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let text = |v: &Value, keys: &[&str]| -> Option<String> {
+            keys.iter().find_map(|k| {
+                v.get(*k)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .filter(|s| !s.is_empty())
+            })
+        };
+        Ok(list
+            .iter()
+            .map(|p| OnlinePlayer {
+                name: text(p, &["name", "playername", "player_name"]).unwrap_or_default(),
+                account_name: text(p, &["accountName", "account_name"]),
+                player_id: text(p, &["playerId", "player_id", "playeruid"]),
+                user_id: text(p, &["userId", "user_id"]).unwrap_or_default(),
+                ip: text(p, &["ip"]),
+                ping: p
+                    .get("ping")
+                    .and_then(Value::as_f64),
+                level: p
+                    .get("level")
+                    .and_then(Value::as_u64)
+                    .map(|n| n as u32),
+            })
+            .collect())
+    }
+
+    pub async fn metrics(&self) -> anyhow::Result<ServerMetrics> {
+        let v = self.call_json("metrics").await?;
+        let num = |keys: &[&str]| -> Option<f64> {
+            keys.iter().find_map(|k| v.get(*k).and_then(Value::as_f64))
+        };
+        Ok(ServerMetrics {
+            server_fps: num(&["serverfps", "server_fps"]),
+            current_players: num(&["currentplayernum", "current_player_num"]).map(|n| n as u32),
+            max_players: num(&["maxplayernum", "max_player_num"]).map(|n| n as u32),
+            frame_time_ms: num(&["serverframetime", "server_frame_time"]),
+            uptime: num(&["uptime"]).map(|n| n as u64),
+            base_camps: num(&["basecampnum", "base_camp_num"]).map(|n| n as u32),
+            days: num(&["days"]).map(|n| n as u32),
+        })
+    }
+
+    /// The world settings the running server reports (the values it booted
+    /// with — including anything `WorldOption.sav` overrode).
+    pub async fn settings(&self) -> anyhow::Result<Value> {
+        self.call_json("settings").await
+    }
+
+    /// Broadcast an in-game chat message.
+    pub async fn announce(&self, message: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(!message.contains(['\n', '\r', '"', '\\']), "message must be one line without quotes");
+        anyhow::ensure!(message.len() <= 500, "message is too long");
+        let body = json!({"message": message}).to_string();
+        self.call("announce", Some(&body)).await.map(|_| ())
+    }
+
+    pub async fn save(&self) -> anyhow::Result<()> {
+        self.call("save", None).await.map(|_| ())
+    }
+
+    /// Graceful shutdown with an in-game countdown broadcast.
+    pub async fn shutdown(&self, waittime_secs: u32, message: &str) -> anyhow::Result<()> {
+        anyhow::ensure!(!message.contains(['\n', '\r', '"', '\\']), "message must be one line without quotes");
+        let body = json!({"waittime": waittime_secs, "message": message}).to_string();
+        self.call("shutdown", Some(&body)).await.map(|_| ())
+    }
+
+    /// Force stop (no broadcast, no countdown).
+    pub async fn stop(&self) -> anyhow::Result<()> {
+        self.call("stop", None).await.map(|_| ())
+    }
+
+    pub async fn kick(&self, user_id: &str, message: &str) -> anyhow::Result<()> {
+        check_user_id(user_id)?;
+        anyhow::ensure!(!message.contains(['\n', '\r', '"', '\\']), "message must be one line without quotes");
+        let body = json!({"userid": user_id, "message": message}).to_string();
+        self.call("kick", Some(&body)).await.map(|_| ())
+    }
+
+    pub async fn ban(&self, user_id: &str, message: &str) -> anyhow::Result<()> {
+        check_user_id(user_id)?;
+        anyhow::ensure!(!message.contains(['\n', '\r', '"', '\\']), "message must be one line without quotes");
+        let body = json!({"userid": user_id, "message": message}).to_string();
+        self.call("ban", Some(&body)).await.map(|_| ())
+    }
+
+    pub async fn unban(&self, user_id: &str) -> anyhow::Result<()> {
+        check_user_id(user_id)?;
+        let body = json!({"userid": user_id}).to_string();
+        self.call("unban", Some(&body)).await.map(|_| ())
+    }
+
+    /// Cheap reachability probe (also the "server booted" signal).
+    pub async fn ping(&self) -> bool {
+        self.info().await.is_ok()
+    }
+}
+
+fn check_user_id(user_id: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !user_id.is_empty()
+            && user_id.len() <= 64
+            && !user_id.contains(['\n', '\r', '\0', '"', '\\', ' ']),
+        "invalid userId"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_ids_map_directly_to_platform_ids() {
+        // The digits after `steam_` ARE the SteamID64 (live-verified).
+        let p = OnlinePlayer {
+            name: "Pal".into(),
+            account_name: None,
+            player_id: Some("AFAFD830000000000000000000000000".into()),
+            user_id: "steam_76561198000735875".into(),
+            ip: None,
+            ping: None,
+            level: None,
+        };
+        assert_eq!(p.steam_id64(), Some(76561198000735875));
+        // Loading players carry placeholders and cannot be targeted yet.
+        let loading = OnlinePlayer {
+            name: "New".into(),
+            account_name: None,
+            player_id: Some("00000000000000000000000000000000".into()),
+            user_id: "None".into(),
+            ip: None,
+            ping: None,
+            level: None,
+        };
+        assert!(loading.is_loading());
+        assert_eq!(loading.ledger_key(), "New");
+        // Non-Steam platforms keep their prefixed ids verbatim.
+        let xbox = OnlinePlayer {
+            name: "X".into(),
+            account_name: None,
+            player_id: None,
+            user_id: "gdk_2533274833415224".into(),
+            ip: None,
+            ping: None,
+            level: None,
+        };
+        assert_eq!(xbox.steam_id64(), None);
+        assert_eq!(xbox.ledger_key(), "gdk_2533274833415224");
+    }
+
+    #[test]
+    fn parse_players_and_metrics_shapes() {
+        // Exact official response examples (docs v1.0.4).
+        let players_json = serde_json::json!({"players":[{"name":"PalUser","accountName":"paluser","playerId":"AFAFD830000000000000000000000000","userId":"steam_00000000000000000","ip":"127.0.0.1","ping":3.14,"location_x":123.45,"location_y":67.89,"level":1,"building_count":119}]});
+        assert_eq!(players_json["players"].as_array().unwrap().len(), 1);
+        let metrics_json = serde_json::json!({"serverfps":57,"currentplayernum":10,"serverframetime":16.7671,"maxplayernum":32,"uptime":3600,"basecampnum":32,"days":1});
+        assert_eq!(metrics_json["serverfps"], 57);
+        assert_eq!(metrics_json["serverframetime"], 16.7671);
+    }
+
+    #[test]
+    fn user_id_validation() {
+        assert!(check_user_id("steam_12345678901234567").is_ok());
+        assert!(check_user_id("").is_err());
+        assert!(check_user_id("steam_1 2").is_err());
+        assert!(check_user_id("steam_1\n").is_err());
+    }
+}

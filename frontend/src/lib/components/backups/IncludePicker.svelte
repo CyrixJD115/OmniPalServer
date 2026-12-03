@@ -63,8 +63,8 @@
         {:else}
           {#each items as item}
             <label class="flex items-center gap-2 cursor-pointer hover:bg-deep-700/40 rounded px-2 py-1 text-xs">
-              <input type="checkbox" checked={checked.has(item.name)} onchange={() => toggle(item.name)} class="accent-bedrock-500" />
-              <span class={item.is_dir ? 'font-semibold text-bedrock-300' : 'text-deep-200'}>{item.name}</span>
+              <input type="checkbox" checked={checked.has(item.name)} onchange={() => toggle(item.name)} class="accent-pal-500" />
+              <span class={item.is_dir ? 'font-semibold text-pal-300' : 'text-deep-200'}>{item.name}</span>
               {#if item.is_dir}
                 <span class="text-deep-400 text-[10px]">(directory)</span>
               {/if}
@@ -75,7 +75,7 @@
 
       <div class="flex gap-2 justify-end mt-4">
         <button onclick={oncancel} class="btn-secondary text-xs">Cancel</button>
-        <button onclick={() => onconfirm([...checked])} class="btn-ghost text-xs px-3 py-1 rounded uppercase tracking-wider border border-bedrock-500/40 text-bedrock-400 hover:bg-bedrock-500/10">
+        <button onclick={() => onconfirm([...checked])} class="btn-ghost text-xs px-3 py-1 rounded uppercase tracking-wider border border-pal-500/40 text-pal-400 hover:bg-pal-500/10">
           Confirm ({checked.size})
         </button>
       </div>

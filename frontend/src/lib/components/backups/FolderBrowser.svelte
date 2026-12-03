@@ -71,7 +71,7 @@
               onclick={() => enterDir(entry)}
               class="w-full text-left flex items-center gap-2 px-2 py-1.5 rounded hover:bg-deep-700/40 text-xs text-deep-200 transition"
             >
-              <span class="text-bedrock-400 font-semibold">{entry.name}</span>
+              <span class="text-pal-400 font-semibold">{entry.name}</span>
             </button>
           {/each}
         {/if}
@@ -79,7 +79,7 @@
 
       <div class="flex gap-2 justify-end mt-4">
         <button onclick={oncancel} class="btn-secondary text-xs">Cancel</button>
-        <button onclick={() => onconfirm(base)} class="btn-ghost text-xs px-3 py-1 rounded uppercase tracking-wider border border-bedrock-500/40 text-bedrock-400 hover:bg-bedrock-500/10">
+        <button onclick={() => onconfirm(base)} class="btn-ghost text-xs px-3 py-1 rounded uppercase tracking-wider border border-pal-500/40 text-pal-400 hover:bg-pal-500/10">
           Select &quot;/{base || '.'}&quot;
         </button>
       </div>

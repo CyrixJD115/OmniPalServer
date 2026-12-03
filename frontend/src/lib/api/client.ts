@@ -12,7 +12,7 @@ let activeInstance = '';
 // carry no X-Instance header and the backend silently scopes them to default.
 if (typeof localStorage !== 'undefined') {
   try {
-    const raw = localStorage.getItem('omnibedrock.active-instance');
+    const raw = localStorage.getItem('omnipal.active-instance');
     const id = raw ? (JSON.parse(raw) as unknown) : null;
     if (typeof id === 'string' && id) activeInstance = id;
   } catch { /* keep unscoped */ }
@@ -129,8 +129,8 @@ function handleSessionExpired() {
   downloadToken = '';
   downloadTokenExpiresAt = 0;
   if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem('omb_token');
-    localStorage.removeItem('omb_user');
+    localStorage.removeItem('op_token');
+    localStorage.removeItem('op_user');
   }
   if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
     window.location.assign('/login');

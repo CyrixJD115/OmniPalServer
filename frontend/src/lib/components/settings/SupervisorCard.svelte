@@ -47,7 +47,7 @@
         Auto-restart
         <input type="checkbox" checked={!!serverSettings.auto_restart}
                onchange={toggleAutoRestart}
-               class="accent-bedrock-500 w-4 h-4" />
+               class="accent-pal-500 w-4 h-4" />
       </label>
       <label class="space-y-1 block">
         <span class="text-xs text-deep-400">Restart delay (s)</span>

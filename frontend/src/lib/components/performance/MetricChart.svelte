@@ -53,7 +53,7 @@
 
   const stroke: Record<string, string> = {
     teal: 'rgb(var(--c-teal-400))',
-    bedrock: 'rgb(var(--bedrock-400))',
+    bedrock: 'rgb(var(--pal-400))',
     yellow: 'rgb(var(--c-yellow-400))',
     red: 'rgb(var(--c-red-400))',
   };

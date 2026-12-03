@@ -1,16 +1,16 @@
-# OmniBedrock configuration file.
+# OmniPal configuration file.
 #
 # Locations searched (first match wins, never merged):
 #   1. the file given via --config
 #   2. <executable dir>/config.toml
-#   3. ~/.config/omnibedrock/config.toml   (Linux; XDG_CONFIG_HOME honored)
+#   3. ~/.config/omnipal/config.toml   (Linux; XDG_CONFIG_HOME honored)
 # In --portable mode only <executable dir>/data/config.toml is read.
 #
 # Data root resolution (highest wins):
 #   --portable / portable = true          → <executable dir>/data/
 #   --global-data-dir / global_data_dir   → the given directory
-#   default                               → ~/.local/share/omnibedrock (Linux),
-#                                           %LOCALAPPDATA%\OmniBedrock (Windows)
+#   default                               → ~/.local/share/omnipal (Linux),
+#                                           %LOCALAPPDATA%\OmniPal (Windows)
 # Setting both keys in one file is an error; CLI flags beat file settings.
 #
 # Precedence for everything else (lowest to highest):
@@ -21,7 +21,7 @@
 
 # ── data root ──────────────────────────────────────────────────────────────
 # portable = true                        # everything under <exe dir>/data/
-# global_data_dir = "/srv/omnibedrock"   # custom root (relative → this file's dir)
+# global_data_dir = "/srv/omnipal"   # custom root (relative → this file's dir)
 
 # ── network ────────────────────────────────────────────────────────────────
 # host = "0.0.0.0"
@@ -31,7 +31,7 @@
 
 # ── storage paths (defaults derive from the data root; relative paths
 #    resolve against the working directory) ──────────────────────────────────
-# bedrock_server_dir = "<root>/server"     # game server + its worlds/
+# server_dir = "<root>/server"     # game server + its worlds/
 # data_dir           = "<root>"            # accounts, toolchains, caches, settings
 # logs_dir           = "<root>/logs"       # panel + audit logs
 # backups_dir        = "<root>/backups"    # world backups
@@ -45,8 +45,8 @@
 # java_bin         = "/usr/bin/java"
 
 # ── docker runtime images (auto-built when missing, unless custom) ─────────
-# docker_image_vanilla  = "omnibedrock-vanilla:latest"
-# docker_image_endstone = "omnibedrock-endstone:latest"
+# docker_image_vanilla  = "omnipal-vanilla:latest"
+# docker_image_endstone = "omnipal-endstone:latest"
 
 # ── privileged capabilities (both default to false) ────────────────────────
 # Docker bind mounts are arbitrary host filesystem access; when enabled only

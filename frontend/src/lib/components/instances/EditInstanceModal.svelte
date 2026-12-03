@@ -73,7 +73,7 @@
           <div class="mt-2 space-y-2 border border-deep-600/40 bg-deep-900/30 p-2">
             <div>
               <label for="ei-image-blank-panel-defaul" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default for the runtime)</label>
-              <input id="ei-image-blank-panel-defaul" bind:value={editForm.dockerImage} placeholder="omnibedrock-vanilla:latest" class="input w-full text-xs mt-1" />
+              <input id="ei-image-blank-panel-defaul" bind:value={editForm.dockerImage} placeholder="omnipal-vanilla:latest" class="input w-full text-xs mt-1" />
             </div>
             <div>
               <label for="ei-extra-bind-mounts-one-ho" class="text-[10px] uppercase tracking-wider text-deep-400">Extra bind mounts (one host:container[:opts] per line)</label>
@@ -99,8 +99,8 @@
         </div>
         <div class="flex flex-wrap gap-2 mt-1.5">
           {#each roleCatalog as r (r.name)}
-            <label class="flex items-center gap-1 text-[10px] uppercase tracking-wider cursor-pointer px-1.5 py-0.5 border {accessRoles.has(r.name) ? 'border-bedrock-500/60 bg-bedrock-500/10' : 'border-deep-600/40 bg-deep-900/40'}">
-              <input type="checkbox" class="accent-bedrock-500 w-3 h-3"
+            <label class="flex items-center gap-1 text-[10px] uppercase tracking-wider cursor-pointer px-1.5 py-0.5 border {accessRoles.has(r.name) ? 'border-pal-500/60 bg-pal-500/10' : 'border-deep-600/40 bg-deep-900/40'}">
+              <input type="checkbox" class="accent-pal-500 w-3 h-3"
                      checked={accessRoles.has(r.name)}
                      onchange={() => { const next = new Set(accessRoles); next.has(r.name) ? next.delete(r.name) : next.add(r.name); accessRoles = next; }} />
               <span class="w-2 h-2 inline-block" style="background: #{r.color || '99AAB5'}"></span>
@@ -120,7 +120,7 @@
                 <div class="flex flex-wrap gap-2 mt-1.5">
                   {#each roleCatalog as r (r.name)}
                     <label class="flex items-center gap-1 text-[10px] uppercase tracking-wider cursor-pointer">
-                      <input type="checkbox" class="accent-bedrock-500 w-3 h-3"
+                      <input type="checkbox" class="accent-pal-500 w-3 h-3"
                              checked={a.roles.includes(r.name)}
                              onchange={() => ontoggleentryrole(a, r.name)} />
                       <span class="w-2 h-2 inline-block" style="background: #{r.color || '99AAB5'}"></span>

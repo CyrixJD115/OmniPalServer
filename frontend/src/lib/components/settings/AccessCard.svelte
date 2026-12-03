@@ -31,8 +31,8 @@
       if (panel) panel = { ...panel, login_enabled: enabled };
       if (enabled) {
         // Login is back on: the current token-less session ends at the login page.
-        localStorage.removeItem('omb_token');
-        localStorage.removeItem('omb_user');
+        localStorage.removeItem('op_token');
+        localStorage.removeItem('op_user');
         setToken('');
         authTokenStore.set('');
         currentUser.set(null as any);
@@ -61,7 +61,7 @@
           </span>
         </span>
         <input type="checkbox" checked={panel?.login_enabled ?? true} disabled={accessBusy || !canEditSettings}
-               onchange={toggleLogin} class="accent-bedrock-500 w-4 h-4" />
+               onchange={toggleLogin} class="accent-pal-500 w-4 h-4" />
       </label>
       {#if $currentUser?.default_credentials}
         <p class="text-[10px] text-yellow-400/90 uppercase tracking-wider">

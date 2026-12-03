@@ -74,7 +74,7 @@
       {/if}
       <div class="flex mc-slot" role="group" aria-label="Time range">
         {#each RANGES as r (r)}
-          <button class="text-[11px] px-2.5 py-1 font-mono {range === r ? 'bg-bedrock-500/20 text-strong' : 'text-deep-400 hover:text-deep-200'}"
+          <button class="text-[11px] px-2.5 py-1 font-mono {range === r ? 'bg-pal-500/20 text-strong' : 'text-deep-400 hover:text-deep-200'}"
                   onclick={() => (range = r)} aria-pressed={range === r}>{r === 60 ? '1h' : `${r}m`}</button>
         {/each}
       </div>
@@ -84,7 +84,7 @@
   <!-- current values -->
   <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
     <div class="card !p-3">
-      <div class="flex items-center justify-between"><span class="text-[10px] text-deep-400 uppercase tracking-wider">Status</span><Server size={14} class="text-bedrock-400" /></div>
+      <div class="flex items-center justify-between"><span class="text-[10px] text-deep-400 uppercase tracking-wider">Status</span><Server size={14} class="text-pal-400" /></div>
       <p class="mt-2 text-lg font-bold uppercase {running ? 'text-teal-300' : 'text-deep-300'}">{$metrics?.status ?? '…'}</p>
       <p class="text-[10px] text-deep-400 font-mono">{$metrics?.usage_source ?? ''}</p>
     </div>
@@ -94,10 +94,10 @@
       <p class="text-[10px] text-deep-400">of {cpuCap}% ({cpuLimit ? `${cpuLimit} core limit` : `${$hostInfo?.cpu_count ?? '?'} cores`})</p>
     </div>
     <div class="card !p-3">
-      <div class="flex items-center justify-between"><span class="text-[10px] text-deep-400 uppercase tracking-wider">Memory</span><HardDrive size={14} class="text-bedrock-400" /></div>
+      <div class="flex items-center justify-between"><span class="text-[10px] text-deep-400 uppercase tracking-wider">Memory</span><HardDrive size={14} class="text-pal-400" /></div>
       <p class="mt-2 text-lg font-bold font-mono text-strong">{running ? `${($metrics?.memory_mb ?? 0).toFixed(0)} MB` : '—'}</p>
       <div class="mt-1 h-1.5 bg-deep-800/60 overflow-hidden">
-        <div class="h-full bg-bedrock-500 transition-all duration-500" style="width: {Math.min(100, $metrics?.memory_percent ?? 0)}%"></div>
+        <div class="h-full bg-pal-500 transition-all duration-500" style="width: {Math.min(100, $metrics?.memory_percent ?? 0)}%"></div>
       </div>
       <p class="text-[10px] text-deep-400 mt-1">{memLimit ? `limit ${memLimit} MB` : 'of host memory'} · {($metrics?.memory_percent ?? 0).toFixed(1)}%</p>
     </div>

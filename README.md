@@ -1,5 +1,5 @@
-<h1 align="center">OmniBedrock</h1>
-<p align="center"><img src="assets/OmniBedrock_Icon.png" alt="OmniBedrock" width="250"></p>
+<h1 align="center">OmniPal</h1>
+<p align="center"><img src="assets/OmniPal_Icon.png" alt="OmniPal" width="250"></p>
 
 Minecraft Bedrock / Endstone control panel with a native Rust backend and a SvelteKit, TypeScript, and Tailwind frontend. The panel runs as one binary; the game server remains a separate Endstone process.
 
@@ -23,13 +23,13 @@ The tested deployment target is Linux x86-64. Install Rust 1.90+ and Node.js 22+
 ```bash
 cargo build --release --locked
 cp .env.example .env
-# Edit .env: BEDROCK_SERVER_DIR and ENDSTONE_BIN should point to your server/runtime.
-./target/release/omnibedrock
+# Edit .env: SERVER_DIR and ENDSTONE_BIN should point to your server/runtime.
+./target/release/omnipal
 ```
 
 The release build embeds the web UI (the build script runs `npm run build` in `frontend/` automatically when needed), so **one binary serves the whole panel**: open `http://localhost:17754` for the UI, with the API under `/api/v1` on the same port. No separate frontend process is required. Set `OMNI_SKIP_FRONTEND_BUILD=1` while building to never invoke npm.
 
-A desktop window mode is available too: rebuild with `cargo build --release --locked --features desktop` (Linux needs the `webkit2gtk-4.1` library installed) and run `./target/release/omnibedrock --desktop`. The same single-process server starts and the panel opens in a native WebKit window; closing the window shuts everything down cleanly. Without the feature the flag prints a clear rebuild hint.
+A desktop window mode is available too: rebuild with `cargo build --release --locked --features desktop` (Linux needs the `webkit2gtk-4.1` library installed) and run `./target/release/omnipal --desktop`. The same single-process server starts and the panel opens in a native WebKit window; closing the window shuts everything down cleanly. Without the feature the flag prints a clear rebuild hint.
 
 When there are no users, startup creates an `Admin` account with owner role using the default password `123456`, prints it once to stderr, and warns you to change it (the panel shows a first-run hint after you sign in). Until the default password is changed, the listener is pinned to loopback even when `OMNI_HOST` is a wildcard address. Set `ADMIN_PASSWORD` to use a supplied initial password (6+ characters) instead; changing the password anywhere flips the default-credentials flag off and releases the configured bind address. Leave `SECRET_KEY` blank to generate a private persisted key, or supply a random secret of at least 32 characters. Bootstrap credentials are not written to the backend log.
 
@@ -44,9 +44,9 @@ npm run dev
 
 Open **http://localhost:17755**. The API listens on **17754**, and Vite forwards `/api`, including WebSockets, to it. `bash scripts/dev.sh` launches both processes after dependencies are installed. Old `start.py` / `dev.py` remain convenience wrappers and now launch the Rust backend. (The Vite dev server is optional: the release binary serves the UI itself on 17754, and `npm run dev` is only needed for frontend hot reload.)
 
-For production, the single binary needs no reverse proxy for the UI. If you prefer splitting them, run `ADAPTER=node npm run build` and `HOST=127.0.0.1 PORT=17755 node build` in `frontend`, then put the frontend and API behind one reverse proxy. `deploy/nginx.conf` includes the required WebSocket headers; change the Docker service names to your native upstream addresses. Move the frontend to an internal port if your proxy owns 17755. Use HTTPS at the proxy when accessing the panel remotely. `deploy/omnibedrock.service` is a systemd example; adjust its user, paths, and stop timeout for your hooks.
+For production, the single binary needs no reverse proxy for the UI. If you prefer splitting them, run `ADAPTER=node npm run build` and `HOST=127.0.0.1 PORT=17755 node build` in `frontend`, then put the frontend and API behind one reverse proxy. `deploy/nginx.conf` includes the required WebSocket headers; change the Docker service names to your native upstream addresses. Move the frontend to an internal port if your proxy owns 17755. Use HTTPS at the proxy when accessing the panel remotely. `deploy/omnipal.service` is a systemd example; adjust its user, paths, and stop timeout for your hooks.
 
-`bash scripts/package.sh` creates `dist/omnibedrock-linux.tar.gz` with the release binary (UI embedded) and deployment files; `FEATURES=desktop bash scripts/package.sh` builds in the desktop window mode. The default binary dynamically links the platform C runtime; use a matching Linux distribution. Static builds can be made with an installed musl Rust target/toolchain and `cargo build --release --locked --target x86_64-unknown-linux-musl`.
+`bash scripts/package.sh` creates `dist/omnipal-linux.tar.gz` with the release binary (UI embedded) and deployment files; `FEATURES=desktop bash scripts/package.sh` builds in the desktop window mode. The default binary dynamically links the platform C runtime; use a matching Linux distribution. Static builds can be made with an installed musl Rust target/toolchain and `cargo build --release --locked --target x86_64-unknown-linux-musl`.
 
 ## Docker
 
@@ -65,8 +65,8 @@ The multi-stage root Dockerfile has two runtime targets:
 - `endstone` (default): includes Endstone 0.11.16 (Minecraft Bedrock 1.26.65) in its own Python environment plus a headless JRE for the optional MCXboxBroadcast integration — drop `MCXboxBroadcastStandalone.jar` into the `broadcaster` volume. Compose pins this version; set `ENDSTONE_VERSION` deliberately to upgrade. Endstone may download Bedrock on first server start; alternatively install vanilla BDS from Settings → Server backend.
 
 ```bash
-docker build --target runtime -t omnibedrock-api .
-docker build --target endstone --build-arg ENDSTONE_VERSION=0.11.16 -t omnibedrock .
+docker build --target runtime -t omnipal-api .
+docker build --target endstone --build-arg ENDSTONE_VERSION=0.11.16 -t omnipal .
 ```
 
 The Endstone image targets `linux/amd64`. Named volumes are initialized for UID 1000; if replacing them with bind mounts, give that UID write access. The health check tests the panel API, so the panel remains healthy while the game server is stopped.
@@ -77,7 +77,7 @@ The panel never depends on its source tree or working directory. All runtime dat
 
 1. `--portable` (or `portable = true` in the config file) → `<executable dir>/data/`
 2. `--global-data-dir <path>` (or `global_data_dir` in the config file, or `OMNI_GLOBAL_DATA_DIR`) → that directory
-3. default → the platform app-data directory: `~/.local/share/omnibedrock/` on Linux (`XDG_DATA_HOME` honored), `%LOCALAPPDATA%\OmniBedrock\` on Windows, `~/Library/Application Support/omnibedrock/` on macOS
+3. default → the platform app-data directory: `~/.local/share/omnipal/` on Linux (`XDG_DATA_HOME` honored), `%LOCALAPPDATA%\OmniPal\` on Windows, `~/Library/Application Support/omnipal/` on macOS
 
 Supplying `--portable` and `--global-data-dir` together (or setting both file keys in one config file) is rejected with an explicit error; a CLI flag always beats the same-named config-file setting. Required directories are created automatically at startup, and nothing is ever written relative to wherever the binary was launched from.
 
@@ -86,7 +86,7 @@ Every remaining setting follows: **defaults → config file → environment / `.
 ### Config files
 
 - `--config <file>` — explicit path; `.toml` (preferred) or legacy `.yaml`/`.yml`. The file must exist.
-- Otherwise auto-discovered: `<executable dir>/config.toml` first, then `~/.config/omnibedrock/config.toml` on Linux (XDG_CONFIG_HOME honored). Windows/macOS use the executable-side file only.
+- Otherwise auto-discovered: `<executable dir>/config.toml` first, then `~/.config/omnipal/config.toml` on Linux (XDG_CONFIG_HOME honored). Windows/macOS use the executable-side file only.
 - Config discovery never consults the data directory, so data-root settings cannot create circular resolution.
 - Only one file is ever read — discovered files are never merged.
 - Unknown keys are rejected (typo protection). Secrets (`SECRET_KEY`, `CURSEFORGE_API_KEY`, `ADMIN_PASSWORD`) are never read from config files — keep them in the environment or `.env`.
@@ -107,19 +107,19 @@ Whatever resolves the root, the layout under it is the same:
 └── tools/         # uv/Python/Endstone toolchains
 ```
 
-Explicit `--data-dir`/`--bedrock-server-dir`/`--logs-dir`/`--backups-dir` (or their env vars) still override individual locations, and external drives/paths can be mixed in deliberately. Limitations: the directory must be writable, and network mounts need to allow the executable's file locking. System-wide and portable state are never mixed — portable mode ignores the other config locations.
+Explicit `--data-dir`/`--pal-server-dir`/`--logs-dir`/`--backups-dir` (or their env vars) still override individual locations, and external drives/paths can be mixed in deliberately. Limitations: the directory must be writable, and network mounts need to allow the executable's file locking. System-wide and portable state are never mixed — portable mode ignores the other config locations.
 
 ### Paths
 
 | Path | Default | Controls |
 | --- | --- | --- |
-| `BEDROCK_SERVER_DIR` / `--bedrock-server-dir` | `<root>/server` | Game server root (binary, `worlds/`, properties) |
+| `SERVER_DIR` / `--pal-server-dir` | `<root>/server` | Game server root (binary, `worlds/`, properties) |
 | `DATA_DIR` / `--data-dir` | `<root>` | Accounts, roles, panel settings, signing key, uv/Python/Endstone toolchains |
 | `LOGS_DIR` / `--logs-dir` | `<root>/logs` | Audit log, tracing, console replay spool |
 | `BACKUPS_DIR` / `--backups-dir` | `<root>/backups` | World backups |
 | `CACHE_DIR` / `--cache-dir` | `<root>/cache` | Download caches (CurseForge images); follows DATA_DIR unless set |
 
-Paths containing spaces are fully supported; the Endstone toolchain relocates to `~/.local/state/omnibedrock/` automatically because the Endstone launcher's `LD_PRELOAD`/`LD_LIBRARY_PATH` cannot contain spaces (see startup log for the resolved location). Temporary files use the OS temp dir (`TMPDIR`).
+Paths containing spaces are fully supported; the Endstone toolchain relocates to `~/.local/state/omnipal/` automatically because the Endstone launcher's `LD_PRELOAD`/`LD_LIBRARY_PATH` cannot contain spaces (see startup log for the resolved location). Temporary files use the OS temp dir (`TMPDIR`).
 
 ### Other settings
 
@@ -147,18 +147,18 @@ Paths containing spaces are fully supported; the Endstone toolchain relocates to
 The startup log reports the resolved configuration: data mode (default / global-data-dir / portable), config source, every effective path, and the detected Endstone/BDS toolchain versions — facts read from the on-disk markers, not assumptions. Example:
 
 ```bash
-# Platform default: ~/.local/share/omnibedrock (created on first start)
-omnibedrock
+# Platform default: ~/.local/share/omnipal (created on first start)
+omnipal
 
 # Custom data root (CLI, env, or config file)
-omnibedrock --global-data-dir /srv/omnibedrock
-OMNI_GLOBAL_DATA_DIR=/srv/omnibedrock omnibedrock
+omnipal --global-data-dir /srv/omnipal
+OMNI_GLOBAL_DATA_DIR=/srv/omnipal omnipal
 
 # System install with a config file next to the binary
-omnibedrock --config /etc/omnibedrock/config.toml
+omnipal --config /etc/omnipal/config.toml
 
 # Fully self-contained tree next to the executable
-omnibedrock --portable
+omnipal --portable
 ```
 
 Upgrading is safe: the panel reuses valid installations (re-running "Install Endstone toolchain" without a version pin is a no-op when the toolchain is present), and BDS/toolchain upgrades never touch worlds, `server.properties`, or the allowlist.
@@ -200,11 +200,11 @@ Scripts and integrations use the panel's existing URL and port — no extra list
 ```bash
 curl -s http://<panel-host>:17754/api/v1/server/status \
   -H "X-API-User: Admin" \
-  -H "X-API-Key: omb_xxxxxxxxxxxx_…" \
+  -H "X-API-Key: op_xxxxxxxxxxxx_…" \
   -H "X-Instance: furralis-craft"   # optional: which server
 ```
 
-`Authorization: Bearer omb_…` is accepted as well. A key acts with its owner's permissions and never more; **read-only** keys are limited to `GET`; keys can expire, are revoked instantly, and die with their account. A request authenticated by a key cannot create, list, or revoke keys. WebSockets take a short-lived `?dt=` token from `POST /api/v1/auth/download-token` (callable with a key). Endpoints: `GET/POST /api/v1/auth/api-keys`, `DELETE /api/v1/auth/api-keys/{id}`; the full list is at `/api-docs` and `/openapi.json`.
+`Authorization: Bearer op_…` is accepted as well. A key acts with its owner's permissions and never more; **read-only** keys are limited to `GET`; keys can expire, are revoked instantly, and die with their account. A request authenticated by a key cannot create, list, or revoke keys. WebSockets take a short-lived `?dt=` token from `POST /api/v1/auth/download-token` (callable with a key). Endpoints: `GET/POST /api/v1/auth/api-keys`, `DELETE /api/v1/auth/api-keys/{id}`; the full list is at `/api-docs` and `/openapi.json`.
 
 ## Console protocol and reliability
 
@@ -267,14 +267,14 @@ curl -s -X POST http://localhost:17754/api/v1/instances/default/command \
 # [INFO] There are 2/20 players online: Alex, Steve
 ```
 
-### obctl: the CLI for the same API
+### opctl: the CLI for the same API
 
-`obctl` (a workspace member; `cargo build -p obctl` → `target/debug/obctl`) wraps the HTTP API for humans: `obctl login` mints a token, then `instances list|status|start|stop|restart|kill`, `obctl command [-i <id>] <command…>` prints the server's response lines, `obctl broadcaster status`, and `obctl routes` lists the API. Reads `--url/--token` or `$OB_URL`/`$OB_TOKEN`; add `--json` for raw responses.
+`opctl` (a workspace member; `cargo build -p opctl` → `target/debug/opctl`) wraps the HTTP API for humans: `opctl login` mints a token, then `instances list|status|start|stop|restart|kill`, `opctl command [-i <id>] <command…>` prints the server's response lines, `opctl broadcaster status`, and `opctl routes` lists the API. Reads `--url/--token` or `$OP_URL`/`$OP_TOKEN`; add `--json` for raw responses.
 
 ```bash
-export OB_TOKEN=$(obctl --url http://localhost:17754 login -u Admin -p … | head -1)
-obctl instances list
-obctl command default say hello
+export OP_TOKEN=$(opctl --url http://localhost:17754 login -u Admin -p … | head -1)
+opctl instances list
+opctl command default say hello
 ```
 
 ### Instances and access control
@@ -307,7 +307,7 @@ Edits are full-document PUT (no PATCH): a `PUT /instances/{id}` with only `acces
 
 ### Upgrading the panel binary
 
-After `kill`/SIGTERM the panel drains: it waits for running instances to stop gracefully before exiting, which can take tens of seconds. Wait for the process to actually exit (`systemctl --user stop omnibedrock`, or poll the PID) before replacing the binary — an immediate swap fails with `Text file busy`.
+After `kill`/SIGTERM the panel drains: it waits for running instances to stop gracefully before exiting, which can take tens of seconds. Wait for the process to actually exit (`systemctl --user stop omnipal`, or poll the PID) before replacing the binary — an immediate swap fails with `Text file busy`.
 
 ## Development and validation
 
@@ -324,9 +324,9 @@ Integration tests use temporary stores, a fake Endstone executable, and loopback
 
 ```
 backend/
-  omnibedrock-core/        shared types: configuration, errors, filesystem helpers
-  omnibedrock-server/      child supervision, console journal, metrics, backups, BDS versions, broadcaster
-  omnibedrock-api/         axum routes, WebSocket handlers, auth; integration tests
+  omnipal-core/        shared types: configuration, errors, filesystem helpers
+  omnipal-server/      child supervision, console journal, metrics, backups, BDS versions, broadcaster
+  omnipal-api/         axum routes, WebSocket handlers, auth; integration tests
 frontend/                  existing SvelteKit UI
 ```
 

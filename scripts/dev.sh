@@ -21,6 +21,6 @@ frontend_pid=$!
 echo "[dev] building backend (debug)..."
 cargo build --locked
 echo "[dev] starting backend on :${OMNI_PORT:-17754}"
-./target/debug/omnibedrock &
+./target/debug/omnipal &
 backend_pid=$!
 wait -n "$backend_pid" "$frontend_pid"

@@ -94,7 +94,7 @@
     <button
       onclick={testEntry}
       disabled={testing}
-      class="text-bedrock-400 hover:text-bedrock-300 transition text-xs px-1 py-0.5 disabled:opacity-30"
+      class="text-pal-400 hover:text-pal-300 transition text-xs px-1 py-0.5 disabled:opacity-30"
       title="Test this command"
     >{testing ? '...' : 'Test'}</button>
     <button onclick={ondelete} class="text-deep-400 hover:text-red-400 transition text-xs px-1 py-0.5">&times;</button>

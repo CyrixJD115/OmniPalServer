@@ -352,7 +352,7 @@
           onclick={() => void load(epoch, crumb.path)}
           class="text-xs px-1 py-0.5 truncate transition-colors {i === crumbs.length - 1
             ? 'text-strong font-semibold'
-            : 'text-bedrock-400 hover:text-bedrock-300'}"
+            : 'text-pal-400 hover:text-pal-300'}"
         >{crumb.name}</button>
       {/each}
     </div>
@@ -431,7 +431,7 @@
     ondragleave={onDragLeave}
     ondrop={onDrop}
   >
-    <div class={dragOver ? 'border-2 border-dashed border-bedrock-400/60 -m-1 p-1' : ''}>
+    <div class={dragOver ? 'border-2 border-dashed border-pal-400/60 -m-1 p-1' : ''}>
       <table class="w-full text-xs">
         <thead>
           <tr class="text-left text-deep-400 uppercase tracking-wider text-[10px]">
@@ -454,11 +454,11 @@
                     title={entry.is_dir ? `Open ${entry.name}` : `View ${entry.name}`}
                   >
                     {#if entry.is_dir}
-                      <Folder size={13} class="text-bedrock-400 shrink-0" />
+                      <Folder size={13} class="text-pal-400 shrink-0" />
                     {:else}
                       <FileText size={13} class="text-deep-400 shrink-0" />
                     {/if}
-                    <span class="truncate {entry.is_dir ? 'text-bedrock-300' : 'text-deep-200'}">{entry.name}</span>
+                    <span class="truncate {entry.is_dir ? 'text-pal-300' : 'text-deep-200'}">{entry.name}</span>
                   </button>
                 </td>
                 <td class="py-1.5 pr-2 font-mono text-deep-400">{entry.is_dir ? '—' : fmtSize(entry.size)}</td>
@@ -501,7 +501,7 @@
       </table>
       {#if path !== ''}
         <div class="pt-2">
-          <button onclick={() => void load(epoch, parentPath(path))} class="text-[10px] uppercase tracking-wider text-bedrock-400 hover:text-bedrock-300 px-2 flex items-center gap-1">
+          <button onclick={() => void load(epoch, parentPath(path))} class="text-[10px] uppercase tracking-wider text-pal-400 hover:text-pal-300 px-2 flex items-center gap-1">
             .. up one level
           </button>
         </div>
@@ -514,7 +514,7 @@
     <div class="card">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h3 class="card-header mb-0 font-mono flex items-center gap-2">
-          <FileCode size={13} class="text-bedrock-400" />
+          <FileCode size={13} class="text-pal-400" />
           {editPath}
           {#if editDirty}<span class="text-yellow-400 text-[10px] uppercase tracking-wider">unsaved</span>{/if}
           {#if jsonProblem}<span class="text-red-300 text-[10px] normal-case tracking-normal font-sans" title="Comments and a byte-order mark are allowed, as Bedrock accepts them">JSON error: {jsonProblem}</span>{/if}
@@ -523,12 +523,12 @@
           {#if pretty}
             <div class="flex border-2 border-deep-600/40 overflow-hidden">
               <button onclick={() => switchView('pretty')}
-                      class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors " + (viewMode === 'pretty' ? 'bg-bedrock-500/20 text-bedrock-300' : 'text-deep-400 hover:text-strong')}
+                      class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors " + (viewMode === 'pretty' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
                       title="Rendered view">
                 <Eye size={11} /> Pretty
               </button>
               <button onclick={() => switchView('raw')}
-                      class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors border-l-2 border-deep-600/40 " + (viewMode === 'raw' ? 'bg-bedrock-500/20 text-bedrock-300' : 'text-deep-400 hover:text-strong')}
+                      class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors border-l-2 border-deep-600/40 " + (viewMode === 'raw' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
                       title="Raw text editor">
                 <FileCode size={11} /> Raw
               </button>
@@ -556,7 +556,7 @@
               {#each pretty.rows as row, i}
                 {#if row.kind === 'pair'}
                   <tr class="border-b border-deep-700/30 hover:bg-deep-800/40 transition-colors">
-                    <td class="py-1 px-3 text-bedrock-300 align-top">{row.key}</td>
+                    <td class="py-1 px-3 text-pal-300 align-top">{row.key}</td>
                     <td class="py-1 px-3 text-deep-100 break-all">
                       {row.value}
                       {#if row.comment}<span class="text-deep-500 ml-2">{row.comment}</span>{/if}

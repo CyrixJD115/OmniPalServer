@@ -12,7 +12,7 @@ if [[ -n "$FEATURES" ]]; then
 else
   cargo build --release --locked
 fi
-mkdir -p dist/omnibedrock
-cp target/release/omnibedrock README.md LICENSE .env.example dist/omnibedrock/
-cp deploy/config.example.toml deploy/omnibedrock.service dist/omnibedrock/
-tar -czf dist/omnibedrock-linux.tar.gz -C dist omnibedrock
+mkdir -p dist/omnipal
+cp target/release/omnipal README.md LICENSE .env.example dist/omnipal/
+cp deploy/config.example.toml deploy/omnipal.service dist/omnipal/
+tar -czf dist/omnipal-linux.tar.gz -C dist omnipal

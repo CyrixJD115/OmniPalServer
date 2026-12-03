@@ -42,7 +42,7 @@
         <span>The server is stopped first. The current world is kept as a hidden pre-restore copy (the newest two are kept), so this can be undone from the Files tab.</span>
       </div>
       <label class="flex items-center gap-2 cursor-pointer text-deep-200">
-        <input type="checkbox" bind:checked={startAfter} class="accent-bedrock-500" /> Start the server after restoring
+        <input type="checkbox" bind:checked={startAfter} class="accent-pal-500" /> Start the server after restoring
       </label>
       <label class="block text-deep-300">Type the world name to confirm
         <input class="input w-full mt-1 text-xs" bind:value={typed} placeholder={target.world} disabled={busy} />

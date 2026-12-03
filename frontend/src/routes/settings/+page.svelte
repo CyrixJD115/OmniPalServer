@@ -51,7 +51,7 @@
       {#each SECTIONS as s (s.id)}
         <button onclick={() => go(s.id)} aria-current={section === s.id ? 'page' : undefined}
                 class="flex items-center gap-2.5 px-3 py-2 text-left whitespace-nowrap transition-colors border-l-2
-                       {section === s.id ? 'bg-bedrock-500/15 border-bedrock-400 text-strong' : 'border-transparent text-deep-300 hover:bg-deep-800/50 hover:text-deep-100'}">
+                       {section === s.id ? 'bg-pal-500/15 border-pal-400 text-strong' : 'border-transparent text-deep-300 hover:bg-deep-800/50 hover:text-deep-100'}">
           <s.icon size={14} class="shrink-0" />
           <span class="min-w-0">
             <span class="block text-xs font-semibold uppercase tracking-wider">{s.label}</span>

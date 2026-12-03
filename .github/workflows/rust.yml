@@ -26,8 +26,8 @@ jobs:
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
         with:
-          name: omnibedrock-linux
-          path: target/release/omnibedrock
+          name: omnipal-linux
+          path: target/release/omnipal
 
   # The image build is compile-checked here because it copies files the Rust
   # build `include_str!`s (openapi.json) and layers the UI build; drift between
@@ -37,4 +37,4 @@ jobs:
     needs: verify
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t omnibedrock:ci .
+      - run: docker build -t omnipal:ci .

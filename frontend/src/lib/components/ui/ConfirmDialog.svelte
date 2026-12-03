@@ -38,7 +38,7 @@
                 class="btn-ghost text-xs px-4 py-2 rounded uppercase tracking-wider font-semibold
                        {variant === 'danger' ? 'text-red-400 hover:bg-red-500/10 border-red-500/30' :
                         variant === 'warning' ? 'text-yellow-400 hover:bg-yellow-500/10 border-yellow-500/30' :
-                        'text-bedrock-400 hover:bg-bedrock-500/10 border-bedrock-500/30'}
+                        'text-pal-400 hover:bg-pal-500/10 border-pal-500/30'}
                        border">
           {confirmText}
         </button>

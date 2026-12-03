@@ -144,7 +144,7 @@
       <div class="pixel-divider mt-2 w-32"></div>
     </div>
     {#if $backupRunning}
-      <span class="flex items-center gap-1.5 text-bedrock-300 text-xs uppercase tracking-wider"><span class="w-2 h-2 rounded-full bg-bedrock-500 animate-pulse"></span> Backup running</span>
+      <span class="flex items-center gap-1.5 text-pal-300 text-xs uppercase tracking-wider"><span class="w-2 h-2 rounded-full bg-pal-500 animate-pulse"></span> Backup running</span>
     {/if}
   </div>
 
@@ -160,7 +160,7 @@
     {#each tabs as t (t.id)}
       <button role="tab" aria-selected={tab === t.id} onclick={() => (tab = t.id)}
               class="text-xs px-4 py-2 uppercase tracking-wider font-semibold transition rounded-t flex items-center gap-1.5
-                     {tab === t.id ? 'bg-deep-800/60 text-strong border-b-2 border-bedrock-500' : 'text-deep-400 hover:text-deep-200'}">
+                     {tab === t.id ? 'bg-deep-800/60 text-strong border-b-2 border-pal-500' : 'text-deep-400 hover:text-deep-200'}">
         <t.icon size={12} /> {t.label}
       </button>
     {/each}
@@ -222,7 +222,7 @@
         {#each filteredEvents as ev, i (i)}
           {@const e = ev as Record<string, any>}
           <div class="flex gap-2">
-            <span class="shrink-0 w-10 text-right {e.type === 'error' ? 'text-red-400' : e.type === 'done' ? 'text-teal-300' : e.type === 'progress' ? 'text-bedrock-300' : 'text-deep-400'}">{String(e.type).toUpperCase().slice(0, 4)}</span>
+            <span class="shrink-0 w-10 text-right {e.type === 'error' ? 'text-red-400' : e.type === 'done' ? 'text-teal-300' : e.type === 'progress' ? 'text-pal-300' : 'text-deep-400'}">{String(e.type).toUpperCase().slice(0, 4)}</span>
             {#if e.percent !== undefined}<span class="text-deep-400 shrink-0 w-10">{e.percent}%</span>{/if}
             <span class="text-deep-200 break-all">{e.line ?? e.message ?? e.phase ?? ''}</span>
           </div>

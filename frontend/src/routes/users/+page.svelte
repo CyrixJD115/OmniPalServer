@@ -23,7 +23,7 @@
   function tabClass(target: 'users' | 'roles'): string {
     return 'flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase tracking-wider font-semibold transition-all border-b-2 ' +
       (tab === target
-        ? 'border-bedrock-400 text-bedrock-300 bg-bedrock-500/10'
+        ? 'border-pal-400 text-pal-300 bg-pal-500/10'
         : 'border-transparent text-deep-400 hover:text-deep-200');
   }
 </script>
