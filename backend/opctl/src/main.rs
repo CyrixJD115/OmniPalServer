@@ -14,6 +14,7 @@
 //!     opctl whitelist on | off | add steam_… | remove steam_…
 //!     opctl settings get ServerName | settings set ServerName "My Server"
 //!     opctl mods                             # UE4SS / logic / native mods
+//!     opctl mods upload ./MyMod.zip          # auto-classified by content
 //!     opctl saves                            # save worlds + active world
 //!     opctl backup | backups list | backups restore <file>
 //!     opctl rest players                     # raw game REST API passthrough
@@ -236,6 +237,8 @@ enum ModsCmd {
     },
     /// Remove a mod: opctl mods delete script MyMod | logic Big.pak | native PalDefender
     Delete { kind: String, name: String },
+    /// Upload a mod archive (zip/pak/dll); classified by content.
+    Upload { file: String },
 }
 
 #[derive(Subcommand, Clone)]
@@ -785,6 +788,19 @@ async fn runtime(
                     .await?;
                 done(&body, json_mode, &scope)?;
             }
+            ModsCmd::Upload { file } => {
+                let bytes = std::fs::read(&file)?;
+                let filename = std::path::Path::new(&file)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "mod.zip".into());
+                let part = reqwest::multipart::Part::bytes(bytes).file_name(filename);
+                let form = reqwest::multipart::Form::new().part("file", part);
+                let body = client
+                    .post_multipart_scoped("/mods/upload", instance, form)
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
         },
         RuntimeCmd::Saves => {
             let body = client.get_scoped("/saves", instance).await?;
@@ -1046,6 +1062,19 @@ impl Client {
         let request = self
             .auth(self.http.delete(self.endpoint(path)))
             .header("X-Instance", instance);
+        self.send(request).await
+    }
+
+    async fn post_multipart_scoped(
+        &self,
+        path: &str,
+        instance: &str,
+        form: reqwest::multipart::Form,
+    ) -> anyhow::Result<Value> {
+        let request = self
+            .auth(self.http.post(self.endpoint(path)))
+            .header("X-Instance", instance)
+            .multipart(form);
         self.send(request).await
     }
 

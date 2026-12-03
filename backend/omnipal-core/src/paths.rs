@@ -112,6 +112,8 @@ pub struct InstancePaths {
     pub backup_settings_path: PathBuf,
     pub whitelist_path: PathBuf,
     pub players_path: PathBuf,
+    /// == /palworld/steamapps (Steam appmanifest for build ids).
+    pub steamapps: PathBuf,
 }
 
 impl InstancePaths {
@@ -129,6 +131,7 @@ impl InstancePaths {
             backup_settings_path: root.join("backup_settings.yaml"),
             whitelist_path: root.join("whitelist.yaml"),
             players_path: root.join("players.json"),
+            steamapps: root.join("steamapps"),
             logs,
             root,
         }
@@ -165,6 +168,10 @@ impl InstancePaths {
             &self.nativemods,
             &self.backups,
             &self.console,
+            // Bind-mount source for /palworld/steamapps (the Steam install
+            // manifest the panel reads for build ids); docker would otherwise
+            // create it root-owned on first run.
+            &self.root.join("steamapps"),
         ] {
             tokio::fs::create_dir_all(dir)
                 .await
@@ -214,6 +221,7 @@ mod tests {
             Path::new("/data/instances/pals/mods/mods.txt")
         );
         assert_eq!(p.console, Path::new("/data/instances/pals/logs/console"));
+        assert_eq!(p.steamapps, Path::new("/data/instances/pals/steamapps"));
     }
 
     #[tokio::test]

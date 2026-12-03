@@ -34,9 +34,9 @@ export function isTreeFile(name: string): boolean {
 }
 
 /**
- * Parse Minecraft-style .properties text into table rows. Everything is
+ * Parse key=value (.properties-style) text into table rows. Everything is
  * preserved: full-line comments (# or !), blank lines, inline comments cut
- * off the value (Minecraft's own convention), and separator-less lines that
+ * off the value (the usual convention), and separator-less lines that
  * carry only a key.
  */
 export function parseProperties(text: string): PropertyRow[] {

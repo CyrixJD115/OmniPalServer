@@ -9,12 +9,12 @@
 
   type Entry = Awaited<ReturnType<typeof api.listAudit>>[number];
   const PAGE = 100;
-  const CATEGORIES = ['addons', 'auth', 'backup', 'broadcaster', 'console', 'files', 'general', 'instances', 'player', 'plugins', 'properties', 'server', 'settings'];
+  const CATEGORIES = ['auth', 'backup', 'console', 'files', 'general', 'instances', 'mods', 'player', 'properties', 'rest', 'server', 'settings', 'whitelist'];
   const COLORS: Record<string, string> = {
     server: 'text-teal-300', instances: 'text-teal-300', console: 'text-teal-300',
     player: 'text-pal-300', auth: 'text-red-300', settings: 'text-purple-300',
     backup: 'text-green-300', files: 'text-yellow-300', properties: 'text-yellow-300',
-    addons: 'text-pal-300', plugins: 'text-pal-300', broadcaster: 'text-purple-300',
+    mods: 'text-pal-300', whitelist: 'text-teal-300', rest: 'text-purple-300',
   };
 
   let entries = $state<Entry[]>([]);

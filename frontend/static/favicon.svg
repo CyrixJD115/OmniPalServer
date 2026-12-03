@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- OmniPal mark: a Pal sphere — deep navy, yellow band, pale highlight. -->
+  <defs>
+    <linearGradient id="navy" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b2f5c"/>
+      <stop offset="1" stop-color="#0a1224"/>
+    </linearGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f4ca0e"/>
+      <stop offset="1" stop-color="#fad939"/>
+    </linearGradient>
+  </defs>
+  <circle cx="32" cy="32" r="30" fill="url(#navy)" stroke="#374f80" stroke-width="2"/>
+  <path d="M2 32a30 30 0 0 0 60 0Z" fill="#0a1224"/>
+  <rect x="3" y="29" width="58" height="6" rx="3" fill="url(#band)"/>
+  <circle cx="32" cy="32" r="9" fill="#0a1224" stroke="#fad939" stroke-width="4"/>
+  <ellipse cx="22" cy="19" rx="7" ry="4" fill="#ffffff" opacity="0.35" transform="rotate(-25 22 19)"/>
+</svg>

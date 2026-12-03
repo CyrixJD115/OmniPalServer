@@ -415,7 +415,7 @@
     <div class="flex items-center justify-between gap-3 border border-yellow-500/40 bg-yellow-500/5 px-3 py-2">
       <p class="flex items-center gap-2 text-xs text-yellow-300">
         <TriangleAlert size={14} class="shrink-0" />
-        Changes under worlds/ or plugins/ need a server restart to take effect.
+        Changes under server/ (Pal/Saved), mods/, logicmods/ or nativemods/ need a server restart to take effect.
       </p>
       <button onclick={() => (restartNeeded = false)} class="text-yellow-400 hover:text-yellow-300 text-xs uppercase tracking-wider">
         <Check size={14} />
@@ -518,7 +518,7 @@
           <FileCode size={13} class="text-pal-400" />
           {editPath}
           {#if editDirty}<span class="text-yellow-400 text-[10px] uppercase tracking-wider">unsaved</span>{/if}
-          {#if jsonProblem}<span class="text-red-300 text-[10px] normal-case tracking-normal font-sans" title="Comments and a byte-order mark are allowed, as Bedrock accepts them">JSON error: {jsonProblem}</span>{/if}
+          {#if jsonProblem}<span class="text-red-300 text-[10px] normal-case tracking-normal font-sans" title="Comments and a byte-order mark are allowed">JSON error: {jsonProblem}</span>{/if}
         </h3>
         <div class="flex items-center gap-2">
           {#if pretty}

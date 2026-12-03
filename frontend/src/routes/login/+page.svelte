@@ -48,7 +48,7 @@
      style="background-image: radial-gradient(ellipse at 50% 30%, rgb(var(--pal-500) / 0.07) 0%, transparent 60%);">
   <div class="card w-full max-w-sm p-8">
     <div class="flex items-center gap-3 mb-6 pb-4 border-b-2 border-deep-600/40">
-      <img src="/favicon.png" alt="" class="w-8 h-8" />
+      <img src="/favicon.svg" alt="" class="w-8 h-8" />
       <div>
         <h1 class="pal-heading text-strong font-bold text-sm uppercase tracking-widest">OmniPal</h1>
         <p class="text-deep-400 text-xs uppercase tracking-wider">Control Panel</p>

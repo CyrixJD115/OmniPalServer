@@ -18,7 +18,6 @@
     { id: 'appearance', label: 'Appearance', icon: Palette, hint: 'Theme, mode, density' },
     { id: 'server', label: 'Server', icon: Server, hint: 'Runtime, version, supervisor' },
     { id: 'security', label: 'Security', icon: ShieldCheck, hint: 'Login and API keys' },
-    { id: 'integrations', label: 'Integrations', icon: Plug, hint: 'CurseForge store' },
     { id: 'about', label: 'About', icon: Info, hint: 'Panel configuration' },
   ] as const;
   type Section = (typeof SECTIONS)[number]['id'];

@@ -119,16 +119,23 @@ pub fn spawn_enforcer(
     rest: crate::palworld::rest::RestClient,
     whitelist_path: PathBuf,
     token: CancellationToken,
+    status: tokio::sync::watch::Receiver<crate::server::Snapshot>,
     report: impl Fn(String) + Send + Sync + 'static,
 ) {
     tokio::spawn(async move {
         let report = std::sync::Arc::new(report);
+        let mut status = status;
         let mut interval = tokio::time::interval(POLL_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 _ = token.cancelled() => break,
                 _ = interval.tick() => {}
+            }
+            // Each poll is a `docker exec`; skip it entirely while the
+            // container is not running (nothing to enforce, no exec spawn).
+            if status.borrow_and_update().status != crate::server::Status::Running {
+                continue;
             }
             let list = Whitelist::load(&whitelist_path);
             if !list.enabled {

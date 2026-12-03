@@ -5,6 +5,14 @@
 //! Stop ladder for a Palworld container (none of the game's endpoints save on
 //! their own, so the panel always saves first):
 //!
+//! 0. `docker update --restart=no` — the daemon's restart policy revives a
+//!    container after ANY exit (including the game's own graceful one), so a
+//!    user stop must neutralise it first or the server races back up. The
+//!    next start recreates the container with the configured policy anyway.
+//! 0. `docker update --restart=no` — the daemon's restart policy revives a
+//!    container after ANY exit (including the game's own graceful one), so a
+//!    user stop must neutralise it first or the server races back up. The
+//!    next start recreates the container with the configured policy anyway.
 //! 1. REST `save` (best effort) → REST `shutdown 1 "<msg>"` (in-game countdown)
 //! 2. wait up to `stop_timeout` for the container to exit on its own
 //! 3. `docker stop -t <stop_timeout>` (SIGTERM → psp's init.sh term handler)
@@ -99,6 +107,10 @@ pub(super) async fn terminate(
     let RunKind::Container {
         container, child, ..
     } = &mut r.kind;
+    // 0. The restart policy would revive the container after its own exit.
+    if let Err(e) = docker::set_restart_policy(container, "no").await {
+        tracing::warn!(%e, container, "could not neutralise the restart policy before stopping");
+    }
     if force {
         docker::kill(container).await;
         let _ =

@@ -100,6 +100,33 @@ pub async fn kill(container: &str) {
     .await;
 }
 
+/// Change a container's restart policy live (`unless-stopped` | `no` | …)
+/// without recreating it. Used before a user-initiated stop: the policy
+/// revives a container after ANY exit — including the game's own graceful
+/// shutdown — so it must be neutralised first or a "Stop" races the daemon.
+pub async fn set_restart_policy(container: &str, policy: &str) -> anyhow::Result<()> {
+    let output = tokio::time::timeout(
+        DOCKER_TIMEOUT,
+        tokio::process::Command::new("docker")
+            .args(["update", "--restart", policy, container])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output(),
+    )
+    .await
+    .context("docker update timed out")?
+    .context("failed to run docker update")?;
+    if !output.status.success() {
+        bail!(
+            "docker update {} failed: {}",
+            container,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 /// Best-effort removal of a container before `docker run` reuses its name
 /// (stopped containers persist, so `docker start` would resurrect stale
 /// image/mount configuration).
@@ -167,10 +194,7 @@ pub fn mount_args(
             paths.logicmods.display()
         ),
         format!("{}:/palworld/nativemods", paths.nativemods.display()),
-        format!(
-            "{}:/palworld/steamapps",
-            paths.root.join("steamapps").display()
-        ),
+        format!("{}:/palworld/steamapps", paths.steamapps.display()),
     ];
     for spec in extra {
         let parts: Vec<&str> = spec.split(':').collect();

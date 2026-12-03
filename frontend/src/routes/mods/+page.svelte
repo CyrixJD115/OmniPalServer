@@ -84,11 +84,11 @@
   }
 
   const running = $derived($serverStatus.status === 'running');
-  const tabs = [
+  const tabs = $derived([
     { id: 'script' as const, label: 'UE4SS', count: ue4ss?.mods.length ?? 0 },
     { id: 'logic' as const, label: 'Logic (.pak)', count: logic.length },
     { id: 'native' as const, label: 'Native DLL', count: native.length },
-  ] as const;
+  ] as const);
 </script>
 
 <div class="space-y-4">

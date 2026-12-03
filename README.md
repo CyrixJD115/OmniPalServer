@@ -43,7 +43,9 @@ Requirements: Docker with a reachable daemon, ~12 GB disk for the game files, po
 git clone https://github.com/CyrixJD115/OmniPalServer.git
 cd OmniPalServer
 cp .env.example .env          # set ADMIN_PASSWORD (or leave blank for the pinned default)
-docker compose up --build -d
+# Let the unprivileged panel user reach the Docker daemon:
+echo "DOCKER_GID=$(getent group docker | cut -d: -f3)" >> .env
+docker compose up --build -d   # needs the compose plugin (docker-compose-v2 / Docker Desktop)
 docker compose logs -f panel
 ```
 
@@ -54,7 +56,11 @@ takes several minutes. The healthcheck covers the panel only, so the panel stays
 game installs.
 
 The panel needs `/var/run/docker.sock` mounted (as in `docker-compose.yml`) — that is how it
-builds the game image and drives the per-instance containers.
+builds the game image and drives the per-instance containers. The socket is owned by the host's
+`docker` group, so set `DOCKER_GID` to that group's id (above) — the entrypoint gives the
+panel's `omni` user that group, the same way psp-palworld-server's `init.sh` maps `PUID`/`PGID`.
+`PUID`/`PGID` (defaults 1000) run the panel — and every game container it creates — as that
+uid/gid, so the bind-mounted save/mod directories stay writable on both sides.
 
 ## Ports
 

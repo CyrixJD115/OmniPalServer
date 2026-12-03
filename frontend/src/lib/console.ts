@@ -7,7 +7,7 @@ const ansi = new AnsiUp();
 ansi.use_classes = false;
 
 // Matches the bare tag and the timestamped shapes real servers print:
-// `[01:35:27 WARNING]` (Endstone), `[2026-11-18 01:35:27:123 INFO]` (BDS),
+// `[01:35:27 WARNING]`, `[2026-11-18 01:35:27:123 INFO]` (Unreal server logs),
 // `[01:41:41.540 main/INFO]` (MCXboxBroadcast). Mirrors the backend's
 // detect_level so locally classified lines agree with streamed ones.
 const LEVEL_RE = /\[(?:[^[\]\n]{0,48}?[\s/])?(ERROR|SEVERE|CRITICAL|FATAL|WARN(?:ING)?|INFO|DEBUG|TRACE|LOCAL)\]/i;
@@ -92,7 +92,7 @@ export interface CollapsedLine extends FeedLine {
 
 /**
  * The collapse identity of a log line: the line text with a leading
- * timestamp+level stamp stripped. Broadcaster and BDS stamp every line
+ * timestamp+level stamp stripped. Unreal servers stamp every line
  * (`[16:36:57 INFO] …`, `[2026-11-09 13:24:42:608 INFO] …`), so raw
  * byte-equality would never merge the periodic "Updated session!" spam the
  * collapser exists for — the message body is what makes two lines "the
@@ -105,19 +105,19 @@ const TIMESTAMP_STAMP_PREFIX =
 /**
  * ANSI escape sequences: CSI forms (colors, cursor moves), OSC forms
  * (window titles, hyperlinks), and bare single-character escapes. Log4j's
- * %highlight keeps emitting these on Linux pipes even after JAnsi declares
- * "advanced terminal features are not available", so jar lines arrive
- * color-wrapped while BDS lines stay plain.
+ * %highlight keeps emitting these on Linux pipes even after the engine
+ * declares "advanced terminal features are not available", so some lines
+ * arrive color-wrapped while others stay plain.
  */
 const ANSI_ESCAPE =
   /(?:\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_])/g;
 
 /**
  * The collapse identity of a log line: ANSI-stripped, timestamp-stamp
- * stripped, whitespace-normalized text. Broadcaster (Java/Log4j) and BDS
- * stamp every line with the wall clock, and the jar additionally wraps its
- * output in color codes, so raw byte-equality would never merge the
- * periodic "Updated session!" spam the collapser exists for — the message
+ * stripped, whitespace-normalized text. UE servers stamp every line with
+ * the wall clock and may wrap output in color codes, so raw byte-equality
+ * would never merge the periodic status spam the collapser exists for —
+ * the message
  * body is what makes two lines "the same".
  */
 export function collapseKey(text: string): string {

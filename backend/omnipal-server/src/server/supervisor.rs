@@ -139,11 +139,27 @@ pub(super) async fn supervise(
                 }
                 .await;
                 if result.is_ok() {
+                    let was_auto = settings.borrow().auto_restart;
                     if !new.auto_restart {
                         recheck_at = None;
                         state.send_modify(|s| s.crash_count = 0);
                     }
                     state.send_modify(|s| s.auto_restart = new.auto_restart);
+                    // A live toggle reaches the daemon immediately so the
+                    // policy matches what the UI shows; the next start
+                    // recreates the container with the same setting anyway.
+                    if new.auto_restart != was_auto && running.is_some() {
+                        let container = container_name(&launch_tx.borrow().instance_id);
+                        let policy = if new.auto_restart {
+                            "unless-stopped"
+                        } else {
+                            "no"
+                        };
+                        if let Err(e) = crate::docker::set_restart_policy(&container, policy).await
+                        {
+                            tracing::warn!(%e, "live restart-policy update failed");
+                        }
+                    }
                     settings.send_replace(new);
                 }
                 let _ = reply.send(result);

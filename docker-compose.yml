@@ -4,6 +4,8 @@
 # Docker daemon, so the panel needs the Docker socket — that is the mount
 # below, and it is root-equivalent access: keep the panel off the public
 # internet and behind the login.
+#
+#   DOCKER_GID=$(getent group docker | cut -d: -f3) docker compose up -d
 services:
   panel:
     build: .
@@ -19,26 +21,30 @@ services:
       # and pins the listener to loopback until it is changed.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:17754}
-      # File ownership of the game bind mounts must match the panel's uid —
-      # the panel passes its own uid/gid to every game container as PUID/PGID.
+      # Run the panel as this uid/gid (same model as psp-palworld-server: the
+      # entrypoint maps the image user onto them). Game containers receive
+      # the same PUID/PGID so bind mounts stay writable on both sides.
       PUID: ${PUID:-1000}
       PGID: ${PGID:-1000}
       TZ: ${TZ:-UTC}
+      # GID of the group that owns /var/run/docker.sock on the host (the
+      # `docker` group), so the unprivileged panel user can reach the daemon:
+      #   getent group docker | cut -d: -f3
+      DOCKER_GID: ${DOCKER_GID:-}
       # Operator opt-in for extra per-instance Docker bind mounts.
       DOCKER_ALLOW_HOST_MOUNTS: ${DOCKER_ALLOW_HOST_MOUNTS:-false}
       # Operator opt-in for backup pre/post shell hooks.
       BACKUP_HOOKS_ENABLED: ${BACKUP_HOOKS_ENABLED:-false}
     ports:
-      # UI + API on one port (the release binary embeds the web UI).
+      # UI + API on one port (the release binary embeds the web UI). Game
+      # ports are published by each game container, not by the panel.
       - "17754:17754"
     volumes:
       # The host Docker daemon: how the panel builds the psp-palworld-server
       # image and creates/attaches game containers.
       - /var/run/docker.sock:/var/run/docker.sock
-      - panel-data:/data
-      - panel-logs:/data/logs
-      - panel-cache:/data/cache
+      # One volume for everything the panel persists (instances, accounts,
+      # logs, cache). Game files live in per-instance volumes the panel makes.
+      - omnipal-data:/data
 volumes:
-  panel-data:
-  panel-logs:
-  panel-cache:
+  omnipal-data:

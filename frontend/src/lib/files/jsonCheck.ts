@@ -1,4 +1,4 @@
-// Bedrock reads JSON with // and /* */ comments, so pack files often carry
+// Game JSON (and UE config exports) may carry // and /* */ comments, so files often
 // them. Strip comments (outside strings) before parsing, and report the
 // first syntax error as a 1-based line so the editor can point at it.
 

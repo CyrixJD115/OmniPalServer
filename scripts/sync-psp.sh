@@ -38,7 +38,7 @@ git -C "$WORK/upstream" checkout --quiet "$NEW_PIN"
 
 echo "re-vendoring at $NEW_PIN (was $OLD_PIN)"
 mkdir -p "$TARGET"
-for entry in Dockerfile docker-compose.yml scripts; do
+for entry in Dockerfile docker-compose.yml scripts .dockerignore .gitattributes .gitignore; do
     rm -rf "$TARGET/$entry"
     cp -r "$WORK/upstream/$entry" "$TARGET/$entry"
 done

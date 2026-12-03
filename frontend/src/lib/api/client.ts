@@ -273,10 +273,14 @@ export const api = {
       body: JSON.stringify({ kind, name }),
     }),
   uploadMod: (file: File) => {
+    // Multipart like every other upload route (the backend streams the
+    // `file` field through its own byte cap); FormData sets the boundary.
+    const form = new FormData();
+    form.append('file', file);
     return fetch(`${API_BASE}/mods/upload`, {
       method: 'POST',
       headers: rawHeaders(undefined, '/mods/upload'),
-      body: file,
+      body: form,
     }).then(async r => {
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.detail ?? `Upload failed (${r.status})`);

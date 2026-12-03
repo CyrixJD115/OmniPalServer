@@ -77,7 +77,7 @@
             class="input w-32 text-xs font-mono"
             value={customHexInput}
             onchange={(e) => applyCustomAccent((e.currentTarget as HTMLInputElement).value.trim())}
-            placeholder="#38bdf8"
+            placeholder="#fad939"
             aria-label="Custom accent hex"
           />
           <button onclick={pickPreset}

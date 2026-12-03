@@ -57,8 +57,6 @@ async fn seed_instance_files(record: &InstanceRecord, paths: &InstancePaths) -> 
             .save(&whitelist)
             .await?;
     }
-    let steamapps = paths.root.join("steamapps");
-    tokio::fs::create_dir_all(&steamapps).await?;
     Ok(())
 }
 

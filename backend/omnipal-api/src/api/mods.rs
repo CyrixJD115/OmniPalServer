@@ -12,7 +12,7 @@ use super::helpers::{read_upload_field, success, value_string};
 use super::state::AppState;
 use crate::auth::User;
 
-/// Hard cap for one uploaded mod archive.
+/// Hard cap for one uploaded mod archive (.pak asset mods can be large).
 pub(super) const MAX_MOD_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 fn native_mods(svc: &Instance) -> Vec<Value> {

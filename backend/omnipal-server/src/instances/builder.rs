@@ -88,6 +88,7 @@ pub(super) async fn build_instance(
             rest.clone(),
             paths.whitelist_path.clone(),
             token.clone(),
+            server.state.clone(),
             move |line| {
                 // publish_note is async; bridge through a task.
                 let console = console.clone();

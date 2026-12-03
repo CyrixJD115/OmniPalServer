@@ -363,12 +363,15 @@ pub fn classify_zip(names: &[String], stem: &str) -> ModKind {
 }
 
 /// Entry policy for extraction: reject paths that escape the destination,
-/// symlinks, and unreasonably large entries.
+/// symlinks, and unreasonably large entries. `flatten` lifts files with the
+/// listed extensions to the destination root (logic mods: the game only
+/// loads `LogicMods/*.pak`, wherever the zip nested them).
 fn extract_zip<R: std::io::Read + std::io::Seek>(
     reader: R,
     dest: &Path,
     max_bytes: u64,
     wrap_in: Option<&str>,
+    flatten: &[&str],
 ) -> anyhow::Result<(usize, u64)> {
     let mut archive = ZipArchive::new(reader).context("read archive")?;
     let mut total = 0u64;
@@ -382,15 +385,23 @@ fn extract_zip<R: std::io::Read + std::io::Seek>(
             "archive contains an unsafe path: {name}"
         );
         let display_name = name.clone();
-        let target_name = match wrap_in {
-            Some(dir) => format!("{dir}/{name}"),
-            None => name,
+        let is_flat = flatten
+            .iter()
+            .any(|ext| name.to_ascii_lowercase().ends_with(ext));
+        let target_name = match (wrap_in, is_flat) {
+            (_, true) => name.rsplit('/').next().unwrap_or(&name).to_owned(),
+            (Some(dir), false) => format!("{dir}/{name}"),
+            (None, false) => name,
         };
-        let target = dest.join(&target_name);
         if file.is_dir() {
-            std::fs::create_dir_all(&target)?;
+            // Flattened installs (logic mods) only lift files to the root;
+            // never materialise the archive's nested directory skeleton.
+            if flatten.is_empty() {
+                std::fs::create_dir_all(dest.join(&target_name))?;
+            }
             continue;
         }
+        let target = dest.join(&target_name);
         if file
             .unix_mode()
             .is_some_and(|mode| mode & 0o170000 == 0o120000)
@@ -442,6 +453,7 @@ pub fn install_archive(
         .filter_map(|i| archive.by_index(i).ok().map(|f| f.name().to_owned()))
         .collect();
     let kind = classify_zip(&names, &stem);
+    let is_logic = matches!(kind, ModKind::Logic);
     drop(archive);
     let cursor = std::io::Cursor::new(bytes);
     let (dest, wrap) = match kind {
@@ -469,7 +481,8 @@ pub fn install_archive(
     };
     tokio::task::block_in_place(|| {
         std::fs::create_dir_all(&dest)?;
-        let (files, bytes) = extract_zip(cursor, &dest, MAX_ARCHIVE, wrap.as_deref())?;
+        let flatten: &[&str] = if is_logic { &[".pak"] } else { &[] };
+        let (files, bytes) = extract_zip(cursor, &dest, MAX_ARCHIVE, wrap.as_deref(), flatten)?;
         Ok(json!({
             "kind": match kind { ModKind::Script => "script", ModKind::Logic => "logic", ModKind::Native => "native", _ => "unknown" },
             "destination": dest.display().to_string(),
@@ -645,6 +658,13 @@ mod tests {
         // Unclassifiable archives are refused, not scattered.
         let bytes = build(&[("readme.txt", "hi")]);
         assert!(install_archive(&mods, &logic, &native, "mystery.zip", bytes).is_err());
+        // Logic zips nested in a folder flatten to LogicMods/<name>.pak.
+        let bytes = build(&[("CoolMod/Content/Paks/LogicMods/CoolMod.pak", "PAK")]);
+        let report = install_archive(&mods, &logic, &native, "nested.zip", bytes).unwrap();
+        assert_eq!(report["kind"], "logic");
+        assert!(logic.join("CoolMod.pak").is_file());
+        assert!(!logic.join("CoolMod").exists());
+        assert!(!logic.join("Deep").exists(), "no nested skeleton");
         // Zip-slip is rejected.
         let bytes = build(&[("../evil.lua", "x")]);
         assert!(install_archive(&mods, &logic, &native, "evil.zip", bytes).is_err());

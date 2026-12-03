@@ -101,10 +101,11 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .fallback(crate::bundle::serve)
         // JSON endpoints re-cap their own bodies at 2 MiB inside dispatch;
         // this router-level cap exists for the streaming multipart uploads
-        // (explorer 100 MiB, plugins 25 MiB), which enforce per-file caps in
-        // their handlers on top of the multipart overhead slack.
+        // (explorer 100 MiB, mod archives 512 MiB), which enforce per-file
+        // caps in their handlers on top of the multipart overhead slack.
         .layer(DefaultBodyLimit::max(
-            super::explorer::MAX_UPLOAD_BYTES as usize + 12 * 1024 * 1024,
+            super::explorer::MAX_UPLOAD_BYTES.max(super::mods::MAX_MOD_UPLOAD_BYTES) as usize
+                + 12 * 1024 * 1024,
         ))
         .layer(middleware::from_fn(security_headers))
         // Envelope + X-Request-Id run inside the trace span (so the id lands
