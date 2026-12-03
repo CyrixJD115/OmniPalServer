@@ -24,8 +24,6 @@ pub struct Auth {
     pub(super) login_enabled: Arc<std::sync::atomic::AtomicBool>,
     /// True until the seeded default password is changed.
     pub(super) default_credentials: Arc<std::sync::atomic::AtomicBool>,
-    /// CurseForge API key saved from the Settings page; overrides the .env value.
-    pub(super) curseforge_key: Arc<std::sync::RwLock<Option<String>>>,
     /// Per-account+source login backoff (see `throttle`).
     pub(super) throttle: Arc<super::throttle::LoginThrottle>,
     /// Personal API keys (hashed), see `api_keys`.
@@ -140,12 +138,6 @@ impl Auth {
             .get("login_enabled")
             .and_then(serde_yaml::Value::as_bool)
             .unwrap_or(true);
-        let curseforge_key = settings
-            .get("curseforge_api_key")
-            .and_then(serde_yaml::Value::as_str)
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .map(str::to_owned);
         let config_dir_keys = config.data_dir.join(super::api_keys::API_KEYS_FILE);
         let auth = Self {
             store: Arc::new(Mutex::new(store)),
@@ -155,7 +147,6 @@ impl Auth {
             dummy_hash: Arc::new(dummy_hash),
             login_enabled: Arc::new(std::sync::atomic::AtomicBool::new(login_enabled)),
             default_credentials: Arc::new(std::sync::atomic::AtomicBool::new(default_credentials)),
-            curseforge_key: Arc::new(std::sync::RwLock::new(curseforge_key)),
             throttle: Arc::new(super::throttle::LoginThrottle::default()),
             api_keys: Arc::new(Mutex::new(
                 super::api_keys::load_keys(&config_dir_keys)

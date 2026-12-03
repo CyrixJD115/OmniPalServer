@@ -12,4 +12,4 @@ mod load;
 mod model;
 
 pub use cli::Cli;
-pub use model::Config;
+pub use model::{Config, PSP_COMMIT};

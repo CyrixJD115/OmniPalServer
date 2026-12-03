@@ -1,129 +1,195 @@
-//! Docker deployment plumbing: the detached `docker run` argv builder
-//! (limits, networking, mounts, restart policy), the container state
-//! monitor, and attaching console/command plumbing to a running container.
+//! Docker deployment plumbing: the detached `docker run` argv builder for a
+//! psp-palworld-server container, the container state monitor, and attaching
+//! the console to a running container.
 
 use omnipal_core::config::Config;
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use super::commands::CommandSink;
 use super::console::Console;
-use super::runtime::{RunKind, Running};
-use super::spawn::spawn_process;
-use super::types::{Backend, LaunchContext, ServerSettings};
+use super::runtime::Running;
+use super::spawn::spawn_logs_reader;
+use super::types::{LaunchContext, ServerSettings};
 use crate::docker;
+use crate::instances::container_name;
+use crate::palworld::container_env::{ContainerEnv, UpdateMode};
 
-/// Full `docker run` argv for an instance: detached, `-i` so the panel's
-/// attach client can forward console commands to the server's stdin, and the
-/// restart policy that makes Docker the instance's supervisor across crashes
-/// and host reboots. The instance's server directory is mounted read-write at
-/// /data (the SAME directory the panel uses); the image only provides the
-/// runtime (see deploy/docker).
+/// Seconds `docker stop` gives the container before SIGKILL: psp's init.sh
+/// term handler needs time to save and shut the server down.
+fn stop_grace(settings: &ServerSettings) -> u64 {
+    settings.stop_timeout + settings.kill_timeout
+}
+
+/// Everything that decides how the container is created, separate from the
+/// `docker run` argv so tests can inspect it.
+pub(super) struct RunSpec {
+    pub container: String,
+    pub image: String,
+    pub restart: &'static str,
+    pub memory_mb: Option<u64>,
+    pub cpus: Option<f64>,
+    pub game_port: u16,
+    pub query_port: u16,
+    pub mounts: Vec<String>,
+    pub volume: String,
+    pub env: Vec<(String, String)>,
+    pub stop_grace: u64,
+}
+
+/// The panel's own uid/gid: game containers must write the bind mounts as
+/// the same user the panel runs as, or the panel cannot edit them.
+fn panel_uid_gid() -> (u32, u32) {
+    #[cfg(unix)]
+    {
+        (
+            nix::unistd::getuid().as_raw(),
+            nix::unistd::getgid().as_raw(),
+        )
+    }
+    #[cfg(not(unix))]
+    {
+        (1000, 1000)
+    }
+}
+
+/// The `ContainerEnv` for one launch: instance config + panel identity +
+/// the one-shot update mode.
+pub(super) fn container_env(ctx: &LaunchContext, update: UpdateMode) -> ContainerEnv {
+    let (puid, pgid) = panel_uid_gid();
+    ContainerEnv {
+        puid,
+        pgid,
+        timezone: ctx.palworld.timezone.clone(),
+        game_port: ctx.game_port,
+        query_port: ctx.query_port,
+        flags: ctx.palworld.flags.clone(),
+        enable_ue4ss: ctx.palworld.enable_ue4ss,
+        ue4ss_version: ctx.palworld.ue4ss_version.clone(),
+        ue4ss_force_update: ctx.palworld.ue4ss_force_update,
+        log_filter: ctx.palworld.log_filter,
+        log_format: ctx.palworld.log_format.clone(),
+        discord_webhook_url: ctx.palworld.discord_webhook_url.clone(),
+        update_mode: update,
+        steam_username: ctx.palworld.steam_username.clone(),
+        steam_password: ctx.palworld.steam_password.clone(),
+    }
+}
+
+/// Full `docker run` argv for an instance. Detached: the daemon owns the
+/// container; the panel reads its logs and talks to the game through
+/// `docker exec rest-cli`. The image is the vendored psp-palworld-server
+/// build; game files live in the named volume, the four panel-owned
+/// directories plus `steamapps/` are bind-mounted from the instance dir.
 pub(super) fn docker_run_args(
     config: &Config,
     settings: &ServerSettings,
     ctx: &LaunchContext,
-    host_network: bool,
-) -> Vec<std::ffi::OsString> {
-    let name = crate::instances::container_name(&ctx.instance_id);
+    update: UpdateMode,
+) -> anyhow::Result<Vec<std::ffi::OsString>> {
+    let container = container_name(&ctx.instance_id);
+    let image = ctx
+        .docker
+        .image
+        .clone()
+        .unwrap_or_else(|| config.docker_image.clone());
+    let env = container_env(ctx, update);
+    // The ini is the source of truth for the REST password/port.
+    let ini = tokio_ini_snapshot(&ctx.paths.palworld_settings_path());
+    let pairs = env.pairs(&ini.0, &ini.1);
+    let mounts = docker::mount_args(
+        &ctx.paths,
+        config.docker_allow_host_mounts,
+        &ctx.docker.extra_mounts,
+    )?;
+    let spec = RunSpec {
+        container: container.clone(),
+        image,
+        restart: if settings.auto_restart {
+            "unless-stopped"
+        } else {
+            "no"
+        },
+        memory_mb: ctx.resources.memory_mb,
+        cpus: ctx.resources.cpus,
+        game_port: ctx.game_port,
+        query_port: ctx.query_port,
+        mounts,
+        volume: docker::game_volume(&ctx.instance_id),
+        env: pairs.into_iter().collect(),
+        stop_grace: stop_grace(settings),
+    };
+    Ok(run_args(&spec))
+}
+
+/// `(WorldSettings, admin_password)` read synchronously from the ini path.
+fn tokio_ini_snapshot(
+    path: &std::path::Path,
+) -> (crate::palworld::settings::WorldSettings, String) {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let doc = crate::palworld::settings::WorldSettings::parse(&text);
+    let pw = doc.admin_password();
+    (doc, pw)
+}
+
+/// Render the spec as the `docker run` argv (pure, unit-tested).
+pub(super) fn run_args(spec: &RunSpec) -> Vec<std::ffi::OsString> {
     let mut args: Vec<std::ffi::OsString> = vec![
         "docker".into(),
         "run".into(),
         "-d".into(),
-        "--restart".into(),
-        // The panel's auto_restart setting maps onto the daemon policy: off
-        // means the container stays down after any exit.
-        if settings.auto_restart {
-            "unless-stopped"
-        } else {
-            "no"
-        }
-        .into(),
         "--name".into(),
-        name.into(),
+        spec.container.clone().into(),
+        "--restart".into(),
+        spec.restart.into(),
+        // Grace period docker's own `stop` gives the container.
+        "--stop-timeout".into(),
+        spec.stop_grace.to_string().into(),
     ];
-    if let Some(mb) = ctx.resources.memory_mb {
+    if let Some(mb) = spec.memory_mb {
         args.push("--memory".into());
         args.push(format!("{mb}m").into());
         // Equal swap limit: the container cannot exceed its memory budget by swapping.
         args.push("--memory-swap".into());
         args.push(format!("{mb}m").into());
     }
-    if let Some(cpus) = ctx.resources.cpus {
+    if let Some(cpus) = spec.cpus {
         args.push("--cpus".into());
         args.push(format!("{cpus}").into());
     }
-    // Run as the panel's own uid/gid so server files written into the /data
-    // bind mount stay owned by (and deletable by) the panel user. Bedrock's
-    // ports are unprivileged, so no container needs root.
-    #[cfg(unix)]
-    {
-        let uid = nix::unistd::getuid();
-        let gid = nix::unistd::getgid();
-        args.push("--user".into());
-        args.push(format!("{}:{}", uid.as_raw(), gid.as_raw()).into());
+    for (k, v) in &spec.env {
+        args.push("-e".into());
+        args.push(format!("{k}={v}").into());
     }
-    if host_network {
-        // Linux: the container shares the host network stack, so game ports
-        // and ICE ranges behave exactly like a native process and the server
-        // binds the instance's own registered port pair.
-        args.push("--network".into());
-        args.push("host".into());
-    } else {
-        // Docker Desktop (Windows/macOS): host networking is unavailable, so
-        // the container keeps the stock port pair and it is mapped through.
+    // Only the game and query ports are published; the REST API port stays
+    // inside the container (the panel reaches it through docker exec).
+    args.push("-p".into());
+    args.push(format!("{}:{}/udp", spec.game_port, spec.game_port).into());
+    if spec.query_port > 0 {
         args.push("-p".into());
-        args.push(format!("{}:19132/udp", ctx.port).into());
-        args.push("-p".into());
-        args.push(format!("{}:19133/udp", ctx.port + 1).into());
+        args.push(format!("{}:{}/udp", spec.query_port, spec.query_port).into());
     }
     args.push("-v".into());
-    args.push(
-        format!(
-            "{}:/data",
-            config
-                .server_dir
-                .to_string_lossy()
-                .replace('\\', "/")
-        )
-        .into(),
-    );
-    for mount in &ctx.docker.extra_mounts {
+    args.push(format!("{}:/palworld", spec.volume).into());
+    for mount in &spec.mounts {
         args.push("-v".into());
         args.push(mount.clone().into());
     }
-    args.push("-w".into());
-    args.push("/data".into());
-    args.push(ctx.docker.image_for(settings.backend, config).into());
-    // Container paths: the server dir is /data, and stdin comes from the
-    // command FIFO the panel also writes from the host.
-    let server_argv: Vec<std::ffi::OsString> = match settings.backend {
-        Backend::Vanilla => vec!["./bedrock_server".into()],
-        Backend::Endstone => vec![
-            "python".into(),
-            "-m".into(),
-            "endstone".into(),
-            "--no-confirm".into(),
-            "-s".into(),
-            "/data".into(),
-        ],
-    };
-    args.extend(docker::command_override(&server_argv));
+    args.push(spec.image.clone().into());
     args
 }
 
 /// Watch one running container via `docker inspect` and report the moment it
-/// stops running. The attach client's exit alone is NOT a reliable container
-/// exit signal: the daemon can restart the container under its restart policy,
-/// which detaches clients while the container keeps going.
+/// stops running. The logs reader's exit alone is NOT a reliable exit signal:
+/// the daemon can restart the container under its policy, which detaches
+/// readers while the container keeps going.
 fn spawn_docker_monitor(container: String, exit: oneshot::Sender<String>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut errors = 0u32;
         loop {
             tokio::time::sleep(Duration::from_millis(750)).await;
             match docker::state_and_exit(&container).await {
-                Some((status, _code)) if status == "running" => {
+                Some((status, _)) if status == "running" => {
                     errors = 0;
                 }
                 Some((status, code)) => {
@@ -145,37 +211,23 @@ fn spawn_docker_monitor(container: String, exit: oneshot::Sender<String>) -> Joi
     })
 }
 
-/// Attach console + command plumbing to an already-running container (fresh
-/// start, revive recheck, or adoption after a panel restart): spawn the
-/// `docker logs -f` reader, the container state monitor, and point the
-/// command sink at the FIFO inside the bind-mounted server directory. The
-/// container itself must already be running.
+/// Attach console plumbing to an already-running container (fresh start,
+/// revive recheck, or adoption after a panel restart).
 pub(super) async fn attach_docker(
     config: &Config,
     console: &Console,
-    ctx: &LaunchContext,
-    settings: &ServerSettings,
     container: &str,
 ) -> anyhow::Result<Running> {
-    let fifo = docker::host_stdin_fifo(&config.server_dir);
-    crate::systemd::ensure_fifo(&fifo).await?;
-    let mut running = spawn_process(
-        config,
-        console,
-        ctx,
-        settings.backend,
-        docker::logs_argv(container, 200),
-        Some(container.to_string()),
-        false,
-        Some(CommandSink::Fifo(fifo)),
-    )
-    .await?;
     let (exit_tx, exit_rx) = oneshot::channel();
     spawn_docker_monitor(container.to_string(), exit_tx);
-    if let RunKind::Process { watch, .. } = &mut running.kind {
-        *watch = Some(exit_rx);
-    }
-    Ok(running)
+    spawn_logs_reader(
+        console,
+        container.to_string(),
+        docker::logs_argv(container, 400),
+        config.console_max_line_bytes,
+        exit_rx,
+    )
+    .await
 }
 
 /// Attach to the instance's container when it is running; error otherwise.
@@ -185,11 +237,10 @@ pub(super) async fn attach_running_container(
     config: &Config,
     console: &Console,
     ctx: &LaunchContext,
-    settings: &ServerSettings,
 ) -> anyhow::Result<Running> {
-    let container = crate::instances::container_name(&ctx.instance_id);
+    let container = container_name(&ctx.instance_id);
     match docker::state(&container).await.as_deref() {
-        Some("running") => attach_docker(config, console, ctx, settings, &container).await,
+        Some("running") => attach_docker(config, console, &container).await,
         _ => anyhow::bail!("container {container} is not running"),
     }
 }
@@ -197,18 +248,23 @@ pub(super) async fn attach_running_container(
 #[cfg(test)]
 mod docker_args_tests {
     use super::*;
-    use crate::instances::{Deployment, DockerConfig, ResourcePolicy};
 
-    fn ctx() -> LaunchContext {
-        LaunchContext {
-            instance_id: "test-instance".into(),
-            deployment: Deployment::Docker,
-            port: 20000,
-            docker: DockerConfig {
-                image: Some("omnipal-test:1".into()),
-                extra_mounts: vec!["/srv/media:/data/media:ro".into()],
-            },
-            ..LaunchContext::default()
+    fn spec() -> RunSpec {
+        RunSpec {
+            container: "omnipal-test".into(),
+            image: "omnipal-palworld:test".into(),
+            restart: "unless-stopped",
+            memory_mb: Some(16384),
+            cpus: Some(4.0),
+            game_port: 8211,
+            query_port: 27015,
+            mounts: vec!["/data/instances/t/server:/palworld/Pal/Saved".into()],
+            volume: "omnipal-test-game".into(),
+            env: vec![
+                ("PORT".into(), "8211".into()),
+                ("ADMIN_PASSWORD".into(), "secret".into()),
+            ],
+            stop_grace: 90,
         }
     }
 
@@ -219,102 +275,51 @@ mod docker_args_tests {
     }
 
     #[test]
-    fn detached_run_args_carry_policy_mounts_and_host_network() {
-        let args = plain(&docker_run_args(
-            &Config::default(),
-            &ServerSettings::default(),
-            &ctx(),
-            true,
-        ));
+    fn run_args_carry_policy_limits_ports_mounts_env() {
+        let args = plain(&run_args(&spec()));
         assert_eq!(args[0], "docker");
-        // Detached: the daemon owns the container; the panel only reads its
-        // logs and writes its command FIFO.
-        assert!(args.contains(&"-d".to_string()));
-        assert!(!args.contains(&"-i".to_string()));
+        assert_eq!(args[1], "run");
+        assert_eq!(args[2], "-d");
+        let name = args.iter().position(|a| a == "--name").unwrap();
+        assert_eq!(args[name + 1], "omnipal-test");
         let restart = args.iter().position(|a| a == "--restart").unwrap();
         assert_eq!(args[restart + 1], "unless-stopped");
-        let name = args.iter().position(|a| a == "--name").unwrap();
-        assert_eq!(args[name + 1], "omnipal-test-instance");
-        let net = args.iter().position(|a| a == "--network").unwrap();
-        assert_eq!(args[net + 1], "host");
-        assert!(
-            !args.iter().any(|a| a == "-p"),
-            "host network maps no ports"
-        );
-        let mount = args.iter().position(|a| a == "-v").unwrap();
-        assert!(args[mount + 1].ends_with(":/data"));
-        assert_eq!(
-            args.iter()
-                .filter(|a| a.as_str() == "/srv/media:/data/media:ro")
-                .count(),
-            1
-        );
-        let workdir = args.iter().position(|a| a == "-w").unwrap();
-        assert_eq!(args[workdir + 1], "/data");
-        let image = args.iter().position(|a| a == "omnipal-test:1").unwrap();
-        // The command override follows the image and redirects stdin to the
-        // FIFO both sides of the bind mount share.
-        assert_eq!(
-            args[image + 1..],
-            [
-                "sh",
-                "-c",
-                "exec 'python' '-m' 'endstone' '--no-confirm' '-s' '/data' <> '/data/stdin.fifo'"
-            ]
-        );
+        let grace = args.iter().position(|a| a == "--stop-timeout").unwrap();
+        assert_eq!(args[grace + 1], "90");
+        let memory = args.iter().position(|a| a == "--memory").unwrap();
+        assert_eq!(args[memory + 1], "16384m");
+        let cpus = args.iter().position(|a| a == "--cpus").unwrap();
+        assert_eq!(args[cpus + 1], "4");
+        assert!(args.contains(&"-p".to_string()));
+        assert!(args.contains(&"8211:8211/udp".to_string()));
+        assert!(args.contains(&"27015:27015/udp".to_string()));
+        // No REST port is ever published.
+        assert!(!args.iter().any(|a| a.contains("8212")));
+        assert!(args.contains(&"omnipal-test-game:/palworld".to_string()));
+        assert!(args.contains(&"/data/instances/t/server:/palworld/Pal/Saved".to_string()));
+        assert!(args.contains(&"PORT=8211".to_string()));
+        assert!(args.contains(&"ADMIN_PASSWORD=secret".to_string()));
+        // Image is the last argument and nothing follows: the image's own
+        // ENTRYPOINT (psp's init.sh) runs untouched.
+        assert_eq!(args.last().unwrap(), "omnipal-palworld:test");
+        // No --user: psp's init.sh must start as root to usermod steam.
+        assert!(!args.iter().any(|a| a == "--user"));
     }
 
     #[test]
-    fn mapped_ports_replace_host_network_and_policy_follows_auto_restart() {
-        let settings = ServerSettings {
-            auto_restart: false,
-            ..Default::default()
-        };
-        let args = plain(&docker_run_args(
-            &Config::default(),
-            &settings,
-            &ctx(),
-            false,
-        ));
-        assert!(!args.iter().any(|a| a == "--network"));
-        let p1 = args.iter().position(|a| a == "-p").unwrap();
-        assert_eq!(args[p1 + 1], "20000:19132/udp");
-        assert!(args.contains(&"20001:19133/udp".to_string()));
+    fn limits_and_query_port_are_optional() {
+        let mut s = spec();
+        s.memory_mb = None;
+        s.cpus = None;
+        s.query_port = 0;
+        let args = plain(&run_args(&s));
+        assert!(!args.iter().any(|a| a == "--memory"));
+        assert!(!args.iter().any(|a| a == "--cpus"));
+        assert!(!args.iter().any(|a| a == "27015:27015/udp"));
+        let mut s = spec();
+        s.restart = "no";
+        let args = plain(&run_args(&s));
         let restart = args.iter().position(|a| a == "--restart").unwrap();
         assert_eq!(args[restart + 1], "no");
-    }
-
-    #[test]
-    fn image_falls_back_to_the_config_default_per_runtime() {
-        let config = Config::default();
-        let mut c = ctx();
-        c.docker.image = None;
-        let args = plain(&docker_run_args(
-            &config,
-            &ServerSettings::default(),
-            &c,
-            true,
-        ));
-        assert!(args.contains(&config.docker_image_endstone));
-    }
-
-    #[test]
-    fn limits_translate_to_container_flags() {
-        let mut c = ctx();
-        c.resources = ResourcePolicy {
-            memory_mb: Some(512),
-            cpus: Some(1.5),
-        };
-        let args = plain(&docker_run_args(
-            &Config::default(),
-            &ServerSettings::default(),
-            &c,
-            true,
-        ));
-        let memory = args.iter().position(|a| a == "--memory").unwrap();
-        assert_eq!(args[memory + 1], "512m");
-        assert!(args.contains(&"--memory-swap".to_string()));
-        let cpus = args.iter().position(|a| a == "--cpus").unwrap();
-        assert_eq!(args[cpus + 1], "1.5");
     }
 }

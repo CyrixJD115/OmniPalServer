@@ -1,4 +1,4 @@
-//! Backup request payloads and pre/post command-hook configuration types.
+//! Backup request payloads and pre/post hook configuration types.
 
 use omnipal_core::error::{ApiError, Result};
 use serde::{Deserialize, Serialize};
@@ -7,34 +7,36 @@ use serde_json::Value;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BackupRequest {
-    pub world: String,
     pub tag: String,
-    pub full_backup: bool,
-    pub zip_prefix: String,
+    pub prefix: String,
     pub export_folder: String,
     pub compression: String,
-    pub include_items: Option<Vec<String>>,
     pub dry_run: bool,
     pub run_hooks: bool,
-    /// Re-read the finished archive (CRC check) before reporting success.
+    /// Call the game's REST `save` first when the server runs.
+    pub save_first: bool,
+    /// Re-read the finished archive (full gzip + tar parse) before reporting
+    /// success.
     pub verify: bool,
 }
 impl Default for BackupRequest {
     fn default() -> Self {
         Self {
-            world: String::new(),
             tag: "manual".into(),
-            full_backup: true,
-            zip_prefix: "manual_backup".into(),
+            prefix: "manual_backup".into(),
             export_folder: String::new(),
             compression: "deflate".into(),
-            include_items: None,
             dry_run: false,
             run_hooks: true,
+            save_first: true,
             verify: true,
         }
     }
 }
+
+/// One hook step. `command` runs shell inside the panel container (needs
+/// `BACKUP_HOOKS_ENABLED`), `announce` posts an in-game message through the
+/// game REST API, `wait`/`comment` are local.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Hook {
     pub r#type: String,
@@ -55,10 +57,10 @@ pub struct Hooks {
     pub after: Vec<Hook>,
 }
 impl Hooks {
-    pub fn validate(&self, require_save: bool) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
         for h in self.before.iter().chain(&self.after) {
-            if !["command", "wait", "comment", "send"].contains(&h.r#type.as_str()) {
-                return Err(ApiError::bad("Invalid command type"));
+            if !["command", "wait", "comment", "announce"].contains(&h.r#type.as_str()) {
+                return Err(ApiError::bad("Invalid hook type"));
             }
             if h.r#type == "wait"
                 && !h
@@ -69,23 +71,11 @@ impl Hooks {
             {
                 return Err(ApiError::bad("wait value must be 1..600 seconds"));
             }
-            if ["send", "command", "comment"].contains(&h.r#type.as_str()) && !h.value.is_string() {
-                return Err(ApiError::bad("Command value must be a string"));
+            if ["announce", "command", "comment"].contains(&h.r#type.as_str())
+                && !h.value.is_string()
+            {
+                return Err(ApiError::bad("Hook value must be a string"));
             }
-        }
-        if require_save
-            && (!self
-                .before
-                .iter()
-                .any(|h| h.r#type == "send" && h.text() == "save hold")
-                || !self
-                    .after
-                    .iter()
-                    .any(|h| h.r#type == "send" && h.text() == "save resume"))
-        {
-            return Err(ApiError::bad(
-                "Before commands must include 'save hold' (send type) and After commands must include 'save resume' (send type)",
-            ));
         }
         Ok(())
     }

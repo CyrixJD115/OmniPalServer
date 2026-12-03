@@ -6,7 +6,11 @@ use serde_json::{Value, json};
 use super::types::Hooks;
 
 pub(super) fn defaults() -> Value {
-    json!({"manual":{"world":"","full_backup":true,"verify":true,"zip_prefix":"manual_backup","export_folder":"","compression":"deflate","dry_run":false,"include_items":[]},"auto":{"enabled":false,"interval_minutes":30,"keep_count":10,"keep_days":0,"trash_days":7,"skip_if_idle":false,"verify":true,"export_folder":"","compression":"deflate","full_backup":true,"include_items":[],"worlds":[]},"pre_post":{"before":[],"after":[]}})
+    json!({
+        "manual": {"verify": true, "prefix": "manual_backup", "export_folder": "", "compression": "deflate", "dry_run": false, "save_first": true},
+        "auto": {"enabled": false, "interval_minutes": 60, "keep_count": 10, "keep_days": 0, "trash_days": 7, "skip_if_idle": false, "verify": true, "export_folder": "", "compression": "deflate", "save_first": true},
+        "pre_post": {"before": [], "after": []}
+    })
 }
 pub(super) fn merge(base: &mut Value, patch: &Value) {
     if let (Some(a), Some(b)) = (base.as_object_mut(), patch.as_object()) {
@@ -18,7 +22,7 @@ pub(super) fn merge(base: &mut Value, patch: &Value) {
 pub(super) fn validate_settings(value: &Value) -> Result<()> {
     let hooks: Hooks = serde_json::from_value(value["pre_post"].clone())
         .map_err(|e| ApiError::bad(e.to_string()))?;
-    hooks.validate(false)?;
+    hooks.validate()?;
     let auto = &value["auto"];
     if !auto["interval_minutes"]
         .as_u64()
@@ -34,8 +38,6 @@ pub(super) fn validate_settings(value: &Value) -> Result<()> {
             return Err(ApiError::bad(format!("auto.{key} must be 0..3650 days")));
         }
     }
-    // Live backups no longer need user save hold/resume hooks: the panel
-    // holds and resumes saving itself.
     for section in ["auto", "manual"] {
         if !["deflate", "store"].contains(&value[section]["compression"].as_str().unwrap_or("")) {
             return Err(ApiError::bad("Invalid compression"));

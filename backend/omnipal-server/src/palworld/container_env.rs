@@ -58,7 +58,11 @@ impl ContainerEnv {
     /// Render the `-e` pairs. `rest` credentials come from the ini the panel
     /// itself writes, so `rest-cli` inside the container authenticates the
     /// same way the panel expects.
-    pub fn pairs(&self, settings: &WorldSettings, admin_password: &str) -> BTreeMap<String, String> {
+    pub fn pairs(
+        &self,
+        settings: &WorldSettings,
+        admin_password: &str,
+    ) -> BTreeMap<String, String> {
         let mut env: BTreeMap<String, String> = BTreeMap::new();
         let mut set = |k: &str, v: String| {
             env.insert(k.to_owned(), v);
@@ -159,12 +163,24 @@ mod tests {
         assert_eq!(env.get("PUID").map(String::as_str), Some("1000"));
         assert_eq!(env.get("PORT").map(String::as_str), Some("8211"));
         assert_eq!(env.get("QUERY_PORT").map(String::as_str), Some("27015"));
-        assert_eq!(env.get("DISABLE_GENERATE_SETTINGS").map(String::as_str), Some("true"));
-        assert_eq!(env.get("DISABLE_GENERATE_ENGINE").map(String::as_str), Some("true"));
-        assert_eq!(env.get("REST_API_ENABLED").map(String::as_str), Some("true"));
+        assert_eq!(
+            env.get("DISABLE_GENERATE_SETTINGS").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            env.get("DISABLE_GENERATE_ENGINE").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(
+            env.get("REST_API_ENABLED").map(String::as_str),
+            Some("true")
+        );
         assert_eq!(env.get("REST_API_PORT").map(String::as_str), Some("8212"));
         assert_eq!(env.get("ADMIN_PASSWORD").map(String::as_str), Some("pw"));
-        assert_eq!(env.get("ENABLE_PLAYER_LOGGING").map(String::as_str), Some("false"));
+        assert_eq!(
+            env.get("ENABLE_PLAYER_LOGGING").map(String::as_str),
+            Some("false")
+        );
         assert_eq!(env.get("BACKUP_ENABLED").map(String::as_str), Some("false"));
         assert_eq!(env.get("UPDATE_ON_BOOT").map(String::as_str), Some("false"));
         assert_eq!(env.get("ENABLE_UE4SS").map(String::as_str), Some("true"));
@@ -176,19 +192,33 @@ mod tests {
         let settings = WorldSettings::seed("x", "p", 16, 8211);
         let mut env = sample();
         env.update_mode = UpdateMode::Update;
-        assert_eq!(env.pairs(&settings, "p").get("UPDATE_ON_BOOT").map(String::as_str), Some("true"));
+        assert_eq!(
+            env.pairs(&settings, "p")
+                .get("UPDATE_ON_BOOT")
+                .map(String::as_str),
+            Some("true")
+        );
         env.update_mode = UpdateMode::Beta;
         let pairs = env.pairs(&settings, "p");
-        assert_eq!(pairs.get("INSTALL_BETA_INSIDER").map(String::as_str), Some("true"));
+        assert_eq!(
+            pairs.get("INSTALL_BETA_INSIDER").map(String::as_str),
+            Some("true")
+        );
         env.update_mode = UpdateMode::Manifest("123".into());
         let pairs = env.pairs(&settings, "p");
-        assert_eq!(pairs.get("TARGET_MANIFEST_ID").map(String::as_str), Some("123"));
+        assert_eq!(
+            pairs.get("TARGET_MANIFEST_ID").map(String::as_str),
+            Some("123")
+        );
         // Manifest installs without credentials pass none through.
         assert!(!pairs.contains_key("STEAM_USERNAME"));
         env.steam_username = Some("user".into());
         env.steam_password = Some("pass".into());
         let pairs = env.pairs(&settings, "p");
-        assert_eq!(pairs.get("STEAM_USERNAME").map(String::as_str), Some("user"));
+        assert_eq!(
+            pairs.get("STEAM_USERNAME").map(String::as_str),
+            Some("user")
+        );
     }
 
     #[test]

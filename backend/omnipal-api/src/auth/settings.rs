@@ -1,6 +1,5 @@
-//! Panel settings owned by the auth service: the login toggle, the CurseForge
-//! API key override and its masked hint, the shared `panel_settings.yaml`
-//! merge helper, and the public login-page info payload.
+//! Panel settings owned by the auth service: the login toggle, the shared
+//! `panel_settings.yaml` merge helper, and the public login-page info payload.
 
 use omnipal_core::files::atomic_write;
 use serde_json::{Value, json};
@@ -18,35 +17,6 @@ impl Auth {
             .store(enabled, std::sync::atomic::Ordering::Relaxed);
         self.update_panel_settings(|settings| {
             settings["login_enabled"] = enabled.into();
-        })
-        .await
-    }
-    /// The API key saved via Settings, if any. Empty string clears the override.
-    pub async fn curseforge_key_override(&self) -> Option<String> {
-        self.curseforge_key.read().unwrap().clone()
-    }
-    /// Hint for the UI: last 4 characters of the stored override, never the key.
-    pub async fn curseforge_key_hint(&self) -> Option<String> {
-        self.curseforge_key.read().unwrap().as_ref().map(|key| {
-            let tail: String = key
-                .chars()
-                .rev()
-                .take(4)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-                .collect();
-            format!("…{tail}")
-        })
-    }
-    pub async fn set_curseforge_key(&self, key: &str) -> anyhow::Result<()> {
-        let trimmed = key.trim();
-        let stored = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-        *self.curseforge_key.write().unwrap() = stored.clone();
-        self.update_panel_settings(|settings| {
-            settings["curseforge_api_key"] = stored
-                .clone()
-                .map_or(serde_yaml::Value::Null, serde_yaml::Value::String);
         })
         .await
     }

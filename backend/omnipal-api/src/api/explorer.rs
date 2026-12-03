@@ -1,14 +1,15 @@
 //! Instance-scoped file explorer: confined list/download/upload/edit/mkdir/
-//! rename/delete over the instance's data tree (`instances/<id>/`, or the
-//! legacy server root for the migrated default instance).
+//! rename/delete over the instance's data tree (`instances/<id>/`: the
+//! `Pal/Saved` bind mount, UE4SS `Mods/`, `LogicMods/`, `nativemods/`,
+//! backups, and the Steam `steamapps/` manifest dir).
 //!
 //! SECURITY: every operation resolves through the ONE shared confinement
 //! helper `omnipal_core::files::safe_path` — absolute paths, `..`
 //! segments, and symlinks (which could bridge outside the root) are all
 //! rejected there. Upload names go through `sanitize_filename`. Files the
-//! panel manages through dedicated APIs (instance settings, broadcaster
-//! credentials) are unreachable through the explorer in any direction,
-//! including as part of a recursive delete of an ancestor directory.
+//! panel manages through dedicated APIs (instance settings, whitelist,
+//! player and ban ledgers) are unreachable through the explorer in any
+//! direction, including as part of a recursive delete of an ancestor.
 use axum::{
     body::Body,
     extract::Multipart,
@@ -19,12 +20,12 @@ use omnipal_core::{
     error::{ApiError, Result},
     files::{atomic_write, safe_path, sanitize_filename},
 };
-use omnipal_server::instances::{DEFAULT_INSTANCE, Instance};
+use omnipal_server::instances::Instance;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path as FsPath, path::PathBuf, sync::Arc};
 use tokio_util::io::ReaderStream;
 
-use super::helpers::{data_response, file_open_by_server, read_upload_field, success};
+use super::helpers::{data_response, read_upload_field, success};
 use super::state::AppState;
 use crate::auth::User;
 
@@ -33,27 +34,23 @@ use crate::auth::User;
 pub(super) const MAX_LIST_ENTRIES: usize = 2000;
 /// Hard upload cap for one explorer file.
 pub(super) const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
-/// Directories the running server caches at boot; writes under them need a
-/// restart to take effect, so mutations there carry the hint.
-const RESTART_DIRS: [&str; 2] = ["worlds", "plugins"];
+/// Directories the running game server / UE4SS cache at boot; writes under
+/// them need a restart to take effect, so mutations there carry the hint.
+const RESTART_DIRS: [&str; 4] = ["server", "mods", "logicmods", "nativemods"];
 /// Panel-managed files the explorer must never read, write, move, or delete
 /// (directly or inside a recursive delete of an ancestor). Relative to the
 /// instance root, `/`-separated.
-const PROTECTED: [&str; 3] = [
+const PROTECTED: [&str; 5] = [
     "server_settings.yaml",
     "backup_settings.yaml",
-    "broadcaster/config.yml",
+    "whitelist.yaml",
+    "players.json",
+    "bans.yaml",
 ];
 
-/// The directory every explorer path resolves against: `instances/<id>/` for
-/// dedicated instances, the legacy server root for the migrated default
-/// (whose data dir still holds panel secrets that must never be reachable).
+/// The directory every explorer path resolves against: `instances/<id>/`.
 fn instance_root(svc: &Instance) -> PathBuf {
-    if svc.record().id == DEFAULT_INSTANCE {
-        svc.config.server_dir.clone()
-    } else {
-        svc.config.data_dir.join("instances").join(svc.record().id)
-    }
+    svc.paths.root.clone()
 }
 
 async fn confine(svc: &Instance, rel: &str) -> Result<PathBuf> {
@@ -75,18 +72,11 @@ fn protected_conflict(rel: &str) -> Result<()> {
     Ok(())
 }
 
-/// True when the target lands under a directory the running server caches
-/// at boot (worlds/, plugins/) — the restart hint for the UI. Dedicated
-/// instances keep the game server under `server/`; the migrated default's
-/// root IS its server dir.
+/// True when the target lands under a directory the running container
+/// caches at boot — the restart hint for the UI.
 fn touches_game_data(svc: &Instance, target: &FsPath) -> bool {
-    let Ok(rest) = target.strip_prefix(instance_root(svc)) else {
+    let Ok(rel) = target.strip_prefix(instance_root(svc)) else {
         return false;
-    };
-    let rel = if svc.record().id == DEFAULT_INSTANCE {
-        rest
-    } else {
-        rest.strip_prefix("server").unwrap_or(rest)
     };
     match rel.components().next() {
         Some(c) => RESTART_DIRS.contains(&c.as_os_str().to_string_lossy().as_ref()),
@@ -208,7 +198,6 @@ pub(super) async fn raw_save(
     {
         return Err(ApiError::bad("That path is a directory"));
     }
-    guard_write(svc, &target).await?;
     let _lock = s.edits.lock().await;
     atomic_write(&target, content.as_bytes()).await?;
     let mut v = success(format!("Saved '{rel}'"));
@@ -249,7 +238,6 @@ pub(super) async fn upload(
             "'{clean}' already exists in that directory — pass ?overwrite=true to replace it"
         )));
     }
-    guard_write(svc, &target).await?;
     let _lock = s.edits.lock().await;
     atomic_write(&target, &bytes).await?;
     s.audit(u, "files.upload", &rel, "files").await.ok();
@@ -310,7 +298,6 @@ pub(super) async fn rename(s: &AppState, svc: &Arc<Instance>, b: &Value) -> Resu
     if to.starts_with(&from) {
         return Err(ApiError::bad("Cannot move a directory inside itself"));
     }
-    guard_write(svc, &from).await?;
     let _lock = s.edits.lock().await;
     if let Some(parent) = to.parent() {
         tokio::fs::create_dir_all(parent).await?;
@@ -360,33 +347,16 @@ pub(super) async fn delete(
                     "Directory is not empty — pass ?recursive=true&confirm=true to delete it with all contents",
                 ));
             }
-            if file_open_by_server(svc, &target) {
-                return Err(ApiError::conflict(
-                    "The running server has this directory open; stop the server first",
-                ));
-            }
             tokio::fs::remove_dir_all(&target).await?;
         } else {
             tokio::fs::remove_dir(&target).await?;
         }
     } else {
-        guard_write(svc, &target).await?;
         tokio::fs::remove_file(&target).await?;
     }
     let mut v = success(format!("Deleted '{rel}'"));
     v["restart_required"] = json!(touches_game_data(svc, &target));
     Ok(v)
-}
-
-/// The write-time guard shared by save/upload/rename/delete: refuse files
-/// the running server currently holds open.
-async fn guard_write(svc: &Instance, target: &FsPath) -> Result<()> {
-    if target.exists() && file_open_by_server(svc, target) {
-        return Err(ApiError::conflict(
-            "The running server has this file open; stop the server before changing it",
-        ));
-    }
-    Ok(())
 }
 
 fn value_rel(b: &Value, key: &str) -> Result<String> {

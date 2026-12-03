@@ -244,10 +244,7 @@ impl EngineIni {
     pub fn describe(&self) -> Value {
         let mut items = Vec::new();
         for d in DEFS {
-            let raw = self
-                .get(d.section, d.key)
-                .unwrap_or(d.default)
-                .to_owned();
+            let raw = self.get(d.section, d.key).unwrap_or(d.default).to_owned();
             let value = match d.kind {
                 ValueKind::Bool => json!(raw.eq_ignore_ascii_case("true")),
                 ValueKind::Int => json!(raw.parse::<i64>().unwrap_or(0)),
@@ -312,7 +309,8 @@ mod tests {
         assert!(text.contains("SmoothedFrameRateRange=(LowerBound=(Type=Inclusive,Value=30.000000),UpperBound=(Type=Exclusive,Value=120.000000))"));
         // Sections appear once, in template order.
         assert!(
-            text.find("[/script/onlinesubsystemutils.ipnetdriver]").unwrap()
+            text.find("[/script/onlinesubsystemutils.ipnetdriver]")
+                .unwrap()
                 < text.find("[/script/engine.player]").unwrap()
         );
     }
@@ -326,14 +324,30 @@ mod tests {
             &json!(30),
         )
         .unwrap();
-        assert_eq!(e.get("/script/onlinesubsystemutils.ipnetdriver", "NetServerMaxTickRate"), Some("30"));
-        assert!(e
-            .set("/script/onlinesubsystemutils.ipnetdriver", "NetServerMaxTickRate", &json!(9))
-            .is_err());
-        e.set("/script/engine.engine", "bSmoothFrameRate", &json!(false)).unwrap();
-        assert_eq!(e.get("/script/engine.engine", "bSmoothFrameRate"), Some("false"));
+        assert_eq!(
+            e.get(
+                "/script/onlinesubsystemutils.ipnetdriver",
+                "NetServerMaxTickRate"
+            ),
+            Some("30")
+        );
+        assert!(
+            e.set(
+                "/script/onlinesubsystemutils.ipnetdriver",
+                "NetServerMaxTickRate",
+                &json!(9)
+            )
+            .is_err()
+        );
+        e.set("/script/engine.engine", "bSmoothFrameRate", &json!(false))
+            .unwrap();
+        assert_eq!(
+            e.get("/script/engine.engine", "bSmoothFrameRate"),
+            Some("false")
+        );
         // Unknown keys pass through verbatim.
-        e.set("/custom/section", "MyKey", &json!("(A=1,B=2)")).unwrap();
+        e.set("/custom/section", "MyKey", &json!("(A=1,B=2)"))
+            .unwrap();
         assert_eq!(e.get("/custom/section", "MyKey"), Some("(A=1,B=2)"));
         let round = EngineIni::parse(&e.to_text());
         assert_eq!(round.to_text(), e.to_text(), "round trip is stable");

@@ -1,8 +1,10 @@
-//! One sampling loop for every instance plus the host. Native and systemd
-//! instances are measured from their process trees via sysinfo; docker
-//! instances come from `docker stats`. Collection failures never take the
+//! One sampling loop for every instance plus the host. Container usage comes
+//! from `docker stats`; game health (fps, players, uptime, version) from the
+//! REST API of each running instance. Collection failures never take the
 //! place of reported zeros: each instance carries its own `usage_source`.
-use crate::instances::{DEFAULT_INSTANCE, InstanceManager};
+
+use crate::instances::InstanceManager;
+use crate::palworld::rest::{RestClient, ServerInfo, ServerMetrics};
 use crate::server::{Status, now};
 use omnipal_core::config::Config;
 use serde_json::{Value, json};
@@ -11,20 +13,29 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
+use sysinfo::{RefreshKind, System};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 /// Samples kept per instance: one hour at the 2 s sampling interval.
 const HISTORY_SAMPLES: usize = 1800;
+/// REST polling cadence per running instance.
+const REST_EVERY: Duration = Duration::from_secs(5);
 
-/// One history point: (unix time, cpu %, memory MiB, tps or None).
+/// One history point: (unix time, cpu %, memory MiB, server fps or None).
 pub type Sample = (f64, f64, f64, Option<f64>);
 type History = Arc<std::sync::Mutex<BTreeMap<String, std::collections::VecDeque<Sample>>>>;
 
+#[derive(Clone, Debug, Default)]
+struct GameStats {
+    info: Option<ServerInfo>,
+    metrics: Option<ServerMetrics>,
+    checked: Option<Instant>,
+}
+
 #[derive(Clone)]
 pub struct Metrics {
-    /// Default instance in the legacy single-server shape (performance page).
+    /// Default instance in the single-server shape (performance page).
     pub latest: watch::Receiver<Value>,
     /// Host capacity plus per-instance usage: {"host": {...}, "instances": {...}}.
     pub all: watch::Receiver<Value>,
@@ -58,23 +69,20 @@ fn host_disk_usage() -> Option<(f64, f64)> {
     Some((total, used))
 }
 
-/// Parse a docker stats memory amount like "123.4MiB" or "1.5GiB" into MiB.
-fn parse_docker_memory(text: &str) -> Option<f64> {
-    let value: String = text
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '.')
-        .collect();
-    let value: f64 = value.parse().ok()?;
-    let scale = if text.contains("GiB") {
-        1024.0
-    } else if text.contains("MiB") {
-        1.0
-    } else if text.contains("KiB") {
-        1.0 / 1024.0
-    } else {
-        1.0 / (1024.0 * 1024.0) // bytes
-    };
-    Some(value * scale)
+fn host_shape(system: &System) -> Value {
+    let total = system.total_memory();
+    let used = system.used_memory();
+    json!({
+        "memory_total_mb": total as f64 / 1048576.0,
+        "memory_used_mb": used as f64 / 1048576.0,
+        "memory_percent": if total > 0 { 100.0 * used as f64 / total as f64 } else { 0.0 },
+        "cpu_count": system.cpus().len(),
+        "load_1": System::load_average().one,
+    })
+}
+
+fn stopped_metrics() -> Value {
+    json!({"timestamp":now(),"status":"stopped","cpu_percent":0.0,"memory_mb":0.0,"memory_percent":0.0,"fps":null,"players":null})
 }
 
 impl Metrics {
@@ -92,9 +100,14 @@ impl Metrics {
         let history: History = Arc::default();
         let recorder = history.clone();
         tokio::spawn(async move {
-            let mut system = System::new_with_specifics(RefreshKind::nothing());
+            let mut system = System::new_with_specifics(
+                RefreshKind::nothing()
+                    .with_memory(sysinfo::MemoryRefreshKind::everything())
+                    .with_cpu(sysinfo::CpuRefreshKind::everything()),
+            );
             let mut docker_usage: BTreeMap<String, (f64, f64)> = BTreeMap::new();
             let mut last_docker_stats = Instant::now() - Duration::from_secs(600);
+            let mut game: BTreeMap<String, (RestClient, GameStats)> = BTreeMap::new();
             // Disk usage is a directory walk, so instances refresh one per
             // tick (staggered) at most once a minute each.
             let mut disk_cache: BTreeMap<String, f64> = BTreeMap::new();
@@ -108,7 +121,7 @@ impl Metrics {
                 // Refresh docker usage at most every 6 seconds; `docker stats`
                 // itself blocks for roughly two seconds per call.
                 if last_docker_stats.elapsed() >= Duration::from_secs(6) {
-                    docker_usage = collect_docker_stats().await;
+                    docker_usage = crate::docker::stats_all().await;
                     last_docker_stats = Instant::now();
                 }
                 if last_host_disk.elapsed() >= Duration::from_secs(20) {
@@ -116,15 +129,26 @@ impl Metrics {
                     last_host_disk = Instant::now();
                 }
                 let instances = manager.list().await;
+                // Game REST stats for running instances (staggered by cadence).
+                for instance in &instances {
+                    let id = instance.record().id;
+                    let running = instance.server.snapshot().status == Status::Running;
+                    let entry = game
+                        .entry(id.clone())
+                        .or_insert_with(|| (instance.rest.clone(), GameStats::default()));
+                    if !running || entry.1.checked.is_some_and(|t| t.elapsed() < REST_EVERY) {
+                        continue;
+                    }
+                    entry.1.checked = Some(Instant::now());
+                    entry.1.info = entry.0.info().await.ok();
+                    entry.1.metrics = entry.0.metrics().await.ok();
+                }
+                game.retain(|id, _| instances.iter().any(|i| i.record().id == *id));
                 let samples: Vec<_> = instances
                     .iter()
                     .map(|i| {
                         let record = i.record();
-                        (
-                            record,
-                            i.server.snapshot(),
-                            i.config.server_dir.clone(),
-                        )
+                        (record, i.server.snapshot(), i.paths.root.clone())
                     })
                     .collect();
                 // Pick the stalest instance disk sample (or a missing one).
@@ -142,7 +166,7 @@ impl Metrics {
                     && age >= Duration::from_secs(60)
                 {
                     let id = instance.record().id;
-                    let dir = instance.config.server_dir.clone();
+                    let dir = instance.paths.root.clone();
                     if let Ok(bytes) = tokio::task::spawn_blocking(move || dir_size(&dir)).await {
                         disk_cache.insert(id.clone(), bytes as f64 / 1048576.0);
                     }
@@ -151,13 +175,10 @@ impl Metrics {
                 let docker_usage = docker_usage.clone();
                 let disk_cache = disk_cache.clone();
                 let host_disk = host_disk;
+                let game = game.clone();
                 let result = tokio::task::spawn_blocking(move || {
                     system.refresh_memory();
-                    system.refresh_processes_specifics(
-                        ProcessesToUpdate::All,
-                        true,
-                        ProcessRefreshKind::nothing().with_cpu().with_memory(),
-                    );
+                    system.refresh_cpu_usage();
                     let mut host = host_shape(&system);
                     if let Some((total_mb, used_mb)) = host_disk {
                         host["disk_total_mb"] = json!(total_mb);
@@ -172,26 +193,19 @@ impl Metrics {
                     let host_memory = host["memory_total_mb"].as_f64().unwrap_or(0.0);
                     let stamp = now();
                     for (record, snapshot, _) in &samples {
-                        let (mut cpu, mut memory_mb, source) = match record.deployment {
-                            crate::instances::Deployment::Docker => {
-                                let (c, m) = docker_usage
-                                    .get(&crate::instances::container_name(&record.id))
-                                    .cloned()
-                                    .unwrap_or((0.0, 0.0));
-                                (c, m, "docker-stats")
-                            }
-                            _ => {
-                                // Endstone is a launcher: include descendants.
-                                let (c, m) = pid_tree_usage(&system, snapshot.pid);
-                                (c, m, "process-tree")
-                            }
-                        };
+                        let container = crate::instances::container_name(&record.id);
+                        let (mut cpu, mut memory_mb) = docker_usage
+                            .get(&container)
+                            .cloned()
+                            .unwrap_or((0.0, 0.0));
                         if snapshot.status != Status::Running {
                             cpu = 0.0;
                             memory_mb = 0.0;
                         }
-                        // Memory share of the limit when one is set, else of the host.
                         let ceiling = record.resources.memory_mb.map(|m| m as f64).unwrap_or(host_memory);
+                        let stats = game.get(&record.id);
+                        let info = stats.and_then(|s| s.1.info.as_ref());
+                        let metrics = stats.and_then(|s| s.1.metrics.as_ref());
                         map.insert(
                             record.id.clone(),
                             json!({
@@ -203,17 +217,22 @@ impl Metrics {
                                 "memory_mb": memory_mb,
                                 "memory_percent": if ceiling > 0.0 { 100.0 * memory_mb / ceiling } else { 0.0 },
                                 "disk_mb": disk_cache.get(&record.id).cloned().unwrap_or(0.0),
-                                // Only what the server actually reported; never a
-                                // made-up 20 when the backend prints no TPS.
-                                "tps": if snapshot.status == Status::Running { snapshot.tps } else { None },
-                                "usage_source": source,
+                                // Only what the game actually reports; null while
+                                // stopped or before the REST API answers.
+                                "fps": if snapshot.status == Status::Running { metrics.and_then(|m| m.server_fps) } else { None },
+                                "players": if snapshot.status == Status::Running { metrics.and_then(|m| m.current_players) } else { None },
+                                "max_players": metrics.and_then(|m| m.max_players),
+                                "frame_time_ms": metrics.and_then(|m| m.frame_time_ms),
+                                "server_uptime": metrics.and_then(|m| m.uptime),
+                                "version": info.and_then(|i| i.version.clone()),
+                                "server_name": info.and_then(|i| i.server_name.clone()),
+                                "rest_ok": info.is_some(),
+                                "usage_source": "docker-stats",
                                 "limits": {
                                     "memory_mb": record.resources.memory_mb,
                                     "cpus": record.resources.cpus,
-                                    "enforcement": record.deployment.enforcement(),
-                                    "description": record.deployment.enforcement_description(),
+                                    "enforcement": "container",
                                 },
-                                "deployment": record.deployment.as_str(),
                             }),
                         );
                     }
@@ -224,19 +243,23 @@ impl Metrics {
                     Ok((s, data)) => {
                         system = s;
                         record_history(&recorder, &data);
-                        if let Some(default) = data["instances"].get(DEFAULT_INSTANCE).cloned() {
+                        if let Some(default) = data["instances"]
+                            .get(crate::instances::DEFAULT_INSTANCE)
+                            .cloned()
+                        {
                             latest_tx.send_replace(default);
                         }
                         all_tx.send_replace(data);
                     }
                     Err(e) => {
-                        // One failed sample (docker CLI hiccup, sysinfo
-                        // transient) must not end metrics collection for the
-                        // rest of the process lifetime. The sampler closure
-                        // owns `system`, so a join failure loses it — rebuild
-                        // a fresh one and keep going.
+                        // One failed sample must not end metrics collection for
+                        // the rest of the process lifetime.
                         tracing::error!(%e, "metrics sample failed; continuing");
-                        system = System::new_with_specifics(RefreshKind::nothing());
+                        system = System::new_with_specifics(
+                            RefreshKind::nothing()
+                                .with_memory(sysinfo::MemoryRefreshKind::everything())
+                                .with_cpu(sysinfo::CpuRefreshKind::everything()),
+                        );
                     }
                 }
             }
@@ -274,98 +297,10 @@ fn record_history(history: &History, data: &Value) {
             m["timestamp"].as_f64().unwrap_or_default(),
             m["cpu_percent"].as_f64().unwrap_or_default(),
             m["memory_mb"].as_f64().unwrap_or_default(),
-            m["tps"].as_f64(),
+            m["fps"].as_f64(),
         ));
         while q.len() > HISTORY_SAMPLES {
             q.pop_front();
         }
     }
-}
-
-fn stopped_metrics() -> Value {
-    json!({"timestamp":now(),"status":"stopped","cpu_percent":0.0,"memory_mb":0.0,"memory_percent":0.0,"tps":null})
-}
-
-fn host_shape(system: &System) -> Value {
-    let total = system.total_memory();
-    let used = system.used_memory();
-    json!({
-        "memory_total_mb": total as f64 / 1048576.0,
-        "memory_used_mb": used as f64 / 1048576.0,
-        "memory_percent": if total > 0 { 100.0 * used as f64 / total as f64 } else { 0.0 },
-        "cpu_count": system.cpus().len(),
-        "load_1": System::load_average().one,
-    })
-}
-
-/// Sum CPU % and memory across a PID and all its descendants. sysinfo lists
-/// every thread of a multithreaded server as its own entry sharing the
-/// leader's full RSS — memory would be double-counted thread-over-thread, so
-/// only thread-group leaders contribute memory. CPU is per-task and sums
-/// correctly across threads.
-fn pid_tree_usage(system: &System, pid: Option<u32>) -> (f64, f64) {
-    let Some(root) = pid else {
-        return (0.0, 0.0);
-    };
-    let mut pids = vec![Pid::from_u32(root)];
-    let mut cursor = 0;
-    while cursor < pids.len() {
-        let parent = pids[cursor];
-        cursor += 1;
-        for (pid, process) in system.processes() {
-            if process.parent() == Some(parent) && !pids.contains(pid) {
-                pids.push(*pid);
-            }
-        }
-    }
-    let mut cpu = 0.0f64;
-    let mut memory = 0u64;
-    for pid in pids {
-        if let Some(process) = system.process(pid) {
-            cpu += f64::from(process.cpu_usage());
-            if process.thread_kind().is_none() {
-                memory += process.memory();
-            }
-        }
-    }
-    (cpu, memory as f64 / 1048576.0)
-}
-
-/// One `docker stats --no-stream` call for every running container, mapped by
-/// container name → (cpu_percent, memory_mb).
-async fn collect_docker_stats() -> BTreeMap<String, (f64, f64)> {
-    let mut map = BTreeMap::new();
-    let output = tokio::time::timeout(
-        Duration::from_secs(6),
-        tokio::process::Command::new("docker")
-            .args([
-                "stats",
-                "--no-stream",
-                "--format",
-                "{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}",
-            ])
-            .stdin(std::process::Stdio::null())
-            .output(),
-    )
-    .await;
-    let Ok(Ok(output)) = output else {
-        return map;
-    };
-    if !output.status.success() {
-        return map;
-    }
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        let mut parts = line.split('\t');
-        let (Some(name), Some(mem), Some(cpu)) = (parts.next(), parts.next(), parts.next()) else {
-            continue;
-        };
-        let memory = parse_docker_memory(mem.split('/').next().unwrap_or("").trim()).unwrap_or(0.0);
-        let cpu = cpu
-            .trim()
-            .trim_end_matches('%')
-            .parse::<f64>()
-            .unwrap_or(0.0);
-        map.insert(name.trim().to_string(), (cpu, memory));
-    }
-    map
 }

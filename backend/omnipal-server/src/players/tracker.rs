@@ -1,35 +1,39 @@
-//! Follows the server console and keeps a persistent player history:
-//! who joined, their xuid, first/last seen, session count and playtime.
-//! Online state is derived from join/leave lines and reconciled against the
-//! `list` command by the API, so adopted systemd/docker servers that were
-//! already running when the panel started converge too.
+//! Player history: a persistent join/leave ledger fed by the game REST API
+//! (`GET /players`), polled every few seconds while the container runs.
+//! Palworld's console prints no join/leave lines the panel could parse, so
+//! the REST poll is the single source of truth — the same data psp's own
+//! `player_logging.sh` uses (which the panel disables to avoid duplicates).
 
-use crate::server::Console;
-use regex::Regex;
+use crate::palworld::rest::OnlinePlayer;
+use crate::server::{Console, Status};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-static CONNECTED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"Player connected: (.+?), xuid: (\d*)").expect("regex"));
-static SPAWNED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"Player Spawned: (.+?) xuid: (\d*), pfid: (\w*)").expect("regex"));
-static DISCONNECTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"Player disconnected: (.+?), xuid: (\d*)(?:, pfid: (\w*))?").expect("regex")
-});
-
+/// Poll cadence of the online list while running.
+pub const POLL_INTERVAL: Duration = Duration::from_secs(5);
 const SAVE_EVERY: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct PlayerRecord {
+    /// Display name at last sighting.
     pub name: String,
+    /// Stable join identity (`steam_…`, `gdk_…`, `ps5_…`); the ledger key.
     #[serde(default)]
-    pub xuid: Option<String>,
+    pub user_id: Option<String>,
+    /// Character UID inside the save.
     #[serde(default)]
-    pub pfid: Option<String>,
+    pub player_id: Option<String>,
+    #[serde(default)]
+    pub account_name: Option<String>,
+    #[serde(default)]
+    pub level: Option<u32>,
+    #[serde(default)]
+    pub last_ip: Option<String>,
     pub first_seen: i64,
     pub last_seen: i64,
     #[serde(default)]
@@ -47,79 +51,16 @@ struct State {
     dirty: bool,
 }
 
-/// Lines that end the game process: everyone is offline afterwards.
-fn is_shutdown(line: &str) -> bool {
-    line.contains("Quit correctly")
-        || line.contains("Server stop requested")
-        || line.contains("Stopping server...")
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
 }
 
-fn key(name: &str) -> String {
-    name.trim().to_lowercase()
-}
-
-impl State {
-    fn join(&mut self, name: &str, xuid: &str, pfid: Option<&str>, now: i64) {
-        let rec = self
-            .records
-            .entry(key(name))
-            .or_insert_with(|| PlayerRecord {
-                name: name.trim().to_owned(),
-                first_seen: now,
-                ..PlayerRecord::default()
-            });
-        rec.name = name.trim().to_owned();
-        if !xuid.is_empty() {
-            rec.xuid = Some(xuid.to_owned());
-        }
-        if let Some(p) = pfid.filter(|p| !p.is_empty()) {
-            rec.pfid = Some(p.to_owned());
-        }
-        if rec.online_since.is_none() {
-            rec.online_since = Some(now);
-            rec.sessions += 1;
-        }
-        rec.last_seen = now;
-        self.dirty = true;
-    }
-
-    fn leave(&mut self, name: &str, now: i64) {
-        if let Some(rec) = self.records.get_mut(&key(name)) {
-            if let Some(since) = rec.online_since.take() {
-                rec.playtime_secs += (now - since).max(0) as u64;
-            }
-            rec.last_seen = now;
-            self.dirty = true;
-        }
-    }
-
-    fn all_offline(&mut self, now: i64) {
-        let names: Vec<String> = self
-            .records
-            .values()
-            .filter(|r| r.online_since.is_some())
-            .map(|r| r.name.clone())
-            .collect();
-        for n in names {
-            self.leave(&n, now);
-        }
-    }
-
-    fn line(&mut self, line: &str, now: i64) {
-        if let Some(c) = SPAWNED.captures(line) {
-            self.join(&c[1], &c[2], c.get(3).map(|m| m.as_str()), now);
-        } else if let Some(c) = CONNECTED.captures(line) {
-            self.join(&c[1], &c[2], None, now);
-        } else if let Some(c) = DISCONNECTED.captures(line) {
-            if let Some(rec) = self.records.get_mut(&key(&c[1]))
-                && let Some(p) = c.get(3).filter(|p| !p.as_str().is_empty())
-            {
-                rec.pfid = Some(p.as_str().to_owned());
-            }
-            self.leave(&c[1], now);
-        } else if is_shutdown(line) {
-            self.all_offline(now);
-        }
+/// Ledger key: the userId when known, else the name.
+pub fn key_of(user_id: &str, name: &str) -> String {
+    if user_id.is_empty() || user_id.eq_ignore_ascii_case("None") {
+        format!("name:{}", name.trim().to_lowercase())
+    } else {
+        format!("id:{user_id}")
     }
 }
 
@@ -129,14 +70,16 @@ pub struct Players {
     path: PathBuf,
 }
 
-fn now() -> i64 {
-    chrono::Utc::now().timestamp()
-}
-
 impl Players {
-    /// Load `<state_dir>/players.json` (sessions left open by a previous
-    /// panel run are closed at their last-seen time) and follow `console`.
-    pub fn spawn(console: Console, state_dir: &Path, token: CancellationToken) -> Self {
+    /// Load `<state_dir>/players.json` (sessions left open by a previous panel
+    /// run are closed at their last-seen time) and start the REST poller.
+    pub fn spawn(
+        console: Console,
+        state_dir: &Path,
+        token: CancellationToken,
+        rest: crate::palworld::rest::RestClient,
+        status: watch::Receiver<crate::server::Snapshot>,
+    ) -> Self {
         let path = state_dir.join("players.json");
         let mut state = State::default();
         if let Ok(bytes) = std::fs::read(&path)
@@ -146,39 +89,67 @@ impl Players {
                 if let Some(since) = r.online_since.take() {
                     r.playtime_secs += (r.last_seen - since).max(0) as u64;
                 }
-                state.records.insert(key(&r.name), r);
+                let key = r
+                    .user_id
+                    .clone()
+                    .map(|u| key_of(&u, &r.name))
+                    .unwrap_or_else(|| key_of("", &r.name));
+                state.records.insert(key, r);
             }
+            state.dirty = true;
         }
         let players = Self {
             state: Arc::new(Mutex::new(state)),
             path,
         };
-        tokio::spawn(players.clone().follow(console, token));
+        tokio::spawn(players.clone().follow(console, rest, status, token));
         players
     }
 
-    async fn follow(self, console: Console, token: CancellationToken) {
-        let mut changes = console.changed.subscribe();
-        let mut cursor = console.replay(None, 0).latest;
+    async fn follow(
+        self,
+        console: Console,
+        rest: crate::palworld::rest::RestClient,
+        mut status: watch::Receiver<crate::server::Snapshot>,
+        token: CancellationToken,
+    ) {
+        let mut poll = tokio::time::interval(POLL_INTERVAL);
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut save = tokio::time::interval(SAVE_EVERY);
+        let mut was_running = false;
         loop {
             tokio::select! {
                 _ = token.cancelled() => break,
-                _ = save.tick() => { self.save().await; continue; }
-                r = changes.changed() => if r.is_err() { break },
-            }
-            loop {
-                let batch = console.replay(Some(cursor), 512);
-                if batch.lines.is_empty() {
-                    cursor = cursor.max(batch.latest);
-                    break;
-                }
-                let t = now();
-                let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                for line in &batch.lines {
-                    cursor = line.sequence;
-                    s.line(&line.line, t);
-                }
+                _ = save.tick() => { self.save().await; },
+                _ = poll.tick() => {
+                    let running = status.borrow_and_update().status == Status::Running;
+                    if !running {
+                        if was_running {
+                            // The server went down: everyone is offline.
+                            self.all_offline(now());
+                            console.publish_note("[LOCAL] Server stopped; all players marked offline.".into()).await;
+                        }
+                        was_running = false;
+                        continue;
+                    }
+                    was_running = true;
+                    match rest.players().await {
+                        Ok(players) => {
+                            let (joined, left) = self.reconcile(&players, now());
+                            for p in joined {
+                                console.publish_note(format!("[LOCAL] {} has joined ({})", p.0, p.1)).await;
+                            }
+                            for p in left {
+                                console.publish_note(format!("[LOCAL] {p} has left")).await;
+                            }
+                        }
+                        Err(e) => {
+                            // Booting, REST disabled, or exec hiccup: keep the
+                            // last known state; the next poll retries.
+                            tracing::debug!(%e, "player poll failed");
+                        }
+                    }
+                },
             }
         }
         self.save().await;
@@ -205,64 +176,171 @@ impl Players {
         out
     }
 
-    pub fn find(&self, name: &str) -> Option<PlayerRecord> {
+    pub fn find(&self, key: &str) -> Option<PlayerRecord> {
         self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .records
-            .get(&key(name))
+            .get(key)
             .cloned()
     }
 
-    /// Make the online set exactly `names` (from the `list` command, or empty
-    /// when the server is not running).
-    pub fn reconcile(&self, names: &[String]) {
-        let t = now();
+    /// Make the online set exactly `players`. Returns (joined, left) names
+    /// for the console feed.
+    pub fn reconcile(
+        &self,
+        players: &[OnlinePlayer],
+        t: i64,
+    ) -> (Vec<(String, String)>, Vec<String>) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let wanted: Vec<String> = names.iter().map(|n| key(n)).collect();
+        let mut joined = Vec::new();
+        let mut left = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for p in players {
+            if p.is_loading() {
+                continue;
+            }
+            let key = key_of(&p.user_id, &p.name);
+            seen.push(key.clone());
+            let rec = s
+                .records
+                .entry(key.clone())
+                .or_insert_with(|| PlayerRecord {
+                    name: p.name.clone(),
+                    first_seen: t,
+                    ..PlayerRecord::default()
+                });
+            rec.name = p.name.clone();
+            if !p.user_id.is_empty() && !p.user_id.eq_ignore_ascii_case("None") {
+                rec.user_id = Some(p.user_id.clone());
+            }
+            if p.player_id.is_some() {
+                rec.player_id = p.player_id.clone();
+            }
+            if p.account_name.is_some() {
+                rec.account_name = p.account_name.clone();
+            }
+            if p.level.is_some() {
+                rec.level = p.level;
+            }
+            if p.ip.is_some() {
+                rec.last_ip = p.ip.clone();
+            }
+            if rec.online_since.is_none() {
+                rec.online_since = Some(t);
+                rec.sessions += 1;
+                joined.push((p.name.clone(), p.user_id.clone()));
+            }
+            rec.last_seen = t;
+            s.dirty = true;
+        }
         let stale: Vec<String> = s
             .records
-            .values()
-            .filter(|r| r.online_since.is_some() && !wanted.contains(&key(&r.name)))
-            .map(|r| r.name.clone())
+            .iter()
+            .filter(|(k, r)| r.online_since.is_some() && !seen.contains(k))
+            .map(|(k, _)| k.clone())
             .collect();
-        for n in stale {
-            s.leave(&n, t);
-        }
-        for n in names {
-            let missing = s
-                .records
-                .get(&key(n))
-                .is_none_or(|r| r.online_since.is_none());
-            if missing {
-                let xuid = s
-                    .records
-                    .get(&key(n))
-                    .and_then(|r| r.xuid.clone())
-                    .unwrap_or_default();
-                s.join(n, &xuid, None, t);
+        for k in stale {
+            if let Some(rec) = s.records.get_mut(&k)
+                && let Some(since) = rec.online_since.take()
+            {
+                rec.playtime_secs += (t - since).max(0) as u64;
+                rec.last_seen = t;
+                left.push(rec.name.clone());
+                s.dirty = true;
             }
         }
+        (joined, left)
+    }
+
+    fn all_offline(&self, t: i64) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut changed = false;
+        for rec in s.records.values_mut() {
+            if let Some(since) = rec.online_since.take() {
+                rec.playtime_secs += (t - since).max(0) as u64;
+                rec.last_seen = t;
+                changed = true;
+            }
+        }
+        s.dirty |= changed;
     }
 
     /// Forget a player's history. Returns whether a record existed.
-    pub fn forget(&self, name: &str) -> bool {
+    pub fn forget(&self, key: &str) -> bool {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let removed = s.records.remove(&key(name)).is_some();
+        let removed = s.records.remove(key).is_some();
         s.dirty |= removed;
         removed
     }
+}
 
-    #[cfg(test)]
-    pub(super) fn feed(&self, line: &str, at: i64) {
-        self.state.lock().unwrap().line(line, at);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::palworld::rest::OnlinePlayer;
+
+    fn player(name: &str, user_id: &str) -> OnlinePlayer {
+        OnlinePlayer {
+            name: name.into(),
+            account_name: None,
+            player_id: Some("A".repeat(32)),
+            user_id: user_id.into(),
+            ip: Some("127.0.0.1".into()),
+            ping: Some(12.0),
+            level: Some(3),
+        }
     }
 
-    #[cfg(test)]
-    pub(super) fn detached(path: PathBuf) -> Self {
-        Self {
+    fn players() -> Players {
+        Players {
             state: Arc::new(Mutex::new(State::default())),
-            path,
+            path: std::env::temp_dir().join(format!("players-{}.json", uuid::Uuid::new_v4())),
         }
+    }
+
+    #[test]
+    fn reconcile_tracks_join_leave_and_playtime() {
+        let p = players();
+        let (joined, left) = p.reconcile(&[player("Pal", "steam_1")], 1_000);
+        assert_eq!(joined.len(), 1);
+        assert!(left.is_empty());
+        let rec = p.find(&key_of("steam_1", "Pal")).unwrap();
+        assert!(rec.online_since.is_some());
+        assert_eq!(rec.sessions, 1);
+        assert_eq!(rec.level, Some(3));
+        // Same player again: no duplicate join.
+        let (joined, _) = p.reconcile(&[player("Pal", "steam_1")], 1_060);
+        assert!(joined.is_empty());
+        // Left after 120 s of playtime.
+        let (_, left) = p.reconcile(&[], 1_120);
+        assert_eq!(left, ["Pal"]);
+        let rec = p.find(&key_of("steam_1", "Pal")).unwrap();
+        assert!(rec.online_since.is_none());
+        assert_eq!(rec.playtime_secs, 120);
+        // Loading players are ignored until their ids resolve.
+        let mut loading = player("New", "None");
+        loading.player_id = Some("0".repeat(32));
+        let (joined, _) = p.reconcile(&[loading], 2_000);
+        assert!(joined.is_empty());
+    }
+
+    #[test]
+    fn offline_and_forget() {
+        let p = players();
+        p.reconcile(&[player("A", "steam_1"), player("B", "steam_2")], 10);
+        p.all_offline(70);
+        assert!(p.list().iter().all(|r| r.online_since.is_none()));
+        assert_eq!(p.list()[0].playtime_secs, 60);
+        assert!(p.forget(&key_of("steam_1", "A")));
+        assert!(!p.forget(&key_of("steam_1", "A")));
+        assert_eq!(p.list().len(), 1);
+    }
+
+    #[test]
+    fn keys_prefer_the_user_id() {
+        assert_eq!(key_of("steam_5", "X"), "id:steam_5");
+        assert_eq!(key_of("None", "Pal"), "name:pal");
+        assert_eq!(key_of("", "Pal"), "name:pal");
     }
 }

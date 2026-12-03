@@ -154,13 +154,23 @@ pub fn logs_argv(container: &str, tail: u64) -> Vec<std::ffi::OsString> {
 
 /// Every file Docker sees for one instance: the game volume plus the four
 /// panel-owned bind mounts (same layout as psp's own compose file).
-pub fn mount_args(paths: &InstancePaths, allow_host_mounts: bool, extra: &[String]) -> anyhow::Result<Vec<String>> {
+pub fn mount_args(
+    paths: &InstancePaths,
+    allow_host_mounts: bool,
+    extra: &[String],
+) -> anyhow::Result<Vec<String>> {
     let mut mounts = vec![
         format!("{}:/palworld/Pal/Saved", paths.server.display()),
         format!("{}:/palworld/Pal/Binaries/Win64/Mods", paths.mods.display()),
-        format!("{}:/palworld/Pal/Content/Paks/LogicMods", paths.logicmods.display()),
+        format!(
+            "{}:/palworld/Pal/Content/Paks/LogicMods",
+            paths.logicmods.display()
+        ),
         format!("{}:/palworld/nativemods", paths.nativemods.display()),
-        format!("{}:/palworld/steamapps", paths.root.join("steamapps")),
+        format!(
+            "{}:/palworld/steamapps",
+            paths.root.join("steamapps").display()
+        ),
     ];
     for spec in extra {
         let parts: Vec<&str> = spec.split(':').collect();
@@ -177,7 +187,9 @@ pub fn mount_args(paths: &InstancePaths, allow_host_mounts: bool, extra: &[Strin
             "extra mount '{spec}' container path must be absolute"
         );
         // Host mounts are arbitrary filesystem access: opt-in only.
-        if !parts[0].starts_with('/') || parts[0].starts_with(omnipal_core::paths::CONTAINER_DATA_DIR) {
+        if !parts[0].starts_with('/')
+            || parts[0].starts_with(omnipal_core::paths::CONTAINER_DATA_DIR)
+        {
             // Panel-data relative mounts are always fine.
         } else if !allow_host_mounts {
             anyhow::bail!(
@@ -218,7 +230,7 @@ pub async fn available() -> Option<String> {
 pub async fn ensure_image(
     config: &Config,
     image: &str,
-    console: &crate::server::console::Console,
+    console: &crate::server::Console,
 ) -> anyhow::Result<()> {
     let inspect = tokio::process::Command::new("docker")
         .args(["image", "inspect", image])
@@ -264,7 +276,9 @@ pub async fn ensure_image(
         String::from_utf8_lossy(&output.stderr)
     );
     for line in text.lines().filter(|l| l.contains("ERROR")).take(20) {
-        console.publish(format!("[LOCAL] {line}"), "panel", false).await;
+        console
+            .publish(format!("[LOCAL] {line}"), "panel", false)
+            .await;
     }
     if !output.status.success() {
         bail!("docker build for {image} failed (see console for error lines)");
@@ -341,17 +355,28 @@ mod tests {
         let paths = InstancePaths::new(std::path::Path::new("/data"), "pals");
         let mounts = mount_args(&paths, false, &[]).unwrap();
         assert!(mounts.contains(&"/data/instances/pals/server:/palworld/Pal/Saved".to_string()));
-        assert!(mounts.contains(
-            &"/data/instances/pals/mods:/palworld/Pal/Binaries/Win64/Mods".to_string()
-        ));
+        assert!(
+            mounts.contains(
+                &"/data/instances/pals/mods:/palworld/Pal/Binaries/Win64/Mods".to_string()
+            )
+        );
         assert!(mounts.contains(
             &"/data/instances/pals/logicmods:/palworld/Pal/Content/Paks/LogicMods".to_string()
         ));
-        assert!(mounts.contains(&"/data/instances/pals/nativemods:/palworld/nativemods".to_string()));
+        assert!(
+            mounts.contains(&"/data/instances/pals/nativemods:/palworld/nativemods".to_string())
+        );
         // steamapps is exposed so the panel can read the appmanifest.
         assert!(mounts.contains(&"/data/instances/pals/steamapps:/palworld/steamapps".to_string()));
         // Host mounts need the opt-in.
-        assert!(mount_args(&paths, false, &["/srv/media:/palworld/media:ro".to_string()]).is_err());
+        assert!(
+            mount_args(
+                &paths,
+                false,
+                &["/srv/media:/palworld/media:ro".to_string()]
+            )
+            .is_err()
+        );
         assert!(mount_args(&paths, true, &["/srv/media:/palworld/media:ro".to_string()]).is_ok());
         // Malformed specs are refused either way.
         assert!(mount_args(&paths, true, &["onlyhost".to_string()]).is_err());
@@ -363,8 +388,14 @@ mod tests {
     fn volumes_and_logs_argv() {
         assert_eq!(game_volume("pals"), "omnipal-pals-game");
         let argv = logs_argv("omnipal-pals", 200);
-        let plain: Vec<String> = argv.iter().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(plain, ["docker", "logs", "-f", "--tail", "200", "omnipal-pals"]);
+        let plain: Vec<String> = argv
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            plain,
+            ["docker", "logs", "-f", "--tail", "200", "omnipal-pals"]
+        );
     }
 
     #[test]

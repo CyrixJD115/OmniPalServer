@@ -3,11 +3,7 @@
 //! backups, and the lifecycle token).
 
 use super::types::InstanceRecord;
-use crate::{
-    backups::Backups,
-    palworld::{rest::RestClient, whitelist},
-    server::{Console, ServerManager},
-};
+use crate::{backups::Backups, palworld::rest::RestClient, server::ServerManager};
 use omnipal_core::config::Config;
 use omnipal_core::paths::InstancePaths;
 use serde_json::{Value, json};

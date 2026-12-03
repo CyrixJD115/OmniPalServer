@@ -1,7 +1,11 @@
 //! The supervisor event loop: exclusively owns the single running instance,
-//! services control actions (start/stop/kill/restart/adopt/settings/
-//! shutdown), reacts to exits, and schedules auto-restart and docker
-//! recheck timers. Also persists the console lock state.
+//! services control actions (start/stop/kill/restart/update/adopt/settings/
+//! shutdown), reacts to container exits, and schedules the docker recheck
+//! timer. Also persists the console lock state.
+//!
+//! Supervision split: the container's restart policy owns revival; the panel
+//! re-attaches and reports. The panel NEVER restarts a container itself
+//! after a crash — it only re-attaches when the daemon brings it back.
 
 use omnipal_core::{config::Config, files::atomic_write};
 use std::sync::Arc;
@@ -9,14 +13,14 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::commands::{CommandSink, Control};
+use super::commands::Control;
 use super::console::Console;
 use super::docker::attach_running_container;
-use super::launch::{launch, wait_ports_free};
-use super::runtime::{RunKind, Running, drain, terminate, wait_running};
+use super::launch::launch;
+use super::runtime::{Running, drain, terminate, wait_running};
 use super::types::{LaunchContext, ServerPaths, ServerSettings, Snapshot, Status};
-use super::unit::{attach_unit, unit_fifo};
-use crate::instances::Deployment;
+use crate::instances::container_name;
+use crate::palworld::container_env::UpdateMode;
 
 async fn lock_state(state_dir: &std::path::Path, locked: bool) {
     let data = format!(
@@ -38,21 +42,22 @@ pub(super) async fn supervise(
     state: watch::Sender<Snapshot>,
     settings: watch::Sender<ServerSettings>,
     launch_tx: watch::Sender<LaunchContext>,
-    commands: watch::Sender<Option<CommandSink>>,
     console: Console,
     shutdown: CancellationToken,
 ) {
     let mut running: Option<Running> = None;
-    // Next automatic relaunch: the flag marks a docker RECHECK (attach only,
-    // never create/start) vs a native relaunch.
-    let mut restart_at: Option<(tokio::time::Instant, bool)> = None;
+    // Next automatic RECHECK: attach only when the daemon revived the
+    // container; never create or start anything.
+    let mut recheck_at: Option<tokio::time::Instant> = None;
+    // One-shot update request consumed by the next launch.
+    let mut pending_update: UpdateMode = UpdateMode::Keep;
     lock_state(&paths.state_dir, false).await;
     loop {
         enum Wake {
             Control(Option<Control>),
-            /// Human-readable description of how the instance ended.
+            /// Human-readable description of how the container ended.
             Exit(String),
-            Restart,
+            Recheck,
             Shutdown,
         }
         let wake = tokio::select! {
@@ -60,35 +65,17 @@ pub(super) async fn supervise(
             _ = shutdown.cancelled() => Wake::Shutdown,
             c = controls.recv() => Wake::Control(c),
             exit = async { match running.as_mut() { Some(r) => wait_running(r).await, None => std::future::pending().await } } => Wake::Exit(exit),
-            _ = async { match restart_at { Some((at, _)) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Restart,
+            _ = async { match recheck_at { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Recheck,
         };
         match wake {
             Wake::Shutdown | Wake::Control(None) => {
-                commands.send_replace(None);
-                let options = settings.borrow().clone();
-                if let Some(mut r) = running.take() {
+                // A container outlives the panel on purpose: detach and
+                // leave it to its restart policy.
+                if let Some(r) = running.take() {
                     state.send_modify(|s| s.status = Status::Stopping);
-                    if matches!(r.kind, RunKind::Unit { .. }) {
-                        // A systemd service outlives the panel on purpose:
-                        // detach and leave it running for the user manager.
-                        tracing::info!(
-                            "detaching unit instance at panel shutdown; service keeps running"
-                        );
-                    } else if matches!(
-                        &r.kind,
-                        RunKind::Process {
-                            container: Some(_),
-                            ..
-                        }
-                    ) {
-                        // A docker container outlives the panel on purpose:
-                        // detach and leave it to its restart policy.
-                        tracing::info!(
-                            "detaching container instance at panel shutdown; restart policy keeps it running"
-                        );
-                    } else if let Err(e) = terminate(&mut r, &options, false).await {
-                        tracing::error!(%e, "shutdown stop failed");
-                    }
+                    tracing::info!(
+                        "detaching container at panel shutdown; restart policy keeps it running"
+                    );
                     drain(r).await;
                 }
                 lock_state(&paths.state_dir, false).await;
@@ -96,57 +83,30 @@ pub(super) async fn supervise(
             }
             Wake::Control(Some(Control::Shutdown(reply))) => {
                 state.send_modify(|s| s.status = Status::Stopping);
-                commands.send_replace(None);
-                let options = settings.borrow().clone();
-                let result = if let Some(mut r) = running.take() {
-                    let result = if matches!(r.kind, RunKind::Unit { .. }) {
-                        // Explicit supervisor shutdown detaches a systemd
-                        // service without stopping it (panel restart).
-                        tracing::info!("detaching unit instance; service keeps running");
-                        Ok(())
-                    } else if matches!(
-                        &r.kind,
-                        RunKind::Process {
-                            container: Some(_),
-                            ..
-                        }
-                    ) {
-                        tracing::info!(
-                            "detaching container instance; restart policy keeps it running"
-                        );
-                        Ok(())
-                    } else {
-                        terminate(&mut r, &options, false).await
-                    };
+                if let Some(r) = running.take() {
+                    tracing::info!("detaching container; restart policy keeps it running");
                     drain(r).await;
-                    result
-                } else {
-                    Ok(())
-                };
+                }
                 lock_state(&paths.state_dir, false).await;
                 state.send_modify(|s| {
                     s.status = Status::Stopped;
                     s.pid = None;
                     s.started_at = None;
                 });
-                let _ = reply.send(result.map(|_| "Server stopped".into()));
+                let _ = reply.send(Ok("Server stopped".into()));
                 break;
             }
             Wake::Control(Some(Control::Adopt(reply))) => {
-                // After a panel restart, adopt a unit or container that is
-                // still active instead of reporting the instance stopped.
-                let launch_ctx = launch_tx.borrow().clone();
+                // After a panel restart, adopt a container that is still
+                // active instead of reporting the instance stopped.
+                let ctx = launch_tx.borrow().clone();
                 let result = if running.is_some() {
                     Ok("Server is already running".into())
-                } else if launch_ctx.deployment == Deployment::Docker {
+                } else {
                     state.send_modify(|s| s.status = Status::Starting);
-                    let current = settings.borrow().clone();
-                    match attach_running_container(&config, &console, &launch_ctx, &current).await {
+                    match attach_running_container(&config, &console, &ctx).await {
                         Ok(r) => {
                             let pid = r.pid;
-                            let container =
-                                crate::instances::container_name(&launch_ctx.instance_id);
-                            commands.send_replace(Some(r.sink.clone()));
                             state.send_modify(|s| {
                                 s.status = Status::Running;
                                 s.pid = Some(pid);
@@ -156,43 +116,13 @@ pub(super) async fn supervise(
                             running = Some(r);
                             lock_state(&paths.state_dir, true).await;
                             Ok(format!(
-                                "Adopted running container {container} (PID: {pid})"
+                                "Adopted running container {} (logs reader PID: {pid})",
+                                container_name(&ctx.instance_id)
                             ))
                         }
                         Err(_) => {
                             state.send_modify(|s| s.status = Status::Stopped);
                             Ok("nothing to adopt".into())
-                        }
-                    }
-                } else if launch_ctx.deployment != Deployment::Systemd {
-                    Ok("nothing to adopt".into())
-                } else {
-                    state.send_modify(|s| s.status = Status::Starting);
-                    let fifo = unit_fifo(&paths);
-                    match attach_unit(
-                        &launch_ctx.instance_id,
-                        &fifo,
-                        &console,
-                        config.console_max_line_bytes,
-                    )
-                    .await
-                    {
-                        Ok(r) => {
-                            let pid = r.pid;
-                            commands.send_replace(Some(r.sink.clone()));
-                            state.send_modify(|s| {
-                                s.status = Status::Running;
-                                s.pid = Some(pid);
-                                s.started_at = Some(Instant::now());
-                                s.crash_count = 0;
-                            });
-                            running = Some(r);
-                            lock_state(&paths.state_dir, true).await;
-                            Ok(format!("Adopted running unit (PID: {pid})"))
-                        }
-                        Err(e) => {
-                            state.send_modify(|s| s.status = Status::Stopped);
-                            Err(e)
                         }
                     }
                 };
@@ -210,32 +140,35 @@ pub(super) async fn supervise(
                 .await;
                 if result.is_ok() {
                     if !new.auto_restart {
-                        restart_at = None;
+                        recheck_at = None;
                         state.send_modify(|s| s.crash_count = 0);
                     }
-                    state.send_modify(|s| {
-                        s.auto_restart = new.auto_restart;
-                        s.backend = new.backend;
-                    });
+                    state.send_modify(|s| s.auto_restart = new.auto_restart);
                     settings.send_replace(new);
                 }
                 let _ = reply.send(result);
             }
             Wake::Control(Some(Control::Action(action, reply))) => {
-                if !["start", "stop", "kill", "restart"].contains(&action.as_str()) {
+                if !["start", "stop", "kill", "restart", "update"].contains(&action.as_str()) {
                     let _ = reply.send(Err(anyhow::anyhow!("Unknown action: {action}")));
                     continue;
                 }
-                restart_at = None;
+                recheck_at = None;
+                if action == "update" {
+                    pending_update = UpdateMode::Update;
+                }
                 if action != "start" {
                     state.send_modify(|s| s.status = Status::Stopping);
-                    commands.send_replace(None);
                     if let Some(mut r) = running.take() {
                         let options = settings.borrow().clone();
-                        let result = terminate(&mut r, &options, action == "kill").await;
+                        let ctx = launch_tx.borrow().clone();
+                        let rest = crate::palworld::rest::RestClient::new(&container_name(
+                            &ctx.instance_id,
+                        ));
+                        let result = terminate(&mut r, &options, &rest, action == "kill").await;
                         drain(r).await;
                         if let Err(e) = result {
-                            tracing::warn!(%e, "stop required process cleanup");
+                            tracing::warn!(%e, "stop required container cleanup");
                         }
                     }
                     state.send_modify(|s| {
@@ -246,7 +179,7 @@ pub(super) async fn supervise(
                     });
                     lock_state(&paths.state_dir, false).await;
                 }
-                let result = if action == "start" || action == "restart" {
+                let result = if action == "start" || action == "restart" || action == "update" {
                     if running.is_some() {
                         Ok("Server is already running".into())
                     } else {
@@ -256,19 +189,11 @@ pub(super) async fn supervise(
                         });
                         console.reset_stats();
                         let current = settings.borrow().clone();
-                        let launch_ctx = launch_tx.borrow().clone();
-                        let launched = match wait_ports_free(launch_ctx.port, &console).await {
-                            Ok(()) => {
-                                launch(&config, &paths, &current, &console, &launch_ctx).await
-                            }
-                            // Precise reason instead of a bind failure inside
-                            // the server process (which would read "crashed").
-                            Err(e) => Err(e),
-                        };
-                        match launched {
+                        let ctx = launch_tx.borrow().clone();
+                        let update = std::mem::replace(&mut pending_update, UpdateMode::Keep);
+                        match launch(&config, &current, &ctx, &console, update).await {
                             Ok(r) => {
                                 let pid = r.pid;
-                                commands.send_replace(Some(r.sink.clone()));
                                 state.send_modify(|s| {
                                     s.status = Status::Running;
                                     s.pid = Some(pid);
@@ -276,7 +201,7 @@ pub(super) async fn supervise(
                                 });
                                 running = Some(r);
                                 lock_state(&paths.state_dir, true).await;
-                                Ok(format!("Server started (PID: {pid})"))
+                                Ok(format!("Container started (logs reader PID: {pid})"))
                             }
                             Err(e) => {
                                 state.send_modify(|s| s.status = Status::Stopped);
@@ -289,165 +214,107 @@ pub(super) async fn supervise(
                     }
                 } else {
                     Ok(if action == "kill" {
-                        "Server killed"
+                        "Server killed".into()
                     } else {
-                        "Server stopped"
-                    }
-                    .into())
+                        "Server stopped".into()
+                    })
                 };
                 let _ = reply.send(result);
             }
             Wake::Exit(exit) => {
-                commands.send_replace(None);
                 if let Some(r) = running.take() {
                     drain(r).await;
                 }
-                let launch_ctx = launch_tx.borrow().clone();
-                if launch_ctx.deployment == Deployment::Docker {
-                    // Supervision split: the daemon's restart policy owns
-                    // revival; the panel only re-attaches and reports.
-                    if exit == "reattach needed" {
-                        // The container is still running; only the panel's
-                        // attach plumbing died. Re-attach without a crash.
-                        console
-                            .publish(
-                                "[LOCAL] Container still running; reattaching console.".into(),
-                                "panel",
-                                false,
-                            )
-                            .await;
-                        state.send_modify(|s| s.status = Status::Starting);
-                        let current = settings.borrow().clone();
-                        match attach_running_container(&config, &console, &launch_ctx, &current)
-                            .await
-                        {
-                            Ok(r) => {
-                                let pid = r.pid;
-                                commands.send_replace(Some(r.sink.clone()));
-                                state.send_modify(|s| {
-                                    s.status = Status::Running;
-                                    s.pid = Some(pid);
-                                    s.started_at = Some(Instant::now());
-                                });
-                                running = Some(r);
-                                lock_state(&paths.state_dir, true).await;
-                            }
-                            Err(e) => {
-                                state.send_modify(|s| s.status = Status::Crashed);
-                                console
-                                    .publish(
-                                        format!("[LOCAL] Reattach failed: {e:#}"),
-                                        "panel",
-                                        false,
-                                    )
-                                    .await;
-                                // The container may be mid-restart or the
-                                // daemon briefly gone; keep checking.
-                                let delay = settings.borrow().auto_restart_delay.max(1);
-                                restart_at = Some((
-                                    tokio::time::Instant::now() + Duration::from_secs(delay),
-                                    true,
-                                ));
-                            }
+                if exit == "reattach needed" {
+                    // The container is still running; only the panel's attach
+                    // plumbing died. Re-attach without a crash.
+                    console
+                        .publish(
+                            "[LOCAL] Container still running; reattaching console.".into(),
+                            "panel",
+                            false,
+                        )
+                        .await;
+                    state.send_modify(|s| s.status = Status::Starting);
+                    let ctx = launch_tx.borrow().clone();
+                    match attach_running_container(&config, &console, &ctx).await {
+                        Ok(r) => {
+                            let pid = r.pid;
+                            state.send_modify(|s| {
+                                s.status = Status::Running;
+                                s.pid = Some(pid);
+                                s.started_at = Some(Instant::now());
+                            });
+                            running = Some(r);
+                            lock_state(&paths.state_dir, true).await;
                         }
-                    } else {
-                        let clean = exit.ends_with("(exit code 0)");
-                        state.send_modify(|s| {
-                            s.status = if clean {
-                                Status::Stopped
-                            } else {
-                                Status::Crashed
-                            };
-                            s.pid = None;
-                            s.started_at = None;
-                            if !clean {
-                                s.crash_count += 1;
-                            }
-                        });
-                        lock_state(&paths.state_dir, false).await;
-                        let crashes = state.borrow().crash_count;
-                        if clean {
+                        Err(e) => {
+                            state.send_modify(|s| s.status = Status::Crashed);
                             console
-                                .publish(
-                                    format!(
-                                        "[LOCAL] {exit}; the container stays down unless its \
-                                         restart policy revives it."
-                                    ),
-                                    "panel",
-                                    false,
-                                )
+                                .publish(format!("[LOCAL] Reattach failed: {e:#}"), "panel", false)
                                 .await;
-                        } else {
-                            console
-                                .publish(
-                                    format!(
-                                        "[LOCAL] {exit}, crash #{crashes}; the restart policy owns \
-                                         revival and the panel reattaches once it runs again."
-                                    ),
-                                    "panel",
-                                    false,
-                                )
-                                .await;
+                            let delay = settings.borrow().auto_restart_delay.max(1);
+                            recheck_at =
+                                Some(tokio::time::Instant::now() + Duration::from_secs(delay));
                         }
-                        // Recheck soon: attach when the daemon brought the
-                        // container back, stay hands-off when it did not.
-                        let delay = settings.borrow().auto_restart_delay.max(1);
-                        restart_at = Some((
-                            tokio::time::Instant::now() + Duration::from_secs(delay),
-                            true,
-                        ));
                     }
                     continue;
                 }
+                let clean = exit.ends_with("(exit code 0)");
                 state.send_modify(|s| {
-                    s.status = Status::Crashed;
+                    s.status = if clean {
+                        Status::Stopped
+                    } else {
+                        Status::Crashed
+                    };
                     s.pid = None;
                     s.started_at = None;
-                    s.crash_count += 1;
+                    if !clean {
+                        s.crash_count += 1;
+                    }
                 });
                 lock_state(&paths.state_dir, false).await;
-                let options = settings.borrow().clone();
                 let crashes = state.borrow().crash_count;
-                console
-                    .publish(
-                        format!("[LOCAL] Server exited unexpectedly ({exit}), crash #{crashes}"),
-                        "panel",
-                        false,
-                    )
-                    .await;
-                if options.auto_restart && crashes <= options.max_crashes {
-                    restart_at = Some((
-                        tokio::time::Instant::now()
-                            + Duration::from_secs(options.auto_restart_delay),
-                        false,
-                    ));
+                if clean {
+                    console
+                        .publish(
+                            format!(
+                                "[LOCAL] {exit}; the container stays down unless its restart \
+                                 policy revives it."
+                            ),
+                            "panel",
+                            false,
+                        )
+                        .await;
+                } else {
+                    console
+                        .publish(
+                            format!(
+                                "[LOCAL] {exit}, crash #{crashes}; the restart policy owns \
+                                 revival and the panel reattaches once it runs again."
+                            ),
+                            "panel",
+                            false,
+                        )
+                        .await;
                 }
+                // Recheck soon: attach when the daemon brought the container
+                // back, stay hands-off when it did not.
+                let delay = settings.borrow().auto_restart_delay.max(1);
+                recheck_at = Some(tokio::time::Instant::now() + Duration::from_secs(delay));
             }
-            Wake::Restart => {
-                let (_at, attach_only) = restart_at
-                    .take()
-                    .unwrap_or((tokio::time::Instant::now(), false));
+            Wake::Recheck => {
+                recheck_at = None;
                 state.send_modify(|s| s.status = Status::Starting);
                 console.reset_stats();
-                let current = settings.borrow().clone();
-                let launch_ctx = launch_tx.borrow().clone();
-                let result = if attach_only {
-                    // Docker recheck: attach when the restart policy revived
-                    // the container, never start or create anything.
-                    attach_running_container(&config, &console, &launch_ctx, &current).await
-                } else {
-                    match wait_ports_free(launch_ctx.port, &console).await {
-                        Ok(()) => launch(&config, &paths, &current, &console, &launch_ctx).await,
-                        Err(e) => Err(e),
-                    }
-                };
-                match result {
+                let ctx = launch_tx.borrow().clone();
+                // Docker recheck: attach when the restart policy revived the
+                // container, never start or create anything.
+                match attach_running_container(&config, &console, &ctx).await {
                     Ok(r) => {
                         let pid = r.pid;
-                        commands.send_replace(Some(r.sink.clone()));
                         // crash_count is deliberately NOT reset here: the
-                        // auto-restart budget counts across relaunches (only
-                        // an explicit start/adopt starts a fresh streak).
+                        // restart budget counts across revivals.
                         state.send_modify(|s| {
                             s.status = Status::Running;
                             s.pid = Some(pid);
@@ -457,23 +324,17 @@ pub(super) async fn supervise(
                         lock_state(&paths.state_dir, true).await;
                     }
                     Err(e) => {
-                        // A recheck failure means the container is genuinely
-                        // not running (the policy did not revive it): report
-                        // stopped unless this was a real crash.
+                        // The container is genuinely not running (the policy
+                        // did not revive it): report stopped unless this was
+                        // a real crash.
                         state.send_modify(|s| {
-                            s.status = if attach_only && s.crash_count == 0 {
+                            s.status = if s.crash_count == 0 {
                                 Status::Stopped
                             } else {
                                 Status::Crashed
                             };
                         });
-                        console
-                            .publish(
-                                format!("[LOCAL] Auto-restart failed: {e:#}"),
-                                "panel",
-                                false,
-                            )
-                            .await;
+                        tracing::debug!(%e, "container not revived by restart policy");
                     }
                 }
             }

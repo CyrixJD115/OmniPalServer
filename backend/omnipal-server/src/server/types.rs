@@ -11,7 +11,6 @@ use omnipal_core::config::Config;
 use omnipal_core::paths::InstancePaths;
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
-use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +99,14 @@ pub struct ErrorStat {
     pub count: u64,
     pub first_seen: f64,
     pub last_seen: f64,
+}
+
+/// Per-instance filesystem locations the supervisor persists to.
+#[derive(Clone, Debug)]
+pub struct ServerPaths {
+    pub settings_path: std::path::PathBuf,
+    pub state_dir: std::path::PathBuf,
+    pub journal_root: std::path::PathBuf,
 }
 
 /// How one instance is launched: identity, container options, ports, and

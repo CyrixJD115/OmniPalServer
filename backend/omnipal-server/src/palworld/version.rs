@@ -65,10 +65,13 @@ pub async fn latest() -> anyhow::Result<Value> {
     );
     let body: Value = response.json().await?;
     let root = &body["data"][APP_ID.to_string()];
-    let depot_manifest = root["depots"]["depots"][DEPOT_ID.to_string()]["manifests"]["public"]["gid"]
+    let depot_manifest =
+        root["depots"]["depots"][DEPOT_ID.to_string()]["manifests"]["public"]["gid"]
+            .as_str()
+            .map(str::to_owned);
+    let branch_gid = root["depots"]["branches"]["public"]["gid"]
         .as_str()
         .map(str::to_owned);
-    let branch_gid = root["depots"]["branches"]["public"]["gid"].as_str().map(str::to_owned);
     let build_id = root["buildid"].as_str().map(str::to_owned);
     let manifest = depot_manifest.or(branch_gid);
     anyhow::ensure!(
@@ -113,13 +116,9 @@ mod tests {
         let steamapps = dir.path().join("steamapps");
         std::fs::create_dir_all(&steamapps).unwrap();
         // No file → empty facts, never an error.
-        assert_eq!(installed(&dir.path()), InstalledVersion::default());
-        std::fs::write(
-            steamapps.join(format!("appmanifest_{APP_ID}.acf")),
-            ACF,
-        )
-        .unwrap();
-        let v = installed(&dir.path());
+        assert_eq!(installed(dir.path()), InstalledVersion::default());
+        std::fs::write(steamapps.join(format!("appmanifest_{APP_ID}.acf")), ACF).unwrap();
+        let v = installed(dir.path());
         assert_eq!(v.build_id.as_deref(), Some("13378465"));
         assert_eq!(v.manifest_id.as_deref(), Some("1234567890123456789"));
         // The 1006 depot manifest must not be picked up for 2394012.

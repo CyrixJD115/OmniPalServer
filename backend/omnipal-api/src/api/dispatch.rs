@@ -1,34 +1,30 @@
 //! Request entry point: the shutdown gate, instance scoping, authentication,
-//! and the pre-parse special cases (addon uploads, screenshots, login).
+//! and the pre-parse special cases (multipart mod uploads, explorer uploads,
+//! login).
 use axum::{
     body::to_bytes,
     extract::{FromRequest, Multipart, Path, Query, Request, State},
     http::{Method, StatusCode, header},
     response::Response,
 };
-use omnipal_core::{
-    error::{ApiError, Result},
-    files::{atomic_write, component},
-};
+use omnipal_core::error::{ApiError, Result};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
 use super::audit::{audit_action, skip_generic_audit};
 use super::dispatch_authenticated::dispatch_authenticated;
 use super::explorer;
-use super::helpers::{data_response, success, value_string};
-use super::plugins;
+use super::helpers::{data_response, value_string};
 use super::state::AppState;
-use super::upload::upload_addons;
 
 /// True for routes whose handlers operate on the `X-Instance`-scoped instance
-/// (server runtime, console, players, properties, worlds, files, addons,
-/// store, backups, broadcaster, and per-instance server settings). Panel-level
-/// routes — auth, identity, roles, panel settings, the instance registry
-/// itself, audit, host — never touch it, so an unknown id must not 404 them:
-/// a browser holding a renamed/deleted instance used to lose its whole
-/// session to this check (the identity call the login screen validates with
-/// returned 404 and the client wiped its token, forever).
+/// (server runtime, console, players, settings files, mods, saves, backups,
+/// files, and per-instance server settings). Panel-level routes — auth,
+/// identity, roles, panel settings, the instance registry itself, audit,
+/// host — never touch it, so an unknown id must not 404 them: a browser
+/// holding a renamed/deleted instance used to lose its whole session to this
+/// check (the identity call the login screen validates with returned 404 and
+/// the client wiped its token, forever).
 fn instance_scoped(segments: &[&str]) -> bool {
     match segments.first().copied() {
         Some("settings") => segments.get(1) == Some(&"server"),
@@ -38,12 +34,12 @@ fn instance_scoped(segments: &[&str]) -> bool {
                 | "console"
                 | "performance"
                 | "players"
-                | "properties"
-                | "worlds"
-                | "addons"
-                | "store"
+                | "worldsettings"
+                | "engine"
+                | "mods"
+                | "saves"
+                | "whitelist"
                 | "backups"
-                | "broadcaster"
         ),
         None => false,
     }
@@ -143,38 +139,27 @@ pub(super) async fn dispatch(
         .map(str::to_owned)
         .or_else(|| query.get("instance").cloned());
     let creds = Credentials::from_headers(request.headers(), &ip, &method);
-    // Addon archives stream straight to a temp file so large .mcpack/.mcaddon
-    // uploads never sit whole in memory.
-    if path == "addons/upload" && method == Method::POST {
-        let user = creds.resolve(&state).await?;
-        let svc = state
-            .resolve_instance(instance_id.as_deref(), &user)
-            .await?;
-        // Instance-scoped like every other addons route (see api/addons.rs).
-        state.require_for(&user, "ADDONS_MANAGE", &svc).await?;
-        return upload_addons(state, svc, user, query, request.into_body()).await;
-    }
-    // Multipart uploads (Endstone plugins, explorer files) bypass the JSON
+    // Multipart uploads (mod archives, explorer files) bypass the JSON
     // envelope parse: they are form bodies with their own byte caps. Their
-    // instance id lives in the path (the `/instances/{id}/...` form), so the
-    // target is resolved and the permission gated here before the body is
-    // consumed. Everything else in this branch returns before the generic
-    // JSON path below.
+    // instance id lives in the header/query or the path, so the target is
+    // resolved and the permission gated here before the body is consumed.
     if method == Method::POST {
         let upload = match segments.as_slice() {
-            ["instances", id, "plugins"] => Some(("PLUGIN_MANAGE", id)),
-            ["instances", id, "files", "upload"] => Some(("FILES_WRITE", id)),
+            ["mods", "upload"] => Some(("MODS_MANAGE", instance_id.clone())),
+            ["instances", id, "files", "upload"] => Some(("FILES_WRITE", Some((*id).to_owned()))),
             _ => None,
         };
         if let Some((permission, id)) = upload {
             let user = creds.resolve(&state).await?;
-            let svc = state.resolve_instance(Some(id), &user).await?;
+            let svc = state.resolve_instance(id.as_deref(), &user).await?;
             state.require_for(&user, permission, &svc).await?;
             let multipart = Multipart::from_request(request, &())
                 .await
                 .map_err(|e| ApiError::bad(format!("Invalid multipart upload: {e}")))?;
-            return if permission == "PLUGIN_MANAGE" {
-                plugins::upload(&state, &svc, &user, &query, multipart).await
+            return if segments[0] == "mods" {
+                Ok(super::helpers::data_response(
+                    super::mods::upload(&state, &svc, &user, multipart).await?,
+                ))
             } else {
                 explorer::upload(&state, &svc, &user, &query, multipart).await
             };
@@ -183,43 +168,6 @@ pub(super) async fn dispatch(
     let bytes = to_bytes(request.into_body(), 2 * 1024 * 1024)
         .await
         .map_err(|_| ApiError::bad("Request body too large"))?;
-    // Screenshot uploads are raw image bytes, not the JSON envelope every other
-    // endpoint uses, so they are handled before the generic body parse.
-    if path == "broadcaster/screenshot" && method == Method::PUT {
-        let user = creds.resolve(&state).await?;
-        let svc = state
-            .resolve_instance(instance_id.as_deref(), &user)
-            .await?;
-        state.require_for(&user, "BROADCASTER_MANAGE", &svc).await?;
-        let account = query.get("account").map_or(Ok("main"), |a| component(a))?;
-        if bytes.is_empty() {
-            return Err(ApiError::bad("Screenshot body is required"));
-        }
-        let jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
-        let png = bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
-        if !jpeg && !png {
-            return Err(ApiError::bad("Screenshot must be a JPEG or PNG image"));
-        }
-        let destination = svc.broadcaster.screenshot_path(account);
-        if let Some(parent) = destination.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-        atomic_write(&destination, &bytes).await?;
-        state
-            .audit_raw(
-                &user.username,
-                "broadcaster.screenshot_update",
-                account,
-                "broadcaster",
-                &svc.record().id,
-                &ip,
-            )
-            .await
-            .ok();
-        return Ok(data_response(success(
-            "Screenshot uploaded; Xbox may take a few minutes to refresh it",
-        )));
-    }
     let body: Value = if bytes.is_empty() {
         json!({})
     } else {
@@ -267,15 +215,12 @@ pub(super) async fn dispatch(
         return Ok(data_response(state.auth.panel_info()));
     }
     let query_allowed = method == Method::GET
-        && ((segments.first() == Some(&"backups") && segments.last() == Some(&"download"))
-            || path == "broadcaster/screenshot"
-            || path == "addons/icon"
-            || path == "store/image");
-    // Browser-driven GETs (downloads, images) and WebSocket upgrades cannot
-    // set headers; they carry a short-lived, purpose-bound download token
-    // instead of the long-lived login bearer, so a URL that leaks into a
-    // browser cache or an intermediary's access log is worthless within
-    // minutes.
+        && segments.first() == Some(&"backups")
+        && segments.last() == Some(&"download");
+    // Browser-driven GETs (downloads) cannot set headers; they carry a
+    // short-lived, purpose-bound download token instead of the long-lived
+    // login bearer, so a URL that leaks into a browser cache or an
+    // intermediary's access log is worthless within minutes.
     let user = if query_allowed && let Some(dt) = query.get("dt").filter(|t| !t.trim().is_empty()) {
         state.auth.resolve_download_user(dt).await?
     } else {

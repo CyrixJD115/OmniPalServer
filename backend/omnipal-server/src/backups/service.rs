@@ -1,14 +1,16 @@
-//! The `Backups` service: settings access, backup listing with metadata,
-//! job orchestration (built-in save hold / snapshot / resume for running
-//! servers), verification, trash handling and restore. Hooks live in
-//! `hooks.rs`, the scheduler and retention in `schedule.rs`.
+//! The `Backups` service: settings access, archive listing with metadata,
+//! job orchestration (REST save → tar.gz → verify), trash handling, and
+//! restore. Hooks live in `hooks.rs`, the scheduler and retention in
+//! `schedule.rs`.
 
+use crate::palworld::rest::RestClient;
 use crate::server::{ServerManager, Status};
 use anyhow::bail;
 use omnipal_core::{
     config::Config,
     error::{ApiError, Result},
-    files::{atomic_write, component, dirs, safe_path},
+    files::{atomic_write, component, safe_path},
+    paths::InstancePaths,
 };
 use serde_json::{Value, json};
 use std::{
@@ -23,19 +25,21 @@ use tokio::sync::{Mutex, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::archive::{self, create_zip, restore_archive, verify_archive};
+use super::archive;
 use super::settings::{defaults, merge, validate_settings};
 use super::types::{BackupRequest, Hooks};
 
-/// Pre-restore copies of a world kept (hidden) per world.
+/// Pre-restore copies of `Pal/Saved` kept per instance.
 const PRE_RESTORE_KEEP: usize = 2;
 
 #[derive(Clone)]
 pub struct Backups {
     pub(super) config: Arc<Config>,
-    /// Where backup settings persist; per-instance backups keep their own file.
+    pub(super) paths: InstancePaths,
+    /// Where backup settings persist.
     settings_path: PathBuf,
     pub(super) server: ServerManager,
+    pub(super) rest: RestClient,
     pub(super) settings: watch::Sender<Value>,
     settings_lock: Arc<Mutex<()>>,
     pub(super) job: Arc<Mutex<()>>,
@@ -52,35 +56,27 @@ impl Drop for ActiveGuard {
     }
 }
 
-/// Metadata sidecar next to each archive (`<name>.zip.meta.json`).
-pub(super) fn meta_path(zip: &Path) -> PathBuf {
-    let mut name = zip.file_name().unwrap_or_default().to_os_string();
+/// Metadata sidecar next to each archive (`<name>.tar.gz.meta.json`).
+pub(super) fn meta_path(archive: &Path) -> PathBuf {
+    let mut name = archive.file_name().unwrap_or_default().to_os_string();
     name.push(".meta.json");
-    zip.with_file_name(name)
+    archive.with_file_name(name)
 }
 
-/// World folders that are backup targets (shared rule in the core crate).
-pub(super) fn is_world_name(name: &str) -> bool {
-    omnipal_core::files::is_world_dir_name(name)
+fn is_archive(name: &str) -> bool {
+    name.ends_with(".tar.gz")
 }
 
 impl Backups {
-    pub async fn new(
-        config: Arc<Config>,
-        server: ServerManager,
-        shutdown: CancellationToken,
-    ) -> anyhow::Result<Self> {
-        let settings_path = config.data_dir.join("backup_settings.yaml");
-        Self::with_settings_path(config, server, shutdown, settings_path).await
-    }
-    /// Instance-scoped constructor with an explicit settings file location.
     pub async fn with_settings_path(
         config: Arc<Config>,
         server: ServerManager,
+        rest: RestClient,
         shutdown: CancellationToken,
+        paths: InstancePaths,
         settings_path: PathBuf,
     ) -> anyhow::Result<Self> {
-        tokio::fs::create_dir_all(config.backups_dir.join("worlds")).await?;
+        tokio::fs::create_dir_all(paths.backups.join(".trash")).await?;
         let mut settings = defaults();
         match tokio::fs::read_to_string(&settings_path).await {
             Ok(s) => {
@@ -95,8 +91,10 @@ impl Backups {
         validate_settings(&settings)?;
         let result = Self {
             config,
+            paths,
             settings_path,
             server,
+            rest,
             settings: watch::channel(settings).0,
             settings_lock: Arc::new(Mutex::new(())),
             job: Arc::new(Mutex::new(())),
@@ -146,90 +144,72 @@ impl Backups {
         self.settings.send_replace(new.clone());
         Ok(new)
     }
-    pub async fn worlds(&self) -> Result<Vec<String>> {
-        Ok(dirs(&self.config.server_dir.join("worlds"))
-            .await?
-            .into_iter()
-            .filter(|n| is_world_name(n))
-            .collect())
-    }
-    pub async fn list(&self, world: Option<String>, trash: bool) -> Result<Vec<Value>> {
-        let root = self.config.backups_dir.join("worlds");
-        let names = if let Some(w) = world {
-            component(&w)?;
-            vec![w]
+
+    /// Every archive (optionally only the trash), newest first.
+    pub async fn list(&self, trash: bool) -> Result<Vec<Value>> {
+        let dir = if trash {
+            self.paths.backups.join(".trash")
         } else {
-            dirs(&root).await?
+            self.paths.backups.clone()
         };
         let mut result = Vec::new();
-        for world in names {
-            let relative = if trash {
-                PathBuf::from(&world).join(".trash")
-            } else {
-                PathBuf::from(&world)
-            };
-            let path = safe_path(&root, &relative).await?;
-            let mut entries = match tokio::fs::read_dir(path).await {
-                Ok(e) => e,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
-            };
-            while let Some(entry) = entries.next_entry().await? {
-                if !entry.file_type().await?.is_file() {
-                    continue;
-                }
-                let name = entry.file_name().to_string_lossy().to_string();
-                if !name.ends_with(".zip") {
-                    continue;
-                }
-                let m = entry.metadata().await?;
-                let modified: chrono::DateTime<chrono::Utc> = m.modified()?.into();
-                let meta = tokio::fs::read(meta_path(&entry.path()))
-                    .await
-                    .ok()
-                    .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-                    .unwrap_or(Value::Null);
-                let kind = if name.starts_with("auto_backup") {
-                    "auto"
-                } else {
-                    "manual"
-                };
-                result.push(json!({"filename":name,"world":world,"size_bytes":m.len(),"modified":modified.to_rfc3339(),"kind":kind,"meta":meta}));
+        let mut entries = match tokio::fs::read_dir(&dir).await {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(result),
+            Err(e) => return Err(e.into()),
+        };
+        while let Some(entry) = entries.next_entry().await? {
+            if !entry.file_type().await?.is_file() {
+                continue;
             }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !is_archive(&name) {
+                continue;
+            }
+            let m = entry.metadata().await?;
+            let modified: chrono::DateTime<chrono::Utc> = m.modified()?.into();
+            let meta = tokio::fs::read(meta_path(&entry.path()))
+                .await
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .unwrap_or(Value::Null);
+            let kind = if name.starts_with("auto_backup") {
+                "auto"
+            } else {
+                "manual"
+            };
+            result.push(json!({"filename":name,"size_bytes":m.len(),"modified":modified.to_rfc3339(),"kind":kind,"meta":meta}));
         }
         result.sort_by(|a, b| b["modified"].as_str().cmp(&a["modified"].as_str()));
         Ok(result)
     }
-    pub async fn path(&self, world: &str, filename: &str, trash: bool) -> Result<PathBuf> {
-        component(world)?;
+
+    /// Resolve an archive name under the backups root (or its trash).
+    pub async fn path(&self, filename: &str, trash: bool) -> Result<PathBuf> {
         component(filename)?;
-        if !filename.ends_with(".zip") {
-            return Err(ApiError::bad("Backup must be a ZIP archive"));
+        if !is_archive(filename) {
+            return Err(ApiError::bad("Backup must be a .tar.gz archive"));
         }
         let relative = if trash {
-            PathBuf::from(world).join(".trash").join(filename)
+            PathBuf::from(".trash").join(filename)
         } else {
-            PathBuf::from(world).join(filename)
+            PathBuf::from(filename)
         };
-        safe_path(&self.config.backups_dir.join("worlds"), &relative).await
+        safe_path(&self.paths.backups, &relative).await
     }
-    /// Move a backup (and its metadata) into or out of the world's trash.
-    pub async fn move_trash(&self, world: &str, filename: &str, restore: bool) -> Result<()> {
+
+    /// Move an archive (and its metadata) into or out of the trash.
+    pub async fn move_trash(&self, filename: &str, restore: bool) -> Result<()> {
         let _guard = self
             .job
             .clone()
             .try_lock_owned()
             .map_err(|_| ApiError::conflict("A backup job is already running"))?;
-        self.move_trash_unlocked(world, filename, restore).await
+        self.move_trash_unlocked(filename, restore).await
     }
-    pub(super) async fn move_trash_unlocked(
-        &self,
-        world: &str,
-        filename: &str,
-        restore: bool,
-    ) -> Result<()> {
-        let from = self.path(world, filename, restore).await?;
-        let to = self.path(world, filename, !restore).await?;
+    pub(super) async fn move_trash_unlocked(&self, filename: &str, restore: bool) -> Result<()> {
+        let from = self.path(filename, restore).await?;
+        let to = self.path(filename, !restore).await?;
         if tokio::fs::try_exists(&to).await? {
             return Err(ApiError::conflict("Destination already exists"));
         }
@@ -239,32 +219,48 @@ impl Backups {
         let _ = tokio::fs::rename(meta_path(&from), meta_path(&to)).await;
         Ok(())
     }
-    pub async fn run(&self, request: BackupRequest) -> Result<Value> {
-        component(&request.world)?;
-        component(&request.zip_prefix)?;
-        if !request.tag.is_empty() {
-            component(&request.tag)?;
+
+    /// Permanently delete an archive (and its metadata).
+    pub async fn delete(&self, filename: &str, trash: bool) -> Result<()> {
+        let path = self.path(filename, trash).await?;
+        if !tokio::fs::try_exists(&path).await? {
+            return Err(ApiError::missing("Backup not found"));
         }
+        tokio::fs::remove_file(&path).await?;
+        let _ = tokio::fs::remove_file(meta_path(&path)).await;
+        Ok(())
+    }
+
+    /// Export folder resolution: empty = backups root; relative folders live
+    /// under it; absolute paths must already be inside it.
+    async fn export_directory(&self, folder: &str) -> Result<PathBuf> {
+        let root = &self.paths.backups;
+        let folder_path = Path::new(folder);
+        if folder.is_empty() {
+            return Ok(root.clone());
+        }
+        let relative = if folder_path.is_absolute() {
+            let canonical = tokio::fs::canonicalize(root).await?;
+            folder_path
+                .strip_prefix(&canonical)
+                .map_err(|_| ApiError::bad("Export folder must be inside the backups directory"))?
+                .to_path_buf()
+        } else {
+            folder_path.to_path_buf()
+        };
+        safe_path(root, &relative).await
+    }
+
+    pub async fn run(&self, request: BackupRequest) -> Result<Value> {
+        component(&request.tag)?;
+        component(&request.prefix)?;
         if !["deflate", "store"].contains(&request.compression.as_str()) {
             return Err(ApiError::bad("Compression must be deflate or store"));
-        }
-        if let Some(items) = &request.include_items {
-            for item in items {
-                safe_path(
-                    &self
-                        .config
-                        .server_dir
-                        .join("worlds")
-                        .join(&request.world),
-                    Path::new(item),
-                )
-                .await?;
-            }
         }
         let hooks: Hooks = serde_json::from_value(self.settings()["pre_post"].clone())
             .map_err(|e| ApiError::bad(e.to_string()))?;
         if request.run_hooks {
-            hooks.validate(false)?;
+            hooks.validate()?;
         }
         // Job owns its lock and continues even if its HTTP client disconnects.
         let guard = self
@@ -282,17 +278,11 @@ impl Backups {
         .await
         .map_err(anyhow::Error::from)?)
     }
+
     async fn run_inner(&self, r: BackupRequest, hooks: Hooks) -> Value {
         let started = Instant::now();
         self.emit(json!({"type":"status","phase":"pre","message":"Starting backup"}));
-        self.emit(json!({"type":"progress","percent":2,"message":"pre-commands"}));
-        // The panel holds saves itself when the server runs; user hooks that
-        // already send `save hold` / `save resume` are not doubled.
-        let user_holds = hooks
-            .before
-            .iter()
-            .any(|h| h.r#type == "send" && h.text().trim() == "save hold");
-        let held = AtomicBool::new(false);
+        self.emit(json!({"type":"progress","percent":2,"message":"pre-hooks"}));
         let live = !r.dry_run && self.server.snapshot().status == Status::Running;
         let result = async {
             if r.run_hooks {
@@ -302,61 +292,56 @@ impl Backups {
                 bail!("Backup cancelled during shutdown");
             }
             if r.dry_run {
-                self.emit(json!({"type":"status","phase":"zip","message":"Dry-run: no archive written"}));
+                self.emit(json!({"type":"status","phase":"archive","message":"Dry-run: no archive written"}));
                 return Ok::<_, anyhow::Error>(None);
             }
-            let snapshot = if live {
-                if !user_holds {
-                    self.emit(json!({"type":"output","stream":"pre","line":"[panel] save hold"}));
-                    self.send_capture("save hold").await?;
-                    held.store(true, Ordering::Release);
+            // The game's endpoints never save on their own; ask it to flush
+            // the world to disk first so the archive is not half a tick old.
+            if live && r.save_first {
+                self.emit(json!({"type":"output","stream":"pre","line":"[panel] REST save"}));
+                match self.rest.save().await {
+                    Ok(()) => {
+                        // Give the save a moment to land before reading files.
+                        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                    }
+                    Err(e) => {
+                        self.emit(json!({"type":"output","stream":"pre","line":format!("[panel] REST save failed ({e}); copying files as-is")}));
+                    }
                 }
-                self.wait_snapshot(&r.world).await?
-            } else {
-                None
-            };
-            self.emit(json!({"type":"status","phase":"zip","message":"Creating archive"}));
-            let directory = self.export_directory(&r.world, &r.export_folder).await?;
+            }
+            self.emit(json!({"type":"status","phase":"archive","message":"Creating archive"}));
+            let directory = self.export_directory(&r.export_folder).await?;
             tokio::fs::create_dir_all(&directory).await?;
             let filename = format!(
-                "{}{}_{}_{}_{}.zip",
-                r.zip_prefix,
+                "{}{}_{}_{}.tar.gz",
+                r.prefix,
                 if r.tag.is_empty() { String::new() } else { format!("_{}", r.tag) },
-                r.world,
                 chrono::Utc::now().format("%Y-%m-%d-%H%M%S"),
                 &Uuid::new_v4().simple().to_string()[..8]
             );
             let destination = directory.join(&filename);
-            let source = safe_path(&self.config.server_dir.join("worlds"), Path::new(&r.world)).await?;
-            let request = r.clone();
+            let source = self.paths.server.clone();
             let events = self.events.clone();
             let dest = destination.clone();
+            let compression = r.compression.clone();
             let stats = tokio::task::spawn_blocking(move || {
                 let progress = |done: u64, total: u64| {
                     let pct = if total == 0 { 80 } else { 5 + (done * 75 / total.max(1)).min(75) };
-                    let _ = events.send(json!({"type":"progress","percent":pct,"message":"zipping","done_bytes":done,"total_bytes":total}));
+                    let _ = events.send(json!({"type":"progress","percent":pct,"message":"archiving","done_bytes":done,"total_bytes":total}));
                 };
-                create_zip(&source, &dest, &request, snapshot.as_ref(), &progress)
+                archive::create(&source, &dest, &compression, &progress)
             })
             .await??;
-            self.emit(json!({"type":"output","stream":"zip","line":format!(
-                "Created {filename}: {} files, {} MB{}{}",
+            self.emit(json!({"type":"output","stream":"archive","line":format!(
+                "Created {filename}: {} files, {} MB, {} game backup/log files skipped",
                 stats.files,
                 stats.bytes / (1024 * 1024),
-                if stats.truncated > 0 { format!(", {} truncated to the held length", stats.truncated) } else { String::new() },
-                if stats.skipped > 0 { format!(", {} unheld db files skipped", stats.skipped) } else { String::new() },
+                stats.skipped,
             )}));
             Ok(Some((destination, filename, stats)))
         }
         .await;
-        // Always resume saving if the panel held it, even after a failure.
-        if held.load(Ordering::Acquire) {
-            self.emit(json!({"type":"output","stream":"post","line":"[panel] save resume"}));
-            if let Err(e) = self.send_capture("save resume").await {
-                tracing::error!(%e, "save resume failed after backup");
-            }
-        }
-        self.emit(json!({"type":"progress","percent":85,"message":"post-commands"}));
+        self.emit(json!({"type":"progress","percent":85,"message":"post-hooks"}));
         let post = if r.run_hooks {
             self.phase("post", &hooks.after, r.dry_run).await
         } else {
@@ -368,11 +353,11 @@ impl Backups {
         };
         let value = match result {
             Ok(Some((destination, filename, stats))) => {
-                // Verify after save resume so the server is never held for it.
+                // Verify after the hooks so the server is never delayed for it.
                 let verified = if r.verify {
                     self.emit(json!({"type":"progress","percent":92,"message":"verifying"}));
-                    let (path, world) = (destination.clone(), r.world.clone());
-                    match tokio::task::spawn_blocking(move || verify_archive(&path, &world)).await {
+                    let path = destination.clone();
+                    match tokio::task::spawn_blocking(move || archive::verify(&path)).await {
                         Ok(Ok(_)) => Some(true),
                         Ok(Err(e)) => {
                             self.emit(json!({"type":"error","message":format!("Verification failed: {e}")}));
@@ -388,17 +373,13 @@ impl Backups {
                     .map(|m| m.len())
                     .unwrap_or(0);
                 let meta = json!({
-                    "world": r.world, "tag": r.tag, "created_at": chrono::Utc::now().to_rfc3339(),
+                    "tag": r.tag, "created_at": chrono::Utc::now().to_rfc3339(),
                     "duration_ms": started.elapsed().as_millis() as u64, "live": live, "files": stats.files,
-                    "bytes": stats.bytes, "size_bytes": size, "truncated": stats.truncated,
-                    "skipped": stats.skipped, "compression": r.compression, "full_backup": r.full_backup,
-                    "verified": verified, "server_version": self.server.console.version(),
+                    "bytes": stats.bytes, "size_bytes": size, "skipped": stats.skipped,
+                    "compression": r.compression, "verified": verified,
+                    "build_id": self.server.snapshot().build_id,
                 });
-                let _ = atomic_write(
-                    &super::service::meta_path(&destination),
-                    meta.to_string().as_bytes(),
-                )
-                .await;
+                let _ = atomic_write(&meta_path(&destination), meta.to_string().as_bytes()).await;
                 self.emit(json!({"type":"progress","percent":100,"message":"done"}));
                 if verified == Some(false) {
                     json!({"success":false,"filename":filename,"message":"Backup written but failed verification","meta":meta})
@@ -421,30 +402,13 @@ impl Backups {
         self.emit(event);
         value
     }
-    async fn export_directory(&self, world: &str, folder: &str) -> Result<PathBuf> {
-        let root = &self.config.backups_dir;
-        let folder_path = Path::new(folder);
-        if folder.is_empty() {
-            return safe_path(root, &PathBuf::from("worlds").join(world)).await;
-        }
-        // Permit absolute export paths only within the administrator-configured backup root.
-        let relative = if folder_path.is_absolute() {
-            let canonical = tokio::fs::canonicalize(root).await?;
-            folder_path
-                .strip_prefix(&canonical)
-                .map_err(|_| ApiError::bad("Export folder must be inside BACKUPS_DIR"))?
-                .to_path_buf()
-        } else {
-            PathBuf::from("worlds").join(folder_path)
-        };
-        safe_path(root, &relative).await
-    }
-    /// Re-read an archive end to end (CRC checks) and record the result.
-    pub async fn verify(&self, world: &str, filename: &str) -> Result<Value> {
-        let path = self.path(world, filename, false).await?;
-        let (p, w) = (path.clone(), world.to_owned());
+
+    /// Re-read an archive end to end and record the result.
+    pub async fn verify(&self, filename: &str) -> Result<Value> {
+        let path = self.path(filename, false).await?;
+        let (p,) = (path.clone(),);
         let started = Instant::now();
-        let outcome = tokio::task::spawn_blocking(move || verify_archive(&p, &w))
+        let outcome = tokio::task::spawn_blocking(move || archive::verify(&p))
             .await
             .map_err(anyhow::Error::from)?;
         let meta_file = meta_path(&path);
@@ -452,7 +416,7 @@ impl Backups {
             .await
             .ok()
             .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .unwrap_or_else(|| json!({"world": world}));
+            .unwrap_or_else(|| json!({}));
         let ok = outcome.is_ok();
         meta["verified"] = json!(ok);
         meta["verified_at"] = json!(chrono::Utc::now().to_rfc3339());
@@ -464,35 +428,54 @@ impl Backups {
             Err(e) => json!({"ok":false,"error":e.to_string()}),
         })
     }
-    /// Restore an archive over its world. The current world is kept as a
-    /// hidden `.<world>.pre-restore-<ts>` folder (newest two per world), so a
-    /// bad restore can be undone and never shows up as a world of its own.
-    pub async fn restore_world(
-        &self,
-        world: String,
-        filename: String,
-        start_after: bool,
-    ) -> Result<()> {
+
+    /// Restore an archive over `Pal/Saved`. The current tree is kept under
+    /// `backups/.pre-restore/<ts>/` (newest two), so a bad restore can be undone.
+    pub async fn restore(&self, filename: &str, start_after: bool) -> Result<()> {
         let guard = self
             .job
             .clone()
             .try_lock_owned()
             .map_err(|_| ApiError::conflict("A backup job is already running"))?;
-        let path = self.path(&world, &filename, false).await?;
-        let worlds_root = self.config.server_dir.join("worlds");
-        let target = safe_path(&worlds_root, Path::new(&world)).await?;
+        let path = self.path(filename, false).await?;
         // Reject impossible archives before stopping the server: a restore
-        // that cannot succeed must not be the reason the world goes down.
-        // Same checks `restore_archive` re-enforces under the job lock.
-        archive::prevalidate_archive(&path, &world)
+        // that cannot succeed must not be the reason the server goes down.
+        archive::prevalidate(&path)
             .map_err(|e| ApiError::bad(format!("{e}; the server was left running")))?;
-        // Caller serializes lifecycle actions with restore through AppState.operations.
         self.server.action("stop").await?;
-        let w = world.clone();
+        let paths = self.paths.clone();
+        let staging = paths
+            .backups
+            .join(format!(".restore-{}", Uuid::new_v4().simple()));
         tokio::task::spawn_blocking(move || {
             let _guard = guard;
-            restore_archive(&path, &target, &w)?;
-            prune_pre_restore(&worlds_root, &w);
+            let files = archive::extract_to(&path, &staging)?;
+            anyhow::ensure!(files > 0, "archive is empty");
+            let restored = staging.join(archive::ROOT);
+            anyhow::ensure!(
+                restored.is_dir(),
+                "archive has no {}/ directory",
+                archive::ROOT
+            );
+            // Keep a copy of the current tree.
+            let keep = paths.backups.join(".pre-restore");
+            std::fs::create_dir_all(&keep)?;
+            let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+            std::fs::create_dir_all(keep.join(stamp.to_string()))?;
+            std::fs::rename(
+                &paths.server,
+                keep.join(stamp.to_string()).join(archive::ROOT),
+            )
+            .or_else(|_| {
+                copy_dir(
+                    &paths.server,
+                    &keep.join(stamp.to_string()).join(archive::ROOT),
+                )
+            })?;
+            std::fs::create_dir_all(&paths.server)?;
+            copy_dir(&restored, &paths.server)?;
+            let _ = std::fs::remove_dir_all(&staging);
+            prune_pre_restore(&keep);
             Ok::<_, anyhow::Error>(())
         })
         .await
@@ -504,14 +487,28 @@ impl Backups {
     }
 }
 
-/// Keep only the newest [`PRE_RESTORE_KEEP`] pre-restore copies of `world`.
-fn prune_pre_restore(worlds_root: &Path, world: &str) {
-    let prefix = format!(".{world}.pre-restore-");
-    let mut found: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(worlds_root)
+fn copy_dir(from: &Path, to: &Path) -> anyhow::Result<()> {
+    for entry in walkdir::WalkDir::new(from).follow_links(false) {
+        let entry = entry?;
+        let rel = entry.path().strip_prefix(from)?;
+        let target = to.join(rel);
+        if entry.file_type().is_dir() {
+            std::fs::create_dir_all(&target)?;
+        } else if entry.file_type().is_file() {
+            std::fs::create_dir_all(target.parent().unwrap())?;
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Keep only the newest [`PRE_RESTORE_KEEP`] pre-restore copies.
+fn prune_pre_restore(root: &Path) {
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     found.sort_by_key(|f| std::cmp::Reverse(f.0));

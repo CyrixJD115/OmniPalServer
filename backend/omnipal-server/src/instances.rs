@@ -16,8 +16,8 @@ mod manager;
 mod ports;
 mod types;
 
-pub use consts::DEFAULT_INSTANCE;
 pub use capabilities::DeployCapabilities;
+pub use consts::DEFAULT_INSTANCE;
 pub use helpers::{container_name, overcommit_status, slug, valid_id};
 pub use instance::Instance;
 pub use manager::InstanceManager;

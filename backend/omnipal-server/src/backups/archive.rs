@@ -1,285 +1,262 @@
-//! World archive creation (zip) and restore with safety and size checks.
+//! Archive creation, verification, and restore for `Pal/Saved`.
+//!
+//! Archives are `tar.gz` with a top-level `Saved/` directory — the same
+//! shape psp's `backup.sh` produces (`tar -zcf … "Saved/"`), so an archive
+//! made by either side restores with the other. The game's rolling
+//! `backup/` folders, crash dumps, and logs are skipped: they are large,
+//! reproducible, and not part of the world.
 
-use anyhow::{Context, ensure};
-use std::io::{Read, Write};
-use std::path::Path;
-use uuid::Uuid;
-use walkdir::WalkDir;
-use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
+use anyhow::{Context, bail};
+use flate2::Compression;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use std::path::{Component, Path, PathBuf};
 
-use super::live::Snapshot;
-use super::types::BackupRequest;
+/// Top-level directory inside every archive.
+pub const ROOT: &str = "Saved";
+/// Path components never archived.
+const SKIP_DIRS: &[&str] = &["backup", "Crashes", "Logs", "crashes", "logs"];
+/// One restored archive may not exceed this uncompressed size (zip-bomb guard).
+const MAX_RESTORE_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 
-/// What one archive run wrote.
-#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ArchiveStats {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stats {
     pub files: u64,
-    /// Uncompressed bytes written into the archive.
     pub bytes: u64,
-    /// Files cut to the length `save query` reported (live backups).
-    pub truncated: u64,
-    /// LevelDB files present on disk but not part of the held snapshot.
     pub skipped: u64,
 }
 
-fn collect_roots(source: &Path, r: &BackupRequest) -> Vec<std::path::PathBuf> {
-    if r.full_backup {
-        vec![source.to_path_buf()]
-    } else {
-        r.include_items
-            .as_ref()
-            .unwrap_or(&vec![])
-            .iter()
-            .map(|p| source.join(p))
-            .collect()
-    }
+fn should_skip(name: &str) -> bool {
+    SKIP_DIRS.contains(&name)
 }
 
-/// Zip `source` (a world folder) into `destination`. With a `snapshot` from
-/// `save query`, listed files are copied only up to their reported length and
-/// unlisted `db/` files are skipped, giving a consistent LevelDB image while
-/// the server keeps running. `progress(done, total)` reports bytes.
-pub(super) fn create_zip(
+/// Tar the contents of `source` (the instance's `server/` dir) into `dest`.
+pub fn create(
     source: &Path,
-    destination: &Path,
-    r: &BackupRequest,
-    snapshot: Option<&Snapshot>,
+    dest: &Path,
+    compression: &str,
     progress: &dyn Fn(u64, u64),
-) -> anyhow::Result<ArchiveStats> {
-    ensure!(source.is_dir(), "World not found");
-    let roots = collect_roots(source, r);
-    let total: u64 = roots
-        .iter()
-        .flat_map(|root| WalkDir::new(root).follow_links(false).into_iter().flatten())
-        .filter(|e| e.file_type().is_file())
-        .filter_map(|e| e.metadata().ok())
-        .map(|m| m.len())
-        .sum();
-    let temp = destination.with_extension(format!("{}.part", Uuid::new_v4()));
-    let mut stats = ArchiveStats::default();
-    let result = || -> anyhow::Result<()> {
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        let mut archive = ZipWriter::new(std::io::BufWriter::with_capacity(1 << 20, file));
-        let options = SimpleFileOptions::default()
-            .compression_method(if r.compression == "deflate" {
-                CompressionMethod::Deflated
-            } else {
-                CompressionMethod::Stored
-            })
-            .large_file(true);
-        let parent = source.parent().context("missing parent")?;
-        let mut seen = std::collections::BTreeSet::new();
-        let mut last_report = 0u64;
-        progress(0, total);
-        for root in roots {
-            if !root.exists() {
-                continue;
-            }
-            for entry in WalkDir::new(root).follow_links(false) {
-                let entry = entry?;
-                ensure!(
-                    !entry.file_type().is_symlink(),
-                    "Symlinks cannot be archived"
-                );
-                let path = entry.path();
-                let name = path
-                    .strip_prefix(parent)?
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                if !seen.insert(name.clone()) {
-                    continue;
-                }
-                if entry.file_type().is_dir() {
-                    archive.add_directory(format!("{name}/"), options)?;
-                    continue;
-                }
-                if !entry.file_type().is_file() {
-                    continue;
-                }
-                let in_world = path
-                    .strip_prefix(source)
-                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                    .unwrap_or_default();
-                let limit = snapshot.and_then(|s| s.get(&in_world).copied());
-                if snapshot.is_some() && limit.is_none() && in_world.starts_with("db/") {
-                    stats.skipped += 1;
-                    continue;
-                }
-                archive.start_file(name, options)?;
-                let mut input = std::fs::File::open(path)?;
-                let copied = match limit {
-                    Some(len) => {
-                        let on_disk = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                        if on_disk > len {
-                            stats.truncated += 1;
-                        }
-                        std::io::copy(&mut (&mut input).take(len), &mut archive)?
-                    }
-                    None => std::io::copy(&mut input, &mut archive)?,
-                };
-                stats.files += 1;
-                stats.bytes += copied;
-                if stats.bytes - last_report >= 8 * 1024 * 1024 {
-                    last_report = stats.bytes;
-                    progress(stats.bytes, total);
-                }
-            }
+) -> anyhow::Result<Stats> {
+    let level = if compression == "store" {
+        Compression::fast()
+    } else {
+        Compression::default()
+    };
+    // Size pass for progress reporting.
+    let mut total = 0u64;
+    for entry in walkdir::WalkDir::new(source).follow_links(false) {
+        let entry = entry?;
+        if entry.file_type().is_file()
+            && !entry
+                .path()
+                .components()
+                .any(|c| matches!(c, Component::Normal(n) if should_skip(&n.to_string_lossy())))
+        {
+            total += entry.metadata().map(|m| m.len()).unwrap_or(0);
         }
-        let writer = archive.finish()?;
-        let file = writer.into_inner().map_err(|e| e.into_error())?;
-        file.sync_all()?;
-        ensure!(!destination.exists(), "Backup destination already exists");
-        std::fs::rename(&temp, destination)?;
-        progress(total, total);
-        Ok(())
-    }();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
     }
-    result.map(|()| stats)
+    let file = std::fs::File::create(dest).with_context(|| format!("create {}", dest.display()))?;
+    let mut encoder = GzEncoder::new(file, level);
+    let mut builder = tar::Builder::new(&mut encoder);
+    let mut stats = Stats::default();
+    let mut done = 0u64;
+    for entry in walkdir::WalkDir::new(source).follow_links(false) {
+        let entry = entry?;
+        let path = entry.path();
+        let rel = path.strip_prefix(source).unwrap_or(path);
+        if rel
+            .components()
+            .any(|c| matches!(c, Component::Normal(n) if should_skip(&n.to_string_lossy())))
+        {
+            if entry.file_type().is_file() {
+                stats.skipped += 1;
+            }
+            continue;
+        }
+        let m = entry.metadata()?;
+        if m.is_symlink() {
+            // Symlinks are never followed into an archive.
+            continue;
+        }
+        let mut header = tar::Header::new_gnu();
+        if m.is_dir() {
+            header.set_entry_type(tar::EntryType::Directory);
+            header.set_size(0);
+            header.set_mode(0o755);
+        } else if m.is_file() {
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_size(m.len());
+            header.set_mode(0o644);
+        } else {
+            continue;
+        }
+        header.set_mtime(
+            m.modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+        );
+        let name = PathBuf::from(ROOT).join(rel);
+        if m.is_dir() {
+            builder.append_data(&mut header, name, std::io::empty())?;
+            continue;
+        }
+        builder.append_data(&mut header, name, &mut std::fs::File::open(path)?)?;
+        if m.is_file() {
+            stats.files += 1;
+            stats.bytes += m.len();
+            done += m.len();
+            progress(done, total);
+        }
+    }
+    builder.finish()?;
+    drop(builder);
+    let file = encoder.finish()?;
+    file.sync_all()?;
+    Ok(stats)
 }
 
-/// Read every entry back (the zip reader checks each CRC-32) and confirm the
-/// archive holds a restorable world. Returns (entries, uncompressed bytes).
-pub(super) fn verify_archive(archive: &Path, world: &str) -> anyhow::Result<(u64, u64)> {
-    let mut zip = ZipArchive::new(std::fs::File::open(archive)?)?;
-    let (mut entries, mut bytes) = (0u64, 0u64);
-    let mut has_world_data = false;
-    let mut sink = std::io::sink();
-    for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
-        let name = entry.name().to_owned();
-        ensure!(
-            name.split('/').next() == Some(world),
-            "Entry {name} is outside the world folder"
-        );
-        if name == format!("{world}/level.dat") || name.starts_with(&format!("{world}/db/")) {
-            has_world_data = true;
+/// Fully read an archive (gzip CRC + tar structure) and return its stats.
+pub fn verify(path: &Path) -> anyhow::Result<(u64, u64)> {
+    let file = std::fs::File::open(path)?;
+    let mut archive = tar::Archive::new(GzDecoder::new(file));
+    let mut entries = 0u64;
+    let mut bytes = 0u64;
+    for entry in archive.entries()? {
+        let entry = entry?;
+        if entry.header().entry_type().is_file() {
+            entries += 1;
+            bytes += entry.header().size().unwrap_or(0);
         }
-        bytes += std::io::copy(&mut entry, &mut sink)
-            .with_context(|| format!("{name} is corrupt (CRC or data error)"))?;
-        entries += 1;
     }
-    ensure!(
-        has_world_data,
-        "Archive has no level.dat or db/ for {world}"
-    );
     Ok((entries, bytes))
 }
 
-/// Total bytes an archive may extract to (matches the zip bomb guard in
-/// [`restore_archive`]).
-const EXTRACTION_LIMIT: u64 = 64 * 1024 * 1024 * 1024;
-
-/// Static checks for one archive entry: it lives under `world/`, is not a
-/// symlink, and its size still fits the extraction budget `total` tracks.
-fn check_entry(
-    path: Option<&Path>,
-    unix_mode: Option<u32>,
-    size: u64,
-    total: &mut u64,
-    world: &str,
-) -> anyhow::Result<()> {
-    *total = total.checked_add(size).context("archive size overflow")?;
-    ensure!(
-        *total <= EXTRACTION_LIMIT,
-        "Archive exceeds 64 GiB extraction limit"
-    );
-    let path = path.context("Archive contains unsafe path")?;
-    ensure!(
-        path.components()
-            .next()
-            .is_some_and(|c| c.as_os_str() == world),
-        "Archive contains a different world"
-    );
-    ensure!(
-        !unix_mode.is_some_and(|m| m & 0o170000 == 0o120000),
-        "Archive contains a symlink"
-    );
-    Ok(())
-}
-
-/// Run every archive-only safety check [`restore_archive`] enforces — same
-/// world folder, no symlinks, within the extraction limit — without
-/// extracting. Called before the server is stopped so a rejected archive
-/// never causes downtime.
-pub(super) fn prevalidate_archive(archive: &Path, world: &str) -> anyhow::Result<()> {
-    let mut zip = ZipArchive::new(std::fs::File::open(archive)?)?;
+/// Cheap checks before a restore stops the server: the archive opens, is a
+/// gzip tar, carries `Saved/`, and stays within the size budget.
+pub fn prevalidate(path: &Path) -> anyhow::Result<()> {
+    let file = std::fs::File::open(path).context("open archive")?;
+    let mut archive = tar::Archive::new(GzDecoder::new(file));
     let mut total = 0u64;
-    for i in 0..zip.len() {
-        let entry = zip.by_index(i)?;
-        check_entry(
-            entry.enclosed_name().as_deref(),
-            entry.unix_mode(),
-            entry.size(),
-            &mut total,
-            world,
-        )?;
+    let (mut saw_root, mut saw_save) = (false, false);
+    for entry in archive.entries()? {
+        let entry = entry?;
+        let name = entry.path()?.to_path_buf();
+        if name
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            bail!("archive holds an unsafe path: {}", name.display());
+        }
+        let mut parts = name.components();
+        if matches!(parts.next(), Some(Component::Normal(n)) if n == ROOT) {
+            saw_root = true;
+            if matches!(parts.next(), Some(Component::Normal(n)) if n == "SaveGames" || n == "Config")
+            {
+                saw_save = true;
+            }
+        }
+        total += entry.header().size().unwrap_or(0);
+        anyhow::ensure!(
+            total <= MAX_RESTORE_BYTES,
+            "archive is too large to restore"
+        );
     }
+    anyhow::ensure!(
+        saw_root && saw_save,
+        "archive does not contain a {ROOT}/SaveGames or {ROOT}/Config tree"
+    );
     Ok(())
 }
 
-pub(super) fn restore_archive(archive: &Path, target: &Path, world: &str) -> anyhow::Result<()> {
-    let mut zip = ZipArchive::new(std::fs::File::open(archive)?)?;
-    let parent = target.parent().context("missing world root")?;
-    let stage = parent.join(format!(".{world}.restore.{}", Uuid::new_v4()));
-    std::fs::create_dir(&stage)?;
-    let result = || -> anyhow::Result<()> {
-        let mut total = 0u64;
-        for i in 0..zip.len() {
-            let entry = zip.by_index(i)?;
-            check_entry(
-                entry.enclosed_name().as_deref(),
-                entry.unix_mode(),
-                entry.size(),
-                &mut total,
-                world,
-            )?;
+/// Extract into `staging` (an empty directory). Returns extracted file count.
+pub fn extract_to(path: &Path, staging: &Path) -> anyhow::Result<u64> {
+    std::fs::create_dir_all(staging)?;
+    let file = std::fs::File::open(path)?;
+    let mut archive = tar::Archive::new(GzDecoder::new(file));
+    archive.set_preserve_permissions(true);
+    let mut files = 0u64;
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let name = entry.path()?.to_path_buf();
+        if name
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+        {
+            bail!("archive holds an unsafe path: {}", name.display());
         }
-        let mut remaining = EXTRACTION_LIMIT;
-        for i in 0..zip.len() {
-            let mut entry = zip.by_index(i)?;
-            let path = entry.enclosed_name().context("unsafe path")?;
-            let relative = path.strip_prefix(world)?;
-            let output = stage.join(relative);
-            if entry.is_dir() {
-                std::fs::create_dir_all(output)?;
-            } else {
-                std::fs::create_dir_all(output.parent().context("missing parent")?)?;
-                let mut file = std::fs::File::create(output)?;
-                let mut limited = (&mut entry).take(remaining + 1);
-                let copied = std::io::copy(&mut limited, &mut file)?;
-                ensure!(copied <= remaining, "Archive exceeds extraction limit");
-                remaining -= copied;
-                file.flush()?;
-            }
+        if entry.header().entry_type().is_symlink() {
+            bail!("archive holds a symlink: {}", name.display());
         }
-        ensure!(
-            stage.join("level.dat").exists() || stage.join("db").is_dir(),
-            "Archive is not a restorable world (missing level.dat/db)"
-        );
-        // Hidden, so world listings and "all worlds" backups skip it.
-        let previous = parent.join(format!(
-            ".{world}.pre-restore-{}",
-            chrono::Utc::now().format("%Y%m%d-%H%M%S")
-        ));
-        let existed = target.exists();
-        if existed {
-            std::fs::rename(target, &previous)?;
+        let target = staging.join(&name);
+        if entry.header().entry_type().is_dir() {
+            std::fs::create_dir_all(&target)?;
+            continue;
         }
-        if let Err(e) = std::fs::rename(&stage, target) {
-            if existed {
-                let _ = std::fs::rename(&previous, target);
-            }
-            return Err(e.into());
-        }
-        Ok(())
-    }();
-    if result.is_err() {
-        let _ = std::fs::remove_dir_all(stage);
+        std::fs::create_dir_all(target.parent().context("no parent")?)?;
+        let mut out = std::fs::File::create(&target)?;
+        std::io::copy(&mut entry, &mut out)?;
+        files += 1;
     }
-    result
+    Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree(dir: &Path) {
+        std::fs::create_dir_all(dir.join("Config/WindowsServer")).unwrap();
+        std::fs::create_dir_all(dir.join("SaveGames/0/WORLD/Players")).unwrap();
+        std::fs::create_dir_all(dir.join("SaveGames/0/WORLD/backup")).unwrap();
+        std::fs::create_dir_all(dir.join("Logs")).unwrap();
+        std::fs::write(
+            dir.join("Config/WindowsServer/PalWorldSettings.ini"),
+            b"ini",
+        )
+        .unwrap();
+        std::fs::write(dir.join("SaveGames/0/WORLD/Level.sav"), vec![7u8; 4096]).unwrap();
+        std::fs::write(dir.join("SaveGames/0/WORLD/Players/P.sav"), b"p").unwrap();
+        std::fs::write(dir.join("SaveGames/0/WORLD/backup/old.sav"), b"old").unwrap();
+        std::fs::write(dir.join("Logs/x.log"), b"log").unwrap();
+    }
+
+    #[test]
+    fn create_verify_extract_round_trip_skips_game_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("server");
+        tree(&source);
+        let dest = dir.path().join("b.tar.gz");
+        let stats = create(&source, &dest, "deflate", &|_, _| {}).unwrap();
+        assert_eq!(stats.files, 3);
+        assert_eq!(stats.skipped, 2, "backup/ and Logs/ are skipped");
+        assert_eq!(stats.bytes, 3 + 4096 + 1);
+        assert_eq!(verify(&dest).unwrap(), (3, 3 + 4096 + 1));
+        prevalidate(&dest).unwrap();
+        let staging = dir.path().join("staging");
+        assert_eq!(extract_to(&dest, &staging).unwrap(), 3);
+        assert!(
+            staging
+                .join("Saved/Config/WindowsServer/PalWorldSettings.ini")
+                .is_file()
+        );
+        assert!(staging.join("Saved/SaveGames/0/WORLD/Level.sav").is_file());
+        assert!(!staging.join("Saved/SaveGames/0/WORLD/backup").exists());
+        assert!(!staging.join("Saved/Logs").exists());
+    }
+
+    #[test]
+    fn prevalidate_rejects_foreign_archives() {
+        let dir = tempfile::tempdir().unwrap();
+        let foreign = dir.path().join("x");
+        std::fs::create_dir_all(&foreign).unwrap();
+        std::fs::write(foreign.join("random.txt"), b"x").unwrap();
+        let dest = dir.path().join("foreign.tar.gz");
+        create(&foreign, &dest, "store", &|_, _| {}).unwrap();
+        assert!(prevalidate(&dest).is_err());
+        let not_gz = dir.path().join("plain.gz");
+        std::fs::write(&not_gz, b"nope").unwrap();
+        assert!(prevalidate(&not_gz).is_err());
+    }
 }

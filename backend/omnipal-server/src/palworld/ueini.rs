@@ -184,7 +184,10 @@ pub enum Line {
     Blank,
     Comment(String),
     /// `Key=Value` with both halves kept verbatim.
-    Kv { key: String, value: String },
+    Kv {
+        key: String,
+        value: String,
+    },
 }
 
 impl Ini {
@@ -265,15 +268,12 @@ impl Ini {
 
     pub fn get(&self, header: &str, key: &str) -> Option<&str> {
         let k = key.to_ascii_lowercase();
-        self.section(header)
-            .and_then(|s| {
-                s.lines.iter().find_map(|l| match l {
-                    Line::Kv { key, value } if key.to_ascii_lowercase() == k => {
-                        Some(value.as_str())
-                    }
-                    _ => None,
-                })
+        self.section(header).and_then(|s| {
+            s.lines.iter().find_map(|l| match l {
+                Line::Kv { key, value } if key.to_ascii_lowercase() == k => Some(value.as_str()),
+                _ => None,
             })
+        })
     }
 
     /// Set (or append) `key` in `section`, preserving the position of an
@@ -282,7 +282,10 @@ impl Ini {
         let k = key.to_ascii_lowercase();
         let section = self.section_or_add(header);
         for line in section.lines.iter_mut() {
-            if let Line::Kv { key: existing, value: v } = line
+            if let Line::Kv {
+                key: existing,
+                value: v,
+            } = line
                 && existing.to_ascii_lowercase() == k
             {
                 *v = value.to_owned();
@@ -359,13 +362,19 @@ mod tests {
         let keys: Vec<_> = entries.iter().map(|e| e.key.as_str()).collect();
         assert_eq!(
             keys,
-            ["Difficulty", "ServerName", "CrossplayPlatforms", "Range", "AdminPassword"]
+            [
+                "Difficulty",
+                "ServerName",
+                "CrossplayPlatforms",
+                "Range",
+                "AdminPassword"
+            ]
         );
         assert_eq!(entries[1].raw, "\"A, B (C)\"");
         assert_eq!(entries[2].raw, "(Steam,Xbox,PS5,Mac)");
         assert!(entries[3].raw.starts_with("(LowerBound="));
         assert_eq!(entries[4].raw, "\"\"");
-        assert_eq!(format_tuple(&entries).contains("ServerName=\"A, B (C)\""), true);
+        assert!(format_tuple(&entries).contains("ServerName=\"A, B (C)\""));
     }
 
     #[test]
@@ -387,8 +396,14 @@ mod tests {
             parse_list("(Steam,Xbox,PS5,Mac)"),
             ["Steam", "Xbox", "PS5", "Mac"]
         );
-        assert_eq!(parse_list("(\"PALBOX\", \"RepairBench\")"), ["PALBOX", "RepairBench"]);
-        assert_eq!(format_list(&["Steam".into(), "Xbox".into()]), "(Steam,Xbox)");
+        assert_eq!(
+            parse_list("(\"PALBOX\", \"RepairBench\")"),
+            ["PALBOX", "RepairBench"]
+        );
+        assert_eq!(
+            format_list(&["Steam".into(), "Xbox".into()]),
+            "(Steam,Xbox)"
+        );
     }
 
     #[test]
@@ -402,7 +417,10 @@ mod tests {
     fn ini_round_trip_preserves_comments_and_order() {
         let text = "; tuning\n[/script/engine.engine]\nbSmoothFrameRate=true\n\nFixedFrameRate=120\n[Other]\n; c\nA=1\n";
         let ini = Ini::parse(text);
-        assert_eq!(ini.get("/SCRIPT/ENGINE.ENGINE", "fixedframerate"), Some("120"));
+        assert_eq!(
+            ini.get("/SCRIPT/ENGINE.ENGINE", "fixedframerate"),
+            Some("120")
+        );
         let mut ini = ini.clone();
         ini.set("/script/engine.engine", "bSmoothFrameRate", "false");
         ini.set("/script/engine.engine", "MinDesiredFrameRate", "60");
@@ -419,7 +437,7 @@ mod tests {
         assert!(smooth < fixed);
         assert!(ini.remove("/script/engine.engine", "bSmoothFrameRate"));
         assert!(!ini.remove("/nope", "x"));
-        assert_eq!(Ini::parse(&out).to_text(), out, "re-parse is stable");
+        assert!(Ini::parse(&out).to_text() == out, "re-parse is stable");
     }
 
     #[test]

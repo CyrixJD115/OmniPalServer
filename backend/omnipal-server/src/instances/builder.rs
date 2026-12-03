@@ -6,20 +6,17 @@ use super::consts::DEFAULT_INSTANCE;
 use super::helpers::container_name;
 use super::instance::Instance;
 use super::types::InstanceRecord;
-use crate::palworld::whitelist;
+use crate::backups::Backups;
+use crate::palworld::{rest::RestClient, whitelist};
 use crate::server::{
-    Console, GlobalLaunch, LaunchContext, ServerManager,
-    types::{ServerPaths, ServerSettings},
+    Console, GlobalLaunch, LaunchContext, ServerManager, ServerPaths, ServerSettings,
 };
 use omnipal_core::config::Config;
 use omnipal_core::paths::InstancePaths;
 use std::sync::{Arc, RwLock};
 use tokio_util::sync::CancellationToken;
 
-pub(super) fn launch_context(
-    record: &InstanceRecord,
-    config: &Config,
-) -> LaunchContext {
+pub(super) fn launch_context(record: &InstanceRecord, config: &Config) -> LaunchContext {
     let paths = record.paths(&config.data_dir);
     LaunchContext {
         instance_id: record.id.clone(),
@@ -77,7 +74,13 @@ pub(super) async fn build_instance(
         launch,
         console.clone(),
     )?;
-    let players = crate::players::Players::spawn(console.clone(), &state_dir, token.clone());
+    let players = crate::players::Players::spawn(
+        console.clone(),
+        &state_dir,
+        token.clone(),
+        rest.clone(),
+        server.state.clone(),
+    );
     // The whitelist enforcer reports kicks through the console.
     {
         let console = console.clone();

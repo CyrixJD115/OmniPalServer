@@ -54,7 +54,10 @@ pub fn platform_data_root() -> anyhow::Result<PathBuf> {
             .ok_or_else(|| anyhow::anyhow!("%LOCALAPPDATA% is not set"))?;
         Ok(base.join("OmniPal"))
     } else if cfg!(target_os = "macos") {
-        Ok(home_dir()?.join("Library").join("Application Support").join("omnipal"))
+        Ok(home_dir()?
+            .join("Library")
+            .join("Application Support")
+            .join("omnipal"))
     } else {
         let base = match std::env::var_os("XDG_DATA_HOME") {
             Some(v) if !v.is_empty() => PathBuf::from(v),
@@ -206,7 +209,10 @@ mod tests {
             p.palworld_settings_path(),
             Path::new("/data/instances/pals/server/Config/WindowsServer/PalWorldSettings.ini")
         );
-        assert_eq!(p.mods_txt_path(), Path::new("/data/instances/pals/mods/mods.txt"));
+        assert_eq!(
+            p.mods_txt_path(),
+            Path::new("/data/instances/pals/mods/mods.txt")
+        );
         assert_eq!(p.console, Path::new("/data/instances/pals/logs/console"));
     }
 

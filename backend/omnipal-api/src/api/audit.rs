@@ -12,11 +12,10 @@ pub(super) fn skip_generic_audit(p: &[&str]) -> bool {
     matches!(
         p,
         ["auth", "download-token"]
-            | ["addons", "cdn", "test"]
             | ["backups", _, _, "verify"]
-            | ["addons", "delete"]
-            | ["addons", "compat", "content-logs"]
             | ["players", "action"]
+            | ["players", "bans", ..]
+            | ["whitelist", ..]
             | ["roles", ..]
             | ["settings", "panel"]
     )
@@ -34,54 +33,16 @@ pub(super) fn audit_action(
             detail,
             "server",
         ),
-        ["server", "backend", "install"] => (
-            "server.bds_install".into(),
-            optional_string(b, "version", "latest").into(),
+        ["server", "rest", api] => (
+            format!("rest:{api}"),
+            optional_string(b, "message", "").into(),
             "server",
         ),
-        ["server", "backend", "endstone", "install"] => (
-            "server.endstone_install".into(),
-            optional_string(b, "version", "latest").into(),
-            "server",
-        ),
-        ["server", "backend", "switch"] => (
-            format!(
-                "server.backend:{}",
-                optional_string(b, "backend", "unknown")
-            ),
-            optional_string(b, "version", "").into(),
-            "server",
-        ),
-        ["broadcaster", "action"] => (
-            format!("broadcaster:{}", optional_string(b, "action", "unknown")),
-            detail,
-            "broadcaster",
-        ),
-        ["broadcaster", "command"] => (
-            "broadcaster.command".into(),
-            optional_string(b, "command", "").into(),
-            "broadcaster",
-        ),
-        ["broadcaster", "accounts"] => (
-            format!(
-                "broadcaster.account_{}",
-                optional_string(b, "action", "unknown")
-            ),
-            optional_string(b, "id", "").into(),
-            "broadcaster",
-        ),
-        ["broadcaster", "config"] => ("broadcaster.config_update".into(), detail, "broadcaster"),
-        ["broadcaster", "jar", "update"] => {
-            ("broadcaster.jar_update".into(), detail, "broadcaster")
-        }
-        ["players", "action"] => (
-            format!("player:{}", optional_string(b, "action", "unknown")),
-            optional_string(b, "target", "").into(),
-            "player",
-        ),
-        ["console", "command"] => (
-            "console.command".into(),
-            optional_string(b, "command", "").into(),
+        ["server", "update"] => ("server.update".into(), detail, "server"),
+        ["server", "version"] => ("server.version".into(), detail, "server"),
+        ["console", "announce"] => (
+            "console.announce".into(),
+            optional_string(b, "message", "").into(),
             "console",
         ),
         ["auth", "api-keys"] => (
@@ -108,42 +69,30 @@ pub(super) fn audit_action(
             detail,
             "auth",
         ),
-        ["properties", "raw"] => ("properties.raw_update".into(), detail, "properties"),
-        ["properties", key] => (
-            format!("properties.update:{key}"),
+        ["worldsettings", "raw"] => ("worldsettings.raw_update".into(), detail, "properties"),
+        ["worldsettings", key] => (
+            format!("worldsettings.update:{key}"),
             optional_string(b, "value", "").into(),
             "properties",
         ),
+        ["worldsettings"] => ("worldsettings.view".into(), detail, "properties"),
+        ["engine", "raw"] => ("engine.raw_update".into(), detail, "properties"),
+        ["engine"] => ("engine.update".into(), detail, "properties"),
+        ["mods", action] => (format!("mods.{}", action.replace('-', "_")), detail, "mods"),
         ["backups", "create"] => (
             "backup.run".into(),
-            optional_string(b, "world", "").into(),
+            optional_string(b, "tag", "").into(),
             "backup",
         ),
         ["backups", "settings"] => ("backup.settings_update".into(), detail, "backup"),
         ["backups", "scheduler"] => ("backup.scheduler_update".into(), detail, "backup"),
-        ["backups", _, _, "restore-to-world"] => {
-            ("backup.restore_to_world".into(), detail, "backup")
-        }
+        ["backups", _, _, "restore"] => ("backup.restore".into(), detail, "backup"),
         ["backups", ..] => (
             format!("backup.{}", method.as_str().to_lowercase()),
             detail,
             "backup",
         ),
         ["settings", ..] => ("settings.update".into(), detail, "settings"),
-        ["addons", action] => (
-            format!("addons.{}", action.replace('-', "_")),
-            detail,
-            "addons",
-        ),
-        ["addons", "order", ..] => ("addons.reorder".into(), detail, "addons"),
-        ["store", "install"] => (
-            format!(
-                "store.install:{}",
-                optional_string(b, "project_slug", "unknown")
-            ),
-            detail,
-            "addons",
-        ),
         ["instances", id, "action"] => (
             format!(
                 "instance:{}:{}",
@@ -152,16 +101,6 @@ pub(super) fn audit_action(
             ),
             detail,
             "instances",
-        ),
-        ["instances", id, "command"] => (
-            format!("instance:{id}:command"),
-            optional_string(b, "command", "").into(),
-            "console",
-        ),
-        ["instances", _, "plugins", ..] => (
-            format!("plugins.{}", method.as_str().to_lowercase()),
-            detail,
-            "plugins",
         ),
         ["instances", _, "files", "raw"] => ("files_explorer.save".into(), detail, "files"),
         ["instances", _, "files", "mkdir"] => ("files_explorer.mkdir".into(), detail, "files"),
@@ -205,7 +144,7 @@ mod skip_tests {
     #[test]
     fn read_only_and_self_audited_posts_are_skipped() {
         assert!(skip_generic_audit(&["auth", "download-token"]));
-        assert!(skip_generic_audit(&["backups", "W", "f.zip", "verify"]));
+        assert!(skip_generic_audit(&["backups", "w", "f.tar.gz", "verify"]));
         assert!(skip_generic_audit(&["roles", "admin"]));
         assert!(!skip_generic_audit(&["server", "action"]));
         assert!(!skip_generic_audit(&["backups", "create"]));

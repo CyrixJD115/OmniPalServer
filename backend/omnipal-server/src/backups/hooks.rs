@@ -1,11 +1,10 @@
-//! Hook phases (send / wait / command / comment), console capture, the
-//! shell runner for `command` hooks, and the live-backup snapshot handshake.
+//! Hook phases: `announce` (in-game via the game REST API), `wait`,
+//! `comment`, and the opt-in `command` shell runner.
 
-use super::live::{Snapshot, parse_save_query};
 use super::service::Backups;
 use super::types::Hook;
 use crate::server::Status;
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, ensure};
 use serde_json::json;
 use std::time::Duration;
 use tokio::{
@@ -38,9 +37,9 @@ impl Backups {
                         .context("invalid wait")?;
                     tokio::select! {_=self.shutdown.cancelled()=>Err(anyhow::anyhow!("Shutdown requested")),_=tokio::time::sleep(Duration::from_secs(secs))=>Ok(())}
                 }
-                "send" => {
+                "announce" => {
                     if self.server.snapshot().status == Status::Running {
-                        self.send_capture(&h.text()).await.map(|_| ())
+                        self.rest.announce(&h.text()).await
                     } else {
                         Ok(())
                     }
@@ -69,85 +68,6 @@ impl Backups {
             Ok(())
         }
     }
-    pub async fn send_capture(&self, command: &str) -> anyhow::Result<Vec<String>> {
-        Ok(self
-            .send_capture_events(command)
-            .await?
-            .into_iter()
-            .map(|(line, _)| line)
-            .collect())
-    }
-
-    /// Send a console command and collect the response as (line, continued)
-    /// pairs, stopping once output goes quiet for 500 ms (5 s max wait for
-    /// the first line).
-    pub(super) async fn send_capture_events(
-        &self,
-        command: &str,
-    ) -> anyhow::Result<Vec<(String, bool)>> {
-        let console = &self.server.console;
-        let mut changes = console.changed.subscribe();
-        let mut cursor = Some(console.replay(None, 0).latest);
-        self.server.send_command(command).await?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        let mut output = Vec::new();
-        loop {
-            let batch = console.replay(cursor, 256);
-            if batch.gap.is_some() {
-                bail!("Server response exceeded retention window");
-            }
-            for line in batch.lines {
-                cursor = Some(line.sequence);
-                // The save-query file list can be thousands of entries; keep
-                // it out of the progress stream.
-                let shown: String = line.line.chars().take(300).collect();
-                self.emit(json!({"type":"output","stream":"server","line":shown}));
-                output.push((line.line.clone(), line.continued));
-                if output.len() >= 1000 {
-                    return Ok(output);
-                }
-            }
-            let wait = if output.is_empty() {
-                deadline.saturating_duration_since(tokio::time::Instant::now())
-            } else {
-                Duration::from_millis(500)
-            };
-            if tokio::time::timeout(wait, changes.changed()).await.is_err() {
-                break;
-            }
-            if tokio::time::Instant::now() >= deadline {
-                break;
-            }
-        }
-        Ok(output)
-    }
-
-    /// Poll `save query` until the server reports the held files are ready,
-    /// and return the `path:length` snapshot for `world` (None when the list
-    /// could not be read: the archive then copies whole files).
-    pub(super) async fn wait_snapshot(&self, world: &str) -> anyhow::Result<Option<Snapshot>> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-        while tokio::time::Instant::now() < deadline {
-            let lines = self.send_capture_events("save query").await?;
-            let ready = lines.iter().any(|(l, _)| {
-                let l = l.to_lowercase();
-                l.contains("files are now ready") || l.contains("ready to be copied")
-            });
-            if ready {
-                let snapshot = parse_save_query(&lines, world);
-                match &snapshot {
-                    Some(s) => self.emit(json!({"type":"output","stream":"zip","line":format!("Snapshot: {} files held by the server", s.len())})),
-                    None => self.emit(json!({"type":"output","stream":"zip","line":"Snapshot list not readable; copying whole files"})),
-                }
-                return Ok(snapshot);
-            }
-            if self.shutdown.is_cancelled() {
-                bail!("Shutdown requested");
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        bail!("Server did not confirm save query readiness within 60 seconds")
-    }
 
     pub async fn shell(
         &self,
@@ -155,14 +75,14 @@ impl Backups {
         phase: &str,
         timeout_secs: u64,
     ) -> anyhow::Result<(i32, String)> {
-        // `command` hooks run arbitrary shell as the panel user, so they sit
-        // behind an explicit operator opt-in; send/wait/comment hooks are
-        // unaffected. This gates both scheduled runs and the test endpoint,
-        // because both funnel through here.
+        // `command` hooks run arbitrary shell inside the panel container, so
+        // they sit behind an explicit operator opt-in; announce/wait/comment
+        // hooks are unaffected. This gates scheduled runs and the test
+        // endpoint alike, because both funnel through here.
         anyhow::ensure!(
             self.config.backup_hooks_enabled,
             "Backup command hooks are disabled on this host (BACKUP_HOOKS_ENABLED=false); \
-             send/wait/comment hooks keep working"
+             announce/wait/comment hooks keep working"
         );
         let mut cmd = if cfg!(windows) {
             let mut c = Command::new("cmd");

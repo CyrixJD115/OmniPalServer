@@ -1,14 +1,12 @@
 //! Backup endpoints: listing, create/restore/delete, downloads, settings,
-//! scheduler, and hook testing.
+//! scheduler, and hook testing. One save tree per instance (no world param).
 use axum::{
     body::Body,
     http::{Method, header},
     response::{IntoResponse, Response},
 };
-use omnipal_core::{
-    error::{ApiError, Result},
-    files::{self, component, safe_path},
-};
+use omnipal_core::error::{ApiError, Result};
+use omnipal_core::files::safe_path;
 use omnipal_server::{
     backups::{BackupRequest, Hook, Hooks},
     instances::Instance,
@@ -34,37 +32,30 @@ pub(super) async fn backups(
     let create = m == Method::POST;
     let write = m == Method::PUT;
     let data = match p {
-        ["backups", "worlds"] if read => {
-            s.require_for(u, "BACKUPS_VIEW", svc).await?;
-            json!(svc.backups.worlds().await?)
-        }
         ["backups"] if read => {
             s.require_for(u, "BACKUPS_VIEW", svc).await?;
-            let backups = svc.backups.list(q.get("world").cloned(), false).await?;
+            let backups = svc.backups.list(false).await?;
             json!({"total":backups.len(),"backups":backups})
         }
         ["backups", "trash"] if *m == Method::DELETE => {
             s.require_for(u, "BACKUPS_DELETE", svc).await?;
-            let (files, bytes) = svc
-                .backups
-                .purge_trash(q.get("world").map(String::as_str), None)
-                .await?;
+            let (files, bytes) = svc.backups.purge_trash(None).await?;
             json!({"success": true, "files": files, "bytes": bytes,
                    "message": format!("Permanently deleted {files} backup(s), freed {} MB", bytes / (1024 * 1024))})
         }
-        ["backups", world, filename, "verify"] if create => {
+        ["backups", filename, "verify"] if create => {
             s.require_for(u, "BACKUPS_VIEW", svc).await?;
-            svc.backups.verify(world, filename).await?
+            svc.backups.verify(filename).await?
         }
         ["backups", "trash"] if read => {
             s.require_for(u, "BACKUPS_VIEW", svc).await?;
-            json!(svc.backups.list(q.get("world").cloned(), true).await?)
+            json!(svc.backups.list(true).await?)
         }
         ["backups", "create"] if create => {
             s.require_for(u, "BACKUPS_CREATE", svc).await?;
             let r: BackupRequest = serde_json::from_value(b.clone()).map_err(|e| {
                 tracing::debug!(%e, "invalid backup request body");
-                ApiError::bad("Invalid backup request: check world, tag, compression and flags")
+                ApiError::bad("Invalid backup request: check tag, compression and flags")
             })?;
             let lock = svc.operations.clone().try_lock_owned().map_err(|_| {
                 ApiError::conflict(
@@ -79,17 +70,17 @@ pub(super) async fn backups(
             .await
             .map_err(anyhow::Error::from)??
         }
-        ["backups", "restore", world, filename] if create => {
+        ["backups", "restore", filename] if create => {
             s.require_for(u, "BACKUPS_RESTORE", svc).await?;
-            svc.backups.move_trash(world, filename, true).await?;
-            success(format!("Restored {filename}"))
+            svc.backups.move_trash(filename, true).await?;
+            success(format!("Restored {filename} to the backup list"))
         }
-        ["backups", world, filename] if *m == Method::DELETE => {
+        ["backups", filename] if *m == Method::DELETE => {
             s.require_for(u, "BACKUPS_DELETE", svc).await?;
-            svc.backups.move_trash(world, filename, false).await?;
+            svc.backups.move_trash(filename, false).await?;
             success(format!("Moved {filename} to trash"))
         }
-        ["backups", world, filename, "restore-to-world"] if create => {
+        ["backups", filename, "restore"] if create => {
             s.require_for(u, "BACKUPS_RESTORE", svc).await?;
             let lock = svc.operations.clone().try_lock_owned().map_err(|_| {
                 ApiError::conflict(
@@ -97,31 +88,29 @@ pub(super) async fn backups(
                 )
             })?;
             let service = svc.backups.clone();
-            let world = world.to_string();
             let filename = filename.to_string();
             let start_after = b["start_after"].as_bool().unwrap_or(false);
             let message = if start_after {
-                format!("World '{world}' restored from '{filename}' and the server is starting.")
+                format!("Save restored from '{filename}' and the server is starting.")
             } else {
                 format!(
-                    "World '{world}' restored from '{filename}'. The server was stopped; start it when ready."
+                    "Save restored from '{filename}'. The server was stopped; start it when ready."
                 )
             };
             tokio::spawn(async move {
                 let _lock = lock;
-                service.restore_world(world, filename, start_after).await
+                service.restore(&filename, start_after).await
             })
             .await
             .map_err(anyhow::Error::from)??;
             success(message)
         }
-        ["backups", world, filename, "download"] if read => {
+        ["backups", filename, "download"] if read => {
             s.require_for(u, "BACKUPS_VIEW", svc).await?;
-            let path = svc.backups.path(world, filename, false).await?;
+            let path = svc.backups.path(filename, false).await?;
             let file = tokio::fs::File::open(path).await?;
             let size = file.metadata().await?.len();
-            // RFC 5987 filename encoding avoids header injection from imported archives.
-            let encoded = filename
+            let encoded: String = filename
                 .bytes()
                 .map(|c| {
                     if c.is_ascii_alphanumeric() || b"-._".contains(&c) {
@@ -130,10 +119,10 @@ pub(super) async fn backups(
                         format!("%{c:02X}")
                     }
                 })
-                .collect::<String>();
+                .collect();
             return Ok((
                 [
-                    (header::CONTENT_TYPE, "application/zip".to_string()),
+                    (header::CONTENT_TYPE, "application/gzip".to_string()),
                     (header::CONTENT_LENGTH, size.to_string()),
                     (
                         header::CONTENT_DISPOSITION,
@@ -172,21 +161,20 @@ pub(super) async fn backups(
                 before: vec![h.clone()],
                 after: vec![],
             }
-            .validate(false)?;
+            .validate()?;
             let text = h
                 .value
                 .as_str()
                 .map(String::from)
                 .unwrap_or_else(|| h.value.to_string());
             match h.r#type.as_str() {
-                "send" => {
+                "announce" => {
                     s.require_for(u, "CONSOLE_SEND", svc).await?;
-                    let output = s
-                        .backups
-                        .send_capture(&text)
+                    svc.rest
+                        .announce(&text)
                         .await
                         .map_err(|e| ApiError::conflict(e.to_string()))?;
-                    json!({"kind":"send","output":format!("Sent to console: {text}\n{}",output.join("\n")),"exit_code":0})
+                    json!({"kind":"announce","output":format!("Announced in-game: {text}"),"exit_code":0})
                 }
                 "comment" => json!({"kind":"comment","output":"Comment (ignored)","exit_code":0}),
                 "wait" => {
@@ -201,55 +189,23 @@ pub(super) async fn backups(
                         Err(e) => json!({"kind":"command","output":e.to_string(),"exit_code":-1}),
                     }
                 }
-                _ => return Err(ApiError::bad("Invalid command type")),
+                _ => return Err(ApiError::bad("Invalid hook type")),
             }
-        }
-        ["backups", "include-items"] if read => {
-            s.require_for(u, "BACKUPS_VIEW", svc).await?;
-            let world = q
-                .get("world")
-                .ok_or_else(|| ApiError::bad("World required"))?;
-            component(world)?;
-            let path = safe_path(
-                &svc.config.server_dir.join("worlds"),
-                FsPath::new(world),
-            )
-            .await?;
-            let mut items = Vec::new();
-            let mut names = std::collections::BTreeSet::new();
-            if tokio::fs::try_exists(&path).await? {
-                let mut entries = tokio::fs::read_dir(path).await?;
-                while let Some(entry) = entries.next_entry().await? {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    names.insert(name.clone());
-                    items.push(json!({"name":name,"is_dir":entry.file_type().await?.is_dir()}));
-                }
-            }
-            for extra in [
-                "behavior_packs",
-                "resource_packs",
-                "db",
-                "level.dat",
-                "levelname.txt",
-                "world_behavior_packs.json",
-                "world_resource_packs.json",
-            ] {
-                if !names.contains(extra) {
-                    items.push(json!({"name":extra,"is_dir":(["behavior_packs","resource_packs","db"].contains(&extra))}));
-                }
-            }
-            json!({"items":items})
         }
         ["backups", "folders"] if read => {
             s.require_for(u, "BACKUPS_VIEW", svc).await?;
             let base = q.get("base").map(String::as_str).unwrap_or("");
+            let root = &svc.paths.backups;
             let path = if base.is_empty() {
-                tokio::fs::canonicalize(&svc.config.backups_dir).await?
+                tokio::fs::canonicalize(root).await?
             } else {
-                safe_path(&svc.config.backups_dir, FsPath::new(base)).await?
+                safe_path(root, FsPath::new(base)).await?
             };
             let mut result = Vec::new();
-            for name in files::dirs(&path).await? {
+            for name in omnipal_core::files::dirs(&path).await? {
+                if name.starts_with('.') {
+                    continue;
+                }
                 result.push(json!({"name":name,"path":FsPath::new(base).join(&name)}));
             }
             json!({"base":base,"dirs":result})

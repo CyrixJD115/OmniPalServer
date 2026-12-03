@@ -2,7 +2,6 @@
 //! quotas, Docker options, Palworld settings, access entries, and the
 //! `InstanceRecord` that serializes to `instances.yaml`.
 
-use omnipal_core::config::Config;
 use omnipal_core::paths::InstancePaths;
 use serde::{Deserialize, Serialize};
 
@@ -219,7 +218,7 @@ impl PalworldInstanceConfig {
 }
 
 /// Instance access uses the SAME role catalog as global roles.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AccessEntry {
     pub user: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -253,7 +252,7 @@ fn default_game_port() -> u16 {
 
 /// Everything the panel persists about one instance. The running services
 /// are built from this record; identity fields never change after creation.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct InstanceRecord {
     pub id: String,
     pub name: String,
@@ -365,10 +364,13 @@ mod tests {
                 memory_mb: Some(12288),
                 cpus: Some(6.0)
             }
-            .check(&refs, ResourcePolicy {
-                memory_mb: Some(1024),
-                cpus: None
-            })
+            .check(
+                &refs,
+                ResourcePolicy {
+                    memory_mb: Some(1024),
+                    cpus: None
+                }
+            )
             .is_err()
         );
     }
@@ -446,6 +448,9 @@ mod tests {
             record.access_entry("friend").unwrap().roles,
             vec!["instance-manager".to_string()]
         );
-        assert_eq!(record.access_entry("dad").unwrap().roles, vec!["viewer".to_string()]);
+        assert_eq!(
+            record.access_entry("dad").unwrap().roles,
+            vec!["viewer".to_string()]
+        );
     }
 }

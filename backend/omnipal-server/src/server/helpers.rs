@@ -1,6 +1,6 @@
 //! Wall-clock and console-line classification helpers shared across the
 //! server supervisor: monotonic-ish microsecond timestamps and log-level
-//! detection from raw server output.
+//! detection from raw container output.
 
 use regex::Regex;
 use std::sync::LazyLock;
@@ -26,17 +26,6 @@ static ERROR: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
-/// BDS follows every content-log entry with an empty line carrying the same
-/// level prefix (`[01:35:30 ERROR]: `). They carry no text but doubled the
-/// error count and split every collapsed run.
-static BLANK_TAGGED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*\[[^\[\]\n]{0,48}?(?:ERROR|WARN(?:ING)?|INFO|DEBUG)\]:?\s*$").unwrap()
-});
-
-/// True for a level-prefixed line with no message (see [`BLANK_TAGGED`]).
-pub fn is_blank_tagged_line(line: &str) -> bool {
-    BLANK_TAGGED.is_match(line)
-}
 
 pub fn now() -> f64 {
     chrono::Utc::now().timestamp_micros() as f64 / 1_000_000.0
@@ -104,13 +93,5 @@ mod tests {
         assert_eq!(detect_level("ValueError exception raised"), "error");
         assert_eq!(detect_level("0 errors, 0 warnings"), "info");
         assert_eq!(detect_level("Quit correctly"), "info");
-    }
-
-    #[test]
-    fn blank_content_log_trailers_are_recognized() {
-        assert!(is_blank_tagged_line("[01:35:30 ERROR]: "));
-        assert!(is_blank_tagged_line("[01:35:32 WARNING]:"));
-        assert!(!is_blank_tagged_line("[01:35:30 ERROR]: [Json] bad"));
-        assert!(!is_blank_tagged_line(""));
     }
 }

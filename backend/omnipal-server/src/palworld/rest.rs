@@ -53,9 +53,10 @@ impl OnlinePlayer {
     pub fn is_loading(&self) -> bool {
         self.user_id.is_empty()
             || self.user_id.eq_ignore_ascii_case("None")
-            || self.player_id.as_deref().is_some_and(|p| {
-                p.is_empty() || p.chars().all(|c| c == '0')
-            })
+            || self
+                .player_id
+                .as_deref()
+                .is_some_and(|p| p.is_empty() || p.chars().all(|c| c == '0'))
     }
     /// The 17-digit number of a `steam_<n>` userId — that number IS the
     /// 64-bit SteamID (verified against live servers and Pocketpair's global
@@ -109,8 +110,7 @@ impl RestClient {
     /// Raw call: `docker exec <container> rest-cli <api> [json]`.
     pub async fn call(&self, api: &str, body: Option<&str>) -> anyhow::Result<String> {
         anyhow::ensure!(
-            api.chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_'),
+            api.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
             "invalid REST API name '{api}'"
         );
         if let Some(b) = body {
@@ -142,16 +142,18 @@ impl RestClient {
 
     async fn call_json(&self, api: &str) -> anyhow::Result<Value> {
         let text = self.call(api, None).await?;
-        serde_json::from_str(&text).map_err(|e| {
-            anyhow::anyhow!("REST API '{api}' returned non-JSON ({e}): {text:.200}")
-        })
+        serde_json::from_str(&text)
+            .map_err(|e| anyhow::anyhow!("REST API '{api}' returned non-JSON ({e}): {text:.200}"))
     }
 
     pub async fn info(&self) -> anyhow::Result<ServerInfo> {
         let v = self.call_json("info").await?;
         let pick = |keys: &[&str]| -> Option<String> {
             keys.iter().find_map(|k| {
-                v.get(*k).and_then(Value::as_str).map(str::to_owned).filter(|s| !s.is_empty())
+                v.get(*k)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .filter(|s| !s.is_empty())
             })
         };
         Ok(ServerInfo {
@@ -185,13 +187,8 @@ impl RestClient {
                 player_id: text(p, &["playerId", "player_id", "playeruid"]),
                 user_id: text(p, &["userId", "user_id"]).unwrap_or_default(),
                 ip: text(p, &["ip"]),
-                ping: p
-                    .get("ping")
-                    .and_then(Value::as_f64),
-                level: p
-                    .get("level")
-                    .and_then(Value::as_u64)
-                    .map(|n| n as u32),
+                ping: p.get("ping").and_then(Value::as_f64),
+                level: p.get("level").and_then(Value::as_u64).map(|n| n as u32),
             })
             .collect())
     }
@@ -220,7 +217,10 @@ impl RestClient {
 
     /// Broadcast an in-game chat message.
     pub async fn announce(&self, message: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(!message.contains(['\n', '\r', '"', '\\']), "message must be one line without quotes");
+        anyhow::ensure!(
+            !message.contains(['\n', '\r', '"', '\\']),
+            "message must be one line without quotes"
+        );
         anyhow::ensure!(message.len() <= 500, "message is too long");
         let body = json!({"message": message}).to_string();
         self.call("announce", Some(&body)).await.map(|_| ())
@@ -232,7 +232,10 @@ impl RestClient {
 
     /// Graceful shutdown with an in-game countdown broadcast.
     pub async fn shutdown(&self, waittime_secs: u32, message: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(!message.contains(['\n', '\r', '"', '\\']), "message must be one line without quotes");
+        anyhow::ensure!(
+            !message.contains(['\n', '\r', '"', '\\']),
+            "message must be one line without quotes"
+        );
         let body = json!({"waittime": waittime_secs, "message": message}).to_string();
         self.call("shutdown", Some(&body)).await.map(|_| ())
     }
@@ -244,14 +247,20 @@ impl RestClient {
 
     pub async fn kick(&self, user_id: &str, message: &str) -> anyhow::Result<()> {
         check_user_id(user_id)?;
-        anyhow::ensure!(!message.contains(['\n', '\r', '"', '\\']), "message must be one line without quotes");
+        anyhow::ensure!(
+            !message.contains(['\n', '\r', '"', '\\']),
+            "message must be one line without quotes"
+        );
         let body = json!({"userid": user_id, "message": message}).to_string();
         self.call("kick", Some(&body)).await.map(|_| ())
     }
 
     pub async fn ban(&self, user_id: &str, message: &str) -> anyhow::Result<()> {
         check_user_id(user_id)?;
-        anyhow::ensure!(!message.contains(['\n', '\r', '"', '\\']), "message must be one line without quotes");
+        anyhow::ensure!(
+            !message.contains(['\n', '\r', '"', '\\']),
+            "message must be one line without quotes"
+        );
         let body = json!({"userid": user_id, "message": message}).to_string();
         self.call("ban", Some(&body)).await.map(|_| ())
     }
@@ -324,7 +333,7 @@ mod tests {
     #[test]
     fn parse_players_and_metrics_shapes() {
         // Exact official response examples (docs v1.0.4).
-        let players_json = serde_json::json!({"players":[{"name":"PalUser","accountName":"paluser","playerId":"AFAFD830000000000000000000000000","userId":"steam_00000000000000000","ip":"127.0.0.1","ping":3.14,"location_x":123.45,"location_y":67.89,"level":1,"building_count":119}]});
+        let players_json = serde_json::json!({"players":[{"name":"PalUser","accountName":"paluser","playerId":"AFAFD830000000000000000000000000","userId":"steam_00000000000000000","ip":"127.0.0.1","ping":12.5,"location_x":123.45,"location_y":67.89,"level":1,"building_count":119}]});
         assert_eq!(players_json["players"].as_array().unwrap().len(), 1);
         let metrics_json = serde_json::json!({"serverfps":57,"currentplayernum":10,"serverframetime":16.7671,"maxplayernum":32,"uptime":3600,"basecampnum":32,"days":1});
         assert_eq!(metrics_json["serverfps"], 57);

@@ -7,13 +7,10 @@ use omnipal_core::{
     files::atomic_write,
 };
 use omnipal_server::{
-    curseforge::CurseForge,
-    endstone::Endstone,
     instances::{DEFAULT_INSTANCE, Instance, InstanceManager},
     metrics::Metrics,
     server::ServerManager,
 };
-use secrecy::ExposeSecret;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, sync::Arc};
 use tokio::sync::Mutex;
@@ -29,12 +26,7 @@ pub struct AppState {
     /// `resolve_instance` instead.
     pub server: ServerManager,
     pub auth: Auth,
-    pub backups: omnipal_server::backups::Backups,
     pub metrics: Metrics,
-    pub bds: omnipal_server::bds::Bds,
-    pub endstone: Endstone,
-    pub curseforge: CurseForge,
-    pub addon_meta: omnipal_server::addon_cache::AddonMetaCache,
     pub shutdown: CancellationToken,
     pub operations: Arc<Mutex<()>>,
     pub edits: Arc<Mutex<()>>,
@@ -49,17 +41,14 @@ impl AppState {
         tracing::info!(
             data_dir = %config.data_dir.display(),
             logs_dir = %config.logs_dir.display(),
-            backups_dir = %config.backups_dir.display(),
+            docker_image = %config.docker_image,
+            psp_dir = %config.psp_dir.display(),
             "creating data directories"
         );
-        let worlds_dir = config.server_dir.join("worlds");
-        let image_cache_dir = config.cache_dir.join("curseforge-images");
         futures_util::future::try_join_all([
             tokio::fs::create_dir_all(&config.data_dir),
             tokio::fs::create_dir_all(&config.logs_dir),
-            tokio::fs::create_dir_all(&config.backups_dir),
-            tokio::fs::create_dir_all(&worlds_dir),
-            tokio::fs::create_dir_all(&image_cache_dir),
+            tokio::fs::create_dir_all(&config.cache_dir),
         ])
         .await?;
         tracing::info!(
@@ -73,55 +62,22 @@ impl AppState {
             login_enabled = auth.login_enabled(),
             "authentication ready"
         );
-        // The legacy single server migrates into the `default` instance; its
-        // services keep every legacy path so existing installs are unaffected.
+        // Every instance lives under <data>/instances/<id>; the registry
+        // creates the `default` instance on first boot.
         let instances = Arc::new(
             InstanceManager::new(config.clone(), auth.first_owner_username().await).await?,
         );
         let default = instances
             .get(DEFAULT_INSTANCE)
             .await
-            .ok_or_else(|| anyhow::anyhow!("default instance missing after migration"))?;
+            .ok_or_else(|| anyhow::anyhow!("default instance missing after init"))?;
         let server = default.server.clone();
-        let bds = default.bds.clone();
-        let endstone = default.endstone.clone();
-        // Detected facts from the on-disk toolchain markers, not assumptions:
-        // what each backend would actually launch with right now.
-        let toolchain = endstone.installed().await;
-        let bds_installed = bds.installed_version().await;
         tracing::info!(
             elapsed_ms = started.elapsed().as_millis() as u64,
-            endstone_launch = ?omnipal_server::endstone::resolve_launch(&config),
-            endstone_toolchain = toolchain
-                .as_ref()
-                .and_then(|t| t["endstone_version"].as_str())
-                .unwrap_or("not installed"),
-            bds_version = bds_installed
-                .as_ref()
-                .and_then(|v| v["version"].as_str())
-                .unwrap_or("not installed"),
-            "toolchain status"
+            docker = ?instances.capabilities().docker,
+            instances = instances.list().await.len(),
+            "instances ready"
         );
-        let curseforge = CurseForge::new(
-            config.curseforge_api_key.expose_secret(),
-            Some(image_cache_dir),
-        );
-        let addon_meta = omnipal_server::addon_cache::AddonMetaCache::new(&config.cache_dir);
-        // A key saved from the Settings page overrides the .env value.
-        if let Some(stored) = auth.curseforge_key_override().await {
-            curseforge.set_api_key(&stored);
-        }
-        tracing::info!(
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            key_configured = curseforge.configured(),
-            "curseforge store ready"
-        );
-        tracing::info!(
-            elapsed_ms = started.elapsed().as_millis() as u64,
-            broadcaster_dir = %config.broadcaster_dir.display(),
-            "broadcaster jar home ready (each instance runs its own broadcaster; Java probe runs per instance)"
-        );
-        let backups = default.backups.clone();
         let metrics = Metrics::start(instances.clone(), config.clone(), shutdown.clone());
         // Every instance runs its own backup scheduler against its own settings.
         for instance in instances.list().await {
@@ -144,12 +100,7 @@ impl AppState {
             instances,
             server,
             auth,
-            backups,
             metrics,
-            bds,
-            endstone,
-            curseforge,
-            addon_meta,
             shutdown,
             operations: Arc::new(Mutex::new(())),
             edits: Arc::new(Mutex::new(())),
@@ -162,9 +113,6 @@ impl AppState {
         );
         Ok(state)
     }
-    /// Resolve the instance a request targets: the `X-Instance` header value,
-    /// or the migrated default. Access is checked at view level here; write
-    /// endpoints re-check manage access individually.
     /// Instance-scoped permission gate for one resolved instance.
     pub async fn require_for(&self, u: &User, permission: &str, svc: &Instance) -> Result<()> {
         self.auth

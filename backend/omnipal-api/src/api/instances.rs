@@ -2,14 +2,13 @@
 //! and per-instance usage summaries.
 use crate::auth::{INSTANCE_PERMISSIONS, User};
 use omnipal_core::error::{ApiError, Result};
-use omnipal_server::{
-    instances::{AccessEntry, Deployment, DockerConfig, Instance, InstanceRecord, ResourcePolicy},
-    server::{Backend, ServerSettings},
+use omnipal_server::instances::{
+    AccessEntry, DockerConfig, Instance, InstanceRecord, PalworldInstanceConfig, ResourcePolicy,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::helpers::{optional_string, value_string};
+use super::helpers::value_string;
 use super::state::AppState;
 
 pub(super) fn usage_json(metrics: &Value) -> Value {
@@ -17,28 +16,42 @@ pub(super) fn usage_json(metrics: &Value) -> Value {
         "cpu_percent": metrics["cpu_percent"].as_f64().unwrap_or(0.0),
         "memory_mb": metrics["memory_mb"].as_f64().unwrap_or(0.0),
         "disk_mb": metrics["disk_mb"].as_f64().unwrap_or(0.0),
+        "fps": metrics["fps"].as_f64(),
+        "players": metrics["players"].as_u64(),
         "usage_source": metrics["usage_source"].as_str().unwrap_or("unknown"),
     })
 }
 
-/// Aligned plain-text table for `GET /instances?format=text` — the same data
-/// as the JSON array, readable straight from `curl`.
+/// Aligned plain-text table for `GET /instances?format=text`.
 pub(super) fn instances_text(list: &[Value]) -> String {
-    const HEADERS: [&str; 6] = ["ID", "NAME", "BACKEND", "STATUS", "PORT", "OWNER"];
-    let rows: Vec<[String; 6]> = list
+    const HEADERS: [&str; 7] = [
+        "ID",
+        "NAME",
+        "STATUS",
+        "GAME PORT",
+        "QUERY PORT",
+        "PLAYERS",
+        "OWNER",
+    ];
+    let rows: Vec<[String; 7]> = list
         .iter()
         .map(|i| {
             [
                 i["id"].as_str().unwrap_or_default().to_owned(),
                 i["name"].as_str().unwrap_or_default().to_owned(),
-                i["backend"].as_str().unwrap_or_default().to_owned(),
                 i["status"].as_str().unwrap_or_default().to_owned(),
                 i["port"].as_u64().map_or(String::new(), |p| p.to_string()),
+                i["query_port"]
+                    .as_u64()
+                    .map_or(String::new(), |p| p.to_string()),
+                i["usage"]["players"]
+                    .as_u64()
+                    .map_or("-".into(), |p| p.to_string()),
                 i["owner"].as_str().unwrap_or_default().to_owned(),
             ]
         })
         .collect();
-    let widths: Vec<usize> = (0..6)
+    let widths: Vec<usize> = (0..7)
         .map(|col| {
             rows.iter()
                 .map(|row| row[col].chars().count())
@@ -47,7 +60,7 @@ pub(super) fn instances_text(list: &[Value]) -> String {
                 .unwrap_or(0)
         })
         .collect();
-    let line = |cells: &[String; 6]| {
+    let line = |cells: &[String; 7]| {
         cells
             .iter()
             .enumerate()
@@ -57,7 +70,7 @@ pub(super) fn instances_text(list: &[Value]) -> String {
             .trim_end()
             .to_owned()
     };
-    let header_row: [String; 6] = HEADERS.map(str::to_owned);
+    let header_row: [String; 7] = HEADERS.map(str::to_owned);
     let mut body = String::new();
     body.push_str(&line(&header_row));
     body.push('\n');
@@ -70,13 +83,8 @@ pub(super) fn instances_text(list: &[Value]) -> String {
     body
 }
 
-/// The optional per-instance Docker options from a request body. Absent or
-/// null clears them (the config defaults then apply at launch).
-///
-/// `extra_mounts` are arbitrary host bind mounts — `-v /:/host:rw` reads the
-/// panel's own data dir from inside the container — so they require BOTH the
-/// operator opt-in (`DOCKER_ALLOW_HOST_MOUNTS`) and the panel-owner role.
-async fn docker_from_body(s: &AppState, u: &User, b: &Value) -> Result<Option<DockerConfig>> {
+/// The optional per-instance Docker options from a request body.
+async fn docker_from_body(s: &AppState, b: &Value) -> Result<Option<DockerConfig>> {
     match b.get("docker") {
         None | Some(Value::Null) => Ok(None),
         Some(v) => {
@@ -97,18 +105,11 @@ async fn docker_from_body(s: &AppState, u: &User, b: &Value) -> Result<Option<Do
                     })
                     .unwrap_or_default(),
             };
-            if !config.extra_mounts.is_empty() {
-                if !s.config.docker_allow_host_mounts {
-                    return Err(ApiError::forbidden(
-                        "Docker bind mounts are disabled on this host; set \
-                         DOCKER_ALLOW_HOST_MOUNTS=true to allow them",
-                    ));
-                }
-                if !s.auth.is_owner(u).await {
-                    return Err(ApiError::forbidden(
-                        "Only the panel owner may configure Docker bind mounts",
-                    ));
-                }
+            if !config.extra_mounts.is_empty() && !s.config.docker_allow_host_mounts {
+                return Err(ApiError::forbidden(
+                    "Docker bind mounts are disabled on this host; set \
+                     DOCKER_ALLOW_HOST_MOUNTS=true to allow them",
+                ));
             }
             config
                 .validate()
@@ -118,16 +119,119 @@ async fn docker_from_body(s: &AppState, u: &User, b: &Value) -> Result<Option<Do
     }
 }
 
-/// Create an instance after checking quotas, port availability, and the
-/// deployment backend's availability on this host.
+/// Build the Palworld config from a request body, keeping defaults for
+/// anything absent. Credentials are only ever SET, never read back.
+fn palworld_from_body(
+    current: &PalworldInstanceConfig,
+    b: &Value,
+) -> Result<PalworldInstanceConfig> {
+    let src = match b.get("palworld") {
+        Some(v) if v.is_object() => v.clone(),
+        _ => json!({}),
+    };
+    let mut next = current.clone();
+    if let Some(tz) = src["timezone"].as_str() {
+        let tz = tz.trim();
+        if tz.is_empty()
+            || tz.len() > 64
+            || !tz
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
+        {
+            return Err(ApiError::bad(
+                "timezone must be an IANA name like Europe/Berlin",
+            ));
+        }
+        next.timezone = tz.to_owned();
+    }
+    if let Some(p) = src["query_port"].as_u64() {
+        next.query_port =
+            u16::try_from(p).map_err(|_| ApiError::bad("'query_port' must be a port"))?;
+    }
+    if let Some(f) = src.get("flags").filter(|f| f.is_object()) {
+        let flags = &mut next.flags;
+        if let Some(v) = f["multithreading"].as_bool() {
+            flags.multithreading = v;
+        }
+        match f.get("worker_threads") {
+            Some(Value::Null) => flags.worker_threads = None,
+            Some(v) => {
+                let n = v
+                    .as_u64()
+                    .or_else(|| v.as_str()?.parse().ok())
+                    .ok_or_else(|| ApiError::bad("'worker_threads' must be an integer or null"))?;
+                if !(1..=512).contains(&n) {
+                    return Err(ApiError::bad("'worker_threads' must be 1..512"));
+                }
+                flags.worker_threads = Some(n as u32);
+            }
+            None => {}
+        }
+        if let Some(v) = f["community"].as_bool() {
+            flags.community = v;
+        }
+        if let Some(v) = f["public_ip"].as_str() {
+            let v = v.trim();
+            if v.parse::<std::net::IpAddr>().is_err() {
+                return Err(ApiError::bad("'public_ip' must be an IP address"));
+            }
+            flags.public_ip = Some(v.to_owned());
+        }
+        if let Some(v) = f["public_port"].as_u64() {
+            flags.public_port =
+                Some(u16::try_from(v).map_err(|_| ApiError::bad("'public_port' must be a port"))?);
+        }
+        if let Some(v) = f["extra_args"].as_array() {
+            flags.extra_args = v
+                .iter()
+                .filter_map(|a| a.as_str().map(str::to_owned))
+                .collect();
+        }
+    }
+    if let Some(v) = src["enable_ue4ss"].as_bool() {
+        next.enable_ue4ss = v;
+    }
+    if let Some(v) = src["ue4ss_version"].as_str() {
+        let v = v.trim();
+        if v.is_empty() || !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
+            return Err(ApiError::bad("'ue4ss_version' must look like 3.0.1"));
+        }
+        next.ue4ss_version = v.to_owned();
+    }
+    if let Some(v) = src["ue4ss_force_update"].as_bool() {
+        next.ue4ss_force_update = v;
+    }
+    if let Some(v) = src["log_filter"].as_bool() {
+        next.log_filter = v;
+    }
+    if let Some(v) = src["log_format"].as_str() {
+        if !["default", "json", "logfmt", "colored", "plain"].contains(&v) {
+            return Err(ApiError::bad(
+                "'log_format' must be default, json, logfmt, colored, or plain",
+            ));
+        }
+        next.log_format = v.to_owned();
+    }
+    if let Some(v) = src["discord_webhook_url"].as_str() {
+        next.discord_webhook_url = (!v.trim().is_empty()).then(|| v.trim().to_owned());
+    }
+    if let Some(v) = src["steam_username"].as_str().filter(|s| !s.is_empty()) {
+        next.steam_username = Some(v.to_owned());
+    }
+    if let Some(v) = src["steam_password"].as_str().filter(|s| !s.is_empty()) {
+        next.steam_password = Some(v.to_owned());
+    }
+    next.validate().map_err(|e| ApiError::bad(e.to_string()))?;
+    Ok(next)
+}
+
+/// Create an instance after checking quotas and port availability.
 pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result<Value> {
     let name = value_string(b, "name")?.trim().to_owned();
     if name.is_empty() || name.chars().count() > 64 {
         return Err(ApiError::bad("name must be 1..64 characters"));
     }
     omnipal_core::files::component(&name).map_err(|e| ApiError::bad(e.message))?;
-    let backend = Backend::parse(value_string(b, "backend")?)?;
-    let deployment = Deployment::parse(optional_string(b, "deployment", "native"))?;
     let resources = ResourcePolicy {
         memory_mb: b.get("memory_mb").and_then(Value::as_u64),
         cpus: b.get("cpus").and_then(Value::as_f64),
@@ -143,31 +247,31 @@ pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result
             .ok_or_else(|| ApiError::bad("'port' must be a UDP port number (0 = auto)"))?,
     };
     let id = omnipal_server::instances::slug(&name);
-    if !omnipal_server::instances::valid_id(&id) {
+    if omnipal_server::instances::valid_id(&id).is_err() {
         return Err(ApiError::bad(format!(
             "could not derive a valid instance id from '{name}'"
         )));
     }
+    let palworld = palworld_from_body(&PalworldInstanceConfig::default(), b)?;
     let record = InstanceRecord {
         id,
         name,
         owner: u.username.clone(),
         created_at: chrono::Utc::now().to_rfc3339(),
         port,
-        deployment,
-        docker: docker_from_body(s, u, b).await?,
+        docker: docker_from_body(s, b).await?,
         resources,
+        palworld,
         access: vec![],
         autostart: b["autostart"].as_bool().unwrap_or(false),
     };
-    // Quotas apply to everyone except the panel owner, who sets them.
     let quotas = u.quotas.clone();
     let is_owner_role = s.auth.is_owner(u).await;
     let username = u.username.clone();
     let extra = record.resources;
     let instance = s
         .instances
-        .create(record, backend, move |records| {
+        .create(record, move |records| {
             if is_owner_role {
                 return Ok(());
             }
@@ -177,27 +281,12 @@ pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result
         })
         .await
         .map_err(|e| ApiError::bad(e.to_string()))?;
-    // Seed the instance's runtime settings (backend + version) now that the
-    // per-instance settings file exists.
-    let mut settings = ServerSettings {
-        backend,
-        ..ServerSettings::default()
-    };
-    if let Some(version) = b["vanilla_version"].as_str() {
-        omnipal_core::files::component(version).map_err(|e| ApiError::bad(e.message))?;
-        settings.vanilla_version = version.into();
-    }
-    if let Err(e) = instance.server.configure(settings).await {
-        return Err(ApiError::conflict(format!(
-            "instance created but saving its settings failed: {e}"
-        )));
-    }
     let mut item = instance.summary();
     item["usage"] = usage_json(&Value::Null);
     Ok(item)
 }
 
-/// Update an instance's editable fields. Deployment, resources, and port
+/// Update an instance's editable fields. Container, ports, and Palworld
 /// changes require the instance to be stopped (enforced by the manager).
 pub(super) async fn update_instance(
     s: &AppState,
@@ -208,10 +297,6 @@ pub(super) async fn update_instance(
     let record = instance.record();
     let actor_is_owner = s.auth.is_owner(u).await;
     let is_instance_owner = record.owner == u.username;
-    // Resource/limit changes are a granular permission (INSTANCES_LIMITS,
-    // grantable globally or through an instance share) on top of the owner
-    // paths; the quota check below still runs for everyone. Access-list
-    // management additionally accepts INSTANCES_SHARE.
     let can_edit_limits = actor_is_owner
         || is_instance_owner
         || s.auth.require(u, "INSTANCES_LIMITS").await.is_ok()
@@ -221,9 +306,17 @@ pub(super) async fn update_instance(
             .iter()
             .any(|p| p == "INSTANCES_LIMITS");
     let can_edit_access = can_edit_limits || s.auth.require(u, "INSTANCES_SHARE").await.is_ok();
-    let touches_limits = ["name", "port", "deployment", "docker", "memory_mb", "cpus"]
-        .iter()
-        .any(|k| b.get(*k).is_some());
+    let touches_limits = [
+        "name",
+        "port",
+        "docker",
+        "palworld",
+        "memory_mb",
+        "cpus",
+        "autostart",
+    ]
+    .iter()
+    .any(|k| b.get(*k).is_some());
     if b.get("access").is_some() && !can_edit_access {
         return Err(ApiError::forbidden(
             "Only the instance owner, a panel owner, or a holder of INSTANCES_SHARE may manage instance access",
@@ -251,21 +344,13 @@ pub(super) async fn update_instance(
             u16::try_from(port).map_err(|_| ApiError::bad("'port' must be a UDP port number"))?;
         next.port = port;
     }
-    if let Some(deployment) = b["deployment"].as_str() {
-        next.deployment =
-            Deployment::parse(deployment).map_err(|e| ApiError::bad(e.to_string()))?;
-    }
     if b.get("docker").is_some() {
-        // Replace the whole object (or clear it with null); partial patches
-        // would silently keep stale mounts around.
-        next.docker = docker_from_body(s, u, b).await?;
+        next.docker = docker_from_body(s, b).await?;
+    }
+    if b.get("palworld").is_some() {
+        next.palworld = palworld_from_body(&next.palworld, b)?;
     }
     if let Some(autostart) = b["autostart"].as_bool() {
-        if autostart && next.deployment != Deployment::Systemd {
-            return Err(ApiError::bad(
-                "autostart applies to systemd instances only (it enables the user unit)",
-            ));
-        }
         next.autostart = autostart;
     }
     if b.get("memory_mb").is_some() {
@@ -281,8 +366,6 @@ pub(super) async fn update_instance(
                 .as_str()
                 .ok_or_else(|| ApiError::bad("access entries need a user"))?;
             omnipal_core::files::component(user).map_err(|e| ApiError::bad(e.message))?;
-            // Roles reference the shared catalog; the legacy two-level field is
-            // still accepted from old clients and maps the same way as files.
             let mut roles: Vec<String> = match entry.get("roles") {
                 Some(Value::Array(arr)) => arr
                     .iter()
@@ -299,10 +382,6 @@ pub(super) async fn update_instance(
             if roles.is_empty() {
                 continue;
             }
-            // Delegation guard: without the owner sentinel you cannot grant an
-            // instance capability you do not hold on this very instance. Only
-            // instance-scoped permissions are effective here, so only those
-            // are checked.
             if !actor_is_owner {
                 let granted: Vec<String> = s
                     .auth
@@ -320,8 +399,7 @@ pub(super) async fn update_instance(
                 let held = s.auth.instance_permissions(u, &record).await;
                 if let Some(missing) = granted.iter().find(|p| !held.contains(p)) {
                     return Err(ApiError::forbidden(format!(
-                        "You cannot grant {perm} on this instance — you do not hold it yourself",
-                        perm = missing
+                        "You cannot grant {missing} on this instance — you do not hold it yourself"
                     )));
                 }
             }
@@ -336,8 +414,6 @@ pub(super) async fn update_instance(
     next.resources
         .validate()
         .map_err(|e| ApiError::bad(e.to_string()))?;
-    // A resource increase must respect the instance owner's quota (panel
-    // owner exempt); the check runs inside the manager's write lock.
     let quotas = s.auth.user_quotas(&next.owner).await.unwrap_or_default();
     let is_panel_owner = actor_is_owner;
     let owner = next.owner.clone();

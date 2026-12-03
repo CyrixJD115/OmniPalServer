@@ -7,12 +7,13 @@
 //! (manual ones are never aged out) and a purge of old trash.
 
 use super::service::{Backups, meta_path};
+use super::types::BackupRequest;
 use crate::server::Status;
 use chrono::{DateTime, Utc};
 use omnipal_core::error::{ApiError, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use tokio::sync::Mutex;
@@ -40,14 +41,11 @@ fn newest_mtime(dir: &Path) -> Option<SystemTime> {
 }
 
 impl Backups {
-    /// Newest scheduled archive across all worlds (anchors the cadence after
-    /// a panel restart).
+    /// Newest scheduled archive (anchors the cadence after a panel restart).
     fn newest_auto_archive(&self) -> Option<DateTime<Utc>> {
-        let root = self.config.backups_dir.join("worlds");
-        std::fs::read_dir(root)
+        std::fs::read_dir(&self.paths.backups)
             .ok()?
             .flatten()
-            .flat_map(|w| std::fs::read_dir(w.path()).into_iter().flatten().flatten())
             .filter(|e| e.file_name().to_string_lossy().starts_with("auto_backup_"))
             .filter_map(|e| e.metadata().ok()?.modified().ok())
             .max()
@@ -77,7 +75,7 @@ impl Backups {
                 let interval = chrono::Duration::minutes(
                     current["auto"]["interval_minutes"]
                         .as_i64()
-                        .unwrap_or(30)
+                        .unwrap_or(60)
                         .max(1),
                 );
                 let now = Utc::now();
@@ -130,52 +128,34 @@ impl Backups {
     pub async fn tick_once(&self) -> Result<String> {
         let settings = self.settings();
         let auto = &settings["auto"];
-        let worlds: Vec<String> = match auto["worlds"].as_array().filter(|a| !a.is_empty()) {
-            Some(a) => a
-                .iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect(),
-            None => self.worlds().await?,
-        };
-        let (mut made, mut skipped, mut failed) = (0, 0, 0);
-        for world in worlds {
-            if self.shutdown.is_cancelled() {
-                break;
-            }
-            if auto["skip_if_idle"] == true && self.idle_since_last_backup(&world).await {
-                skipped += 1;
-                self.emit(json!({"type":"output","stream":"pre","line":format!("Skipped {world}: server stopped and nothing changed since the last backup")}));
-                continue;
-            }
-            let mut data = auto.clone();
-            data["world"] = json!(world);
-            data["tag"] = json!("auto");
-            data["zip_prefix"] = json!("auto_backup");
-            let request = serde_json::from_value(data).map_err(|e| ApiError::bad(e.to_string()))?;
-            let result = self.run(request).await?;
-            if result["success"] != true {
-                failed += 1;
-                continue;
-            }
-            made += 1;
-            self.apply_retention(&world, auto).await?;
+        if auto["skip_if_idle"] == true && self.idle_since_last_backup().await {
+            self.emit(json!({"type":"output","stream":"pre","line":"Skipped: server stopped and nothing changed since the last backup"}));
+            return Ok("0 created, 1 skipped (idle), 0 failed".to_string());
         }
+        let mut data = auto.clone();
+        data["tag"] = json!("auto");
+        data["prefix"] = json!("auto_backup");
+        let request: BackupRequest =
+            serde_json::from_value(data).map_err(|e| ApiError::bad(e.to_string()))?;
+        let result = self.run(request).await?;
+        if result["success"] != true {
+            return Ok("0 created, 0 skipped, 1 failed".to_string());
+        }
+        self.apply_retention(auto).await?;
         let days = auto["trash_days"].as_u64().unwrap_or(7);
         if days > 0 {
-            self.purge_trash(None, Some(Duration::from_secs(days * 86_400)))
+            self.purge_trash(Some(Duration::from_secs(days * 86_400)))
                 .await?;
         }
-        Ok(format!(
-            "{made} created, {skipped} skipped (idle), {failed} failed"
-        ))
+        Ok("1 created, 0 skipped, 0 failed".to_string())
     }
 
-    /// Server stopped and no world file newer than the newest backup.
-    async fn idle_since_last_backup(&self, world: &str) -> bool {
+    /// Server stopped and no save file newer than the newest backup.
+    async fn idle_since_last_backup(&self) -> bool {
         if self.server.snapshot().status == Status::Running {
             return false;
         }
-        let Ok(list) = self.list(Some(world.to_owned()), false).await else {
+        let Ok(list) = self.list(false).await else {
             return false;
         };
         let Some(newest) = list
@@ -185,7 +165,7 @@ impl Backups {
         else {
             return false;
         };
-        let dir = self.config.server_dir.join("worlds").join(world);
+        let dir = self.paths.server.clone();
         let changed = tokio::task::spawn_blocking(move || newest_mtime(&dir))
             .await
             .ok()
@@ -195,12 +175,12 @@ impl Backups {
 
     /// Trash scheduled archives beyond `keep_count` or older than `keep_days`
     /// (always keeping the newest one). Manual backups are never aged out.
-    async fn apply_retention(&self, world: &str, auto: &Value) -> Result<()> {
+    async fn apply_retention(&self, auto: &Value) -> Result<()> {
         let keep = auto["keep_count"].as_u64().unwrap_or(10) as usize;
         let max_age = auto["keep_days"].as_u64().unwrap_or(0);
         let cutoff = (max_age > 0).then(|| Utc::now() - chrono::Duration::days(max_age as i64));
         let scheduled: Vec<Value> = self
-            .list(Some(world.to_owned()), false)
+            .list(false)
             .await?
             .into_iter()
             .filter(|v| {
@@ -223,7 +203,7 @@ impl Backups {
             {
                 // The pass already holds the job lock through run(); use the
                 // unlocked mover to avoid self-deadlock.
-                self.move_trash_unlocked(world, name, false).await?;
+                self.move_trash_unlocked(name, false).await?;
             }
         }
         Ok(())
@@ -231,19 +211,15 @@ impl Backups {
 
     /// Permanently delete trashed archives (optionally only those older than
     /// `older_than`). Returns (files, bytes) removed.
-    pub async fn purge_trash(
-        &self,
-        world: Option<&str>,
-        older_than: Option<Duration>,
-    ) -> Result<(u64, u64)> {
-        let trash = self.list(world.map(str::to_owned), true).await?;
+    pub async fn purge_trash(&self, older_than: Option<Duration>) -> Result<(u64, u64)> {
+        let trash = self.list(true).await?;
         let now = SystemTime::now();
         let (mut files, mut bytes) = (0u64, 0u64);
         for item in trash {
-            let (Some(w), Some(name)) = (item["world"].as_str(), item["filename"].as_str()) else {
+            let Some(name) = item["filename"].as_str() else {
                 continue;
             };
-            let path: PathBuf = self.path(w, name, true).await?;
+            let path = self.path(name, true).await?;
             if let Some(age) = older_than {
                 let modified = tokio::fs::metadata(&path)
                     .await

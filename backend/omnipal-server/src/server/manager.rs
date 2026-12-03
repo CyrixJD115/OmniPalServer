@@ -9,16 +9,16 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::commands::{CommandSink, Control, dispatch_command};
+use super::commands::Control;
 use super::console::Console;
 use super::supervisor::supervise;
 use super::types::{LaunchContext, ServerPaths, ServerSettings, Snapshot, Status};
-use crate::instances::DockerConfig;
+use crate::instances::container_name;
+use crate::palworld::{rest::RestClient, version};
 
 #[derive(Clone)]
 pub struct ServerManager {
     control: mpsc::Sender<Control>,
-    commands: watch::Receiver<Option<CommandSink>>,
     pub state: watch::Receiver<Snapshot>,
     pub settings: watch::Receiver<ServerSettings>,
     launch: watch::Receiver<LaunchContext>,
@@ -27,28 +27,13 @@ pub struct ServerManager {
     shutdown: CancellationToken,
 }
 impl ServerManager {
-    /// Legacy single-server layout: everything derived from the global config.
-    pub async fn new(config: Arc<Config>, shutdown: CancellationToken) -> anyhow::Result<Self> {
-        Self::with_paths(
-            config.clone(),
-            shutdown,
-            ServerPaths {
-                settings_path: config.data_dir.join("server_settings.yaml"),
-                state_dir: config.data_dir.clone(),
-                journal_root: config.logs_dir.join("console"),
-            },
-            LaunchContext {
-                docker: DockerConfig::default(),
-                ..LaunchContext::default()
-            },
-        )
-    }
     #[allow(clippy::too_many_arguments)]
     pub fn with_paths(
         config: Arc<Config>,
         shutdown: CancellationToken,
         paths: ServerPaths,
         launch: LaunchContext,
+        console: Console,
     ) -> anyhow::Result<Self> {
         let settings: ServerSettings = match std::fs::read_to_string(&paths.settings_path) {
             Ok(s) => serde_yaml::from_str(&s).context("invalid server settings")?,
@@ -60,26 +45,16 @@ impl ServerManager {
             status: Status::Stopped,
             pid: None,
             uptime: 0.0,
-            version: None,
-            tps: None,
+            build_id: None,
             crash_count: 0,
             auto_restart: settings.auto_restart,
-            backend: settings.backend,
-            deployment: launch.deployment,
             limits: launch.resources,
             started_at: None,
         };
         let (state_tx, state) = watch::channel(snapshot);
         let (settings_tx, settings_rx) = watch::channel(settings);
-        let (commands_tx, commands) = watch::channel(None);
         let (launch_tx, launch_rx) = watch::channel(launch);
         let (control, control_rx) = mpsc::channel(32);
-        let console = Console::with_journal_root(
-            paths.journal_root.clone(),
-            config.console_max_lines,
-            config.console_max_bytes,
-            config.console_journal_bytes,
-        );
         let flush_console = console.clone();
         let flush_shutdown = shutdown.clone();
         tokio::spawn(async move {
@@ -90,7 +65,6 @@ impl ServerManager {
         });
         let manager = Self {
             control,
-            commands,
             state,
             settings: settings_rx,
             launch: launch_rx,
@@ -105,7 +79,6 @@ impl ServerManager {
             state_tx,
             settings_tx,
             launch_tx,
-            commands_tx,
             console,
             shutdown,
         ));
@@ -113,22 +86,30 @@ impl ServerManager {
     }
     pub fn snapshot(&self) -> Snapshot {
         let mut s = self.state.borrow().clone();
-        s.backend = self.settings.borrow().backend;
         let launch = self.launch.borrow();
-        s.deployment = launch.deployment;
         s.limits = launch.resources;
         s.uptime = s
             .started_at
             .filter(|_| s.status == Status::Running)
             .map_or(0.0, |i| i.elapsed().as_secs_f64());
-        s.tps = self.console.tps();
-        if s.version.is_none() {
-            s.version = self.console.version();
-        }
+        // Installed build id from the bind-mounted Steam manifest (cheap file
+        // read; empty when the server has never been installed).
+        s.build_id = version::installed(&launch.paths.root).build_id;
         s
     }
-    /// Swap the launch context (deployment/resources/port). Applies on the
-    /// next start; callers reject changes while the instance runs.
+    /// The docker container this instance owns.
+    pub fn container(&self) -> String {
+        container_name(&self.launch.borrow().instance_id)
+    }
+    /// Game REST API client for this instance's container.
+    pub fn rest(&self) -> RestClient {
+        RestClient::new(&self.container())
+    }
+    pub fn launch(&self) -> LaunchContext {
+        self.launch.borrow().clone()
+    }
+    /// Swap the launch context (ports/resources/palworld config). Applies on
+    /// the next start; callers reject changes while the instance runs.
     pub fn set_launch(&self, launch: LaunchContext) {
         self.launch_tx.send_replace(launch);
     }
@@ -149,24 +130,8 @@ impl ServerManager {
             .context("supervisor stopped")?;
         rx.await.context("supervisor stopped")?
     }
-    pub async fn send_command(&self, command: &str) -> anyhow::Result<()> {
-        if command.trim().is_empty() || command.len() > 8192 || command.contains(['\r', '\n', '\0'])
-        {
-            bail!("command must be a single nonempty line of at most 8192 bytes");
-        }
-        if self.snapshot().status != Status::Running {
-            bail!("Server is not running");
-        }
-        let sink = self
-            .commands
-            .borrow()
-            .clone()
-            .context("Server is not running")?;
-        dispatch_command(&sink, command).await
-    }
-
-    /// Adopt a systemd unit that is already active (for example after a
-    /// panel restart). No-op for other deployments or inactive units.
+    /// Adopt a container that is already active (for example after a panel
+    /// restart). No-op when nothing is running.
     pub async fn adopt_if_active(&self) -> anyhow::Result<String> {
         let (tx, rx) = oneshot::channel();
         self.control
@@ -184,5 +149,16 @@ impl ServerManager {
         let result = rx.await.context("supervisor stopped")?;
         self.shutdown.cancel();
         result.map(|_| ())
+    }
+    /// Error when the instance is not in a state where `action` makes sense.
+    pub fn ensure_action_allowed(&self, action: &str) -> anyhow::Result<()> {
+        let running = self.snapshot().status == Status::Running;
+        match action {
+            "start" if running => bail!("Server is already running"),
+            "stop" | "kill" | "restart" | "update" if !running => {
+                bail!("Server is not running")
+            }
+            _ => Ok(()),
+        }
     }
 }

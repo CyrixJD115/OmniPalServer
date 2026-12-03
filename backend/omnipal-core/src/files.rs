@@ -201,17 +201,9 @@ mod tests {
         let outside = dir.path().join("outside");
         tokio::fs::create_dir_all(&outside).await.unwrap();
         std::os::unix::fs::symlink(&outside, root.join("mods/link")).unwrap();
-        assert!(
-            safe_path(&root, Path::new("mods/link/file"))
-                .await
-                .is_err()
-        );
+        assert!(safe_path(&root, Path::new("mods/link/file")).await.is_err());
         std::os::unix::fs::symlink(&outside, root.join("mods/real/jump")).unwrap();
-        assert!(
-            safe_path(&root, Path::new("mods/real/jump"))
-                .await
-                .is_err()
-        );
+        assert!(safe_path(&root, Path::new("mods/real/jump")).await.is_err());
         assert!(safe_path(&root, Path::new("mods/real")).await.is_ok());
     }
 

@@ -4,33 +4,16 @@ use axum::{
     http::{Method, header},
     response::{IntoResponse, Response},
 };
-use omnipal_core::{
-    error::{ApiError, Result},
-    files::{self, atomic_write, component, safe_path},
-};
-use omnipal_server::{
-    instances::{DEFAULT_INSTANCE, Deployment, Instance},
-    server::{Backend, ServerSettings},
-};
-use secrecy::ExposeSecret;
+use omnipal_core::error::{ApiError, Result};
+use omnipal_server::instances::{DEFAULT_INSTANCE, Instance};
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::Path as FsPath, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
-use super::addons::addons;
 use super::backups::backups;
-use super::broadcaster::broadcaster;
 use super::explorer;
-use super::helpers::{data_response, optional_string, success, value_string};
+use super::helpers::{data_response, success, value_string};
 use super::instances::{create_instance, instances_text, update_instance, usage_json};
-use super::players::list_players;
-use super::plugins;
-use super::properties::properties_text;
-use super::server::{
-    backend_status, ensure_endstone_toolchain, ensure_vanilla_installed, install_bds,
-    install_endstone, switch_backend,
-};
 use super::state::AppState;
-use super::store::store;
 use crate::auth::User;
 
 #[allow(clippy::too_many_lines)]
@@ -50,7 +33,7 @@ pub(super) async fn dispatch_authenticated(
     let data = match p {
         ["auth", "me"] if read => s.auth.me(u).await,
         // Short-lived token for browser flows that cannot set the
-        // Authorization header (downloads, images, WebSocket upgrades).
+        // Authorization header (downloads, WebSocket upgrades).
         ["auth", "download-token"] if create => s.auth.issue_download_token(u).await?,
         // Personal API keys: list own (or all with ?all=1 for user managers),
         // create (plaintext returned once), revoke.
@@ -124,76 +107,67 @@ pub(super) async fn dispatch_authenticated(
         }
         ["server", "status"] if read => {
             s.require_for(u, "SERVER_VIEW", svc).await?;
-            json!(svc.server.snapshot())
+            let mut snapshot = json!(svc.server.snapshot());
+            snapshot["container"] = json!(svc.server.container());
+            snapshot["rest_ok"] = json!(
+                s.instance_metrics(&svc.record().id)["rest_ok"]
+                    .as_bool()
+                    .unwrap_or(false)
+            );
+            snapshot
         }
-        ["server", "backend"] if read => {
+        // Game REST API proxy (docker exec rest-cli inside the container).
+        ["server", "rest", api] if read && matches!(*api, "info" | "metrics" | "settings") => {
             s.require_for(u, "SERVER_VIEW", svc).await?;
-            backend_status(svc).await
+            super::rest::rest(svc, api, b).await?
         }
-        ["server", "backend", "versions"] if read => {
+        ["server", "rest", "players"] if read => {
+            s.require_for(u, "PLAYERS_VIEW", svc).await?;
+            super::rest::rest(svc, "players", b).await?
+        }
+        ["server", "rest", "announce"] if create => {
+            s.require_for(u, "CONSOLE_SEND", svc).await?;
+            super::rest::rest(svc, "announce", b).await?
+        }
+        ["server", "rest", "save"] if create => {
+            s.require_for(u, "BACKUPS_CREATE", svc).await?;
+            super::rest::rest(svc, "save", b).await?
+        }
+        ["server", "rest", "shutdown"] if create => {
+            s.require_for(u, "SERVER_MANAGE", svc).await?;
+            super::rest::rest(svc, "shutdown", b).await?
+        }
+        ["server", "rest", "kick"] if create => {
+            s.require_for(u, "PLAYERS_KICK", svc).await?;
+            super::rest::rest(svc, "kick", b).await?
+        }
+        ["server", "rest", "ban" | "unban"] if create => {
+            s.require_for(u, "PLAYERS_BAN", svc).await?;
+            super::rest::rest(svc, p[2], b).await?
+        }
+        ["server", "version"] if read => {
             s.require_for(u, "SERVER_VIEW", svc).await?;
-            serde_json::to_value(s.bds.registry().await?).map_err(anyhow::Error::from)?
+            super::rest::version_status(svc).await?
         }
-        ["server", "backend", "endstone", "versions"] if read => {
-            s.require_for(u, "SERVER_VIEW", svc).await?;
-            serde_json::to_value(s.endstone.registry().await?).map_err(anyhow::Error::from)?
-        }
-        ["server", "backend", "install"] if create => {
+        ["server", "update"] if create => {
             s.require_for(u, "SERVER_MANAGE", svc).await?;
-            install_bds(svc, optional_string(b, "version", "latest")).await?
-        }
-        ["server", "backend", "endstone", "install"] if create => {
-            s.require_for(u, "SERVER_MANAGE", svc).await?;
-            install_endstone(svc, b["version"].as_str().map(str::to_string)).await?
-        }
-        ["server", "backend", "switch"] if create => {
-            s.require_for(u, "SERVER_MANAGE", svc).await?;
-            switch_backend(svc, b).await?
+            super::rest::update(s, svc, u).await?
         }
         ["server", "action"] if create => {
             s.require_for(u, "SERVER_MANAGE", svc).await?;
             let action = value_string(b, "action")?.to_owned();
-            // Starting on Endstone with no launcher available bootstraps the
-            // panel toolchain inline instead of failing or crash-looping.
-            // Copy the backend out: the settings read guard is not Send and
-            // must not live across the bootstrap awaits.
-            let backend = svc.server.settings.borrow().backend;
-            let deployment = svc.record().deployment;
-            let bootstrap = if action == "start" {
-                match backend {
-                    Backend::Vanilla => ensure_vanilla_installed(svc).await,
-                    // Docker containers ship their own Endstone runtime; only
-                    // the vanilla binary is still fetched into the bind mount.
-                    Backend::Endstone if deployment == Deployment::Docker => Ok(()),
-                    Backend::Endstone => ensure_endstone_toolchain(svc).await,
-                }
-            } else {
-                Ok(())
-            };
-            if let Err(e) = bootstrap {
-                json!({"success": false, "message": e.to_string()})
-            } else {
-                let server = svc.server.clone();
-                let lock = svc.operations.clone().lock_owned().await;
-                let result = tokio::spawn(async move {
-                    let _lock = lock;
-                    server.action(&action).await
-                })
-                .await
-                .map_err(anyhow::Error::from)?;
-                match result {
-                    Ok(message) => success(message),
-                    Err(e) => json!({"success":false,"message":e.to_string()}),
-                }
+            let server = svc.server.clone();
+            let lock = svc.operations.clone().lock_owned().await;
+            let result = tokio::spawn(async move {
+                let _lock = lock;
+                server.action(&action).await
+            })
+            .await
+            .map_err(anyhow::Error::from)?;
+            match result {
+                Ok(message) => success(message),
+                Err(e) => json!({"success":false,"message":e.to_string()}),
             }
-        }
-        ["console", "command"] if create => {
-            s.require_for(u, "CONSOLE_SEND", svc).await?;
-            svc.server
-                .send_command(value_string(b, "command")?)
-                .await
-                .map_err(|e| ApiError::conflict(e.to_string()))?;
-            success("")
         }
         ["console", "tail"] if read => {
             s.require_for(u, "CONSOLE_VIEW", svc).await?;
@@ -227,6 +201,10 @@ pub(super) async fn dispatch_authenticated(
                 "events": owned,
             })
         }
+        ["console", "announce"] if create => {
+            s.require_for(u, "CONSOLE_SEND", svc).await?;
+            super::rest::rest(svc, "announce", b).await?
+        }
         ["performance", "metrics"] if read => {
             s.require_for(u, "SERVER_VIEW", svc).await?;
             let id = svc.record().id;
@@ -245,19 +223,95 @@ pub(super) async fn dispatch_authenticated(
         }
         ["players"] if read => {
             s.require_for(u, "PLAYERS_VIEW", svc).await?;
-            list_players(svc).await?
+            super::players::list_online(svc).await?
         }
         ["players", "known"] if read => {
             s.require_for(u, "PLAYERS_VIEW", svc).await?;
             super::players::known(svc).await?
         }
+        ["players", "bans"] if read => {
+            s.require_for(u, "PLAYERS_VIEW", svc).await?;
+            super::players::list_bans(svc).await?
+        }
+        ["players", "bans"] if create => super::players::ban(s, svc, u, b).await?,
+        ["players", "bans", userid] if delete => super::players::unban(s, svc, u, userid).await?,
         ["players", "action"] if create => super::players::action(s, svc, u, b).await?,
+        ["whitelist"] if read => {
+            s.require_for(u, "PLAYERS_VIEW", svc).await?;
+            super::whitelist::list(svc).await?
+        }
+        ["whitelist"] if write => {
+            s.require_for(u, "PLAYERS_BAN", svc).await?;
+            super::whitelist::update(s, svc, u, b).await?
+        }
+        ["whitelist", "entries"] if create => {
+            s.require_for(u, "PLAYERS_BAN", svc).await?;
+            super::whitelist::add(s, svc, u, b).await?
+        }
+        ["whitelist", "entries", "delete"] if create => {
+            s.require_for(u, "PLAYERS_BAN", svc).await?;
+            super::whitelist::remove(s, svc, u, b).await?
+        }
+        ["worldsettings"] if read => {
+            s.require_for(u, "PROPERTIES_VIEW", svc).await?;
+            super::worldsettings::list(s, svc).await?
+        }
+        ["worldsettings", "raw"] if read => {
+            s.require_for(u, "PROPERTIES_VIEW", svc).await?;
+            return Ok((
+                [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                super::worldsettings::raw(s, svc).await?,
+            )
+                .into_response());
+        }
+        ["worldsettings", "raw"] if write => {
+            s.require_for(u, "PROPERTIES_EDIT", svc).await?;
+            super::worldsettings::save_raw(s, svc, b).await?
+        }
+        ["worldsettings", key] if write => {
+            s.require_for(u, "PROPERTIES_EDIT", svc).await?;
+            super::worldsettings::set_key(s, svc, key, b).await?
+        }
+        ["engine"] if read => {
+            s.require_for(u, "PROPERTIES_VIEW", svc).await?;
+            if q.get("format").map(String::as_str) == Some("text") {
+                return Ok((
+                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                    super::worldsettings::engine_raw(s, svc).await?,
+                )
+                    .into_response());
+            }
+            super::worldsettings::engine_list(s, svc).await?
+        }
+        ["engine"] if write => {
+            s.require_for(u, "PROPERTIES_EDIT", svc).await?;
+            if b.get("text").is_some() {
+                super::worldsettings::engine_save_raw(s, svc, b).await?
+            } else {
+                super::worldsettings::engine_set(s, svc, q, b).await?
+            }
+        }
+        ["mods"] if read => {
+            s.require_for(u, "MODS_VIEW", svc).await?;
+            super::mods::list(svc).await?
+        }
+        ["mods", "enable"] if create => {
+            s.require_for(u, "MODS_MANAGE", svc).await?;
+            super::mods::enable(s, svc, u, b).await?
+        }
+        ["mods", "delete"] if create => {
+            s.require_for(u, "MODS_MANAGE", svc).await?;
+            super::mods::delete(s, svc, u, b).await?
+        }
+        ["saves"] if read => {
+            s.require_for(u, "SERVER_VIEW", svc).await?;
+            super::saves::list(svc).await?
+        }
         ["settings"] if read => {
             s.auth.require(u, "SETTINGS_VIEW").await?;
             let mut v = serde_json::to_value(s.config.as_ref()).map_err(anyhow::Error::from)?;
             if let Some(v) = v.as_object_mut() {
-                v.remove("endstone_python");
-                v.remove("endstone_bin");
+                v.remove("secret_key");
             }
             v
         }
@@ -301,40 +355,6 @@ pub(super) async fn dispatch_authenticated(
                 "Login disabled; the panel now serves every visitor as Admin"
             })
         }
-        ["settings", "curseforge"] if read => {
-            s.auth.require(u, "SETTINGS_VIEW").await?;
-            let hint = s.auth.curseforge_key_hint().await;
-            json!({
-                "configured": s.curseforge.configured(),
-                "key_hint": hint,
-                "source": if hint.is_some() { "settings" } else { "env" },
-            })
-        }
-        ["settings", "curseforge"] if write => {
-            s.auth.require(u, "SETTINGS_EDIT").await?;
-            let key = b
-                .get("api_key")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .trim();
-            s.auth.set_curseforge_key(key).await?;
-            // An empty key clears the override and falls back to the .env value.
-            if key.is_empty() {
-                s.curseforge
-                    .set_api_key(s.config.curseforge_api_key.expose_secret());
-            } else {
-                s.curseforge.set_api_key(key);
-            }
-            json!({
-                "success": true,
-                "message": if key.is_empty() {
-                    "CurseForge API key cleared; falling back to CURSEFORGE_API_KEY from .env"
-                } else {
-                    "CurseForge API key saved — the Store picks it up immediately"
-                },
-                "configured": s.curseforge.configured(),
-            })
-        }
         ["settings", "server"] if write => {
             s.require_for(u, "SERVER_MANAGE", svc).await?;
             let mut v = json!(svc.server.settings.borrow().clone());
@@ -346,12 +366,11 @@ pub(super) async fn dispatch_authenticated(
                     v[key] = val.clone();
                 }
             }
-            let options: ServerSettings = serde_json::from_value(v).map_err(|e| {
-                // Serde details name internal fields/types; keep them in the
-                // log and give the client a stable message.
-                tracing::debug!(%e, "invalid server settings payload");
-                ApiError::bad("Invalid server settings payload")
-            })?;
+            let options: omnipal_server::server::ServerSettings = serde_json::from_value(v)
+                .map_err(|e| {
+                    tracing::debug!(%e, "invalid server settings payload");
+                    ApiError::bad("Invalid server settings payload")
+                })?;
             options
                 .validate()
                 .map_err(|e| ApiError::bad(e.to_string()))?;
@@ -385,213 +404,8 @@ pub(super) async fn dispatch_authenticated(
                     .collect::<Vec<_>>()
             )
         }
-        ["properties"] if read => {
-            s.require_for(u, "PROPERTIES_VIEW", svc).await?;
-            json!(files::properties(&properties_text(svc).await?))
-        }
-        ["properties", "raw"] if read => {
-            s.require_for(u, "PROPERTIES_VIEW", svc).await?;
-            return Ok((
-                [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-                properties_text(svc).await?,
-            )
-                .into_response());
-        }
-        ["properties", "raw"] if write => {
-            s.require_for(u, "PROPERTIES_EDIT", svc).await?;
-            let text = value_string(b, "text")?;
-            // The raw editor must not become a side door around the
-            // per-key server-udp-ports checks: validate the embedded value
-            // against the same backend matrix before anything is written.
-            {
-                let settings = svc.server.settings.borrow().clone();
-                let mut transport = "nethernet";
-                let mut port: u16 = 19132;
-                let mut udp_ports: Option<String> = None;
-                for line in text.lines() {
-                    let line = line.trim();
-                    if line.starts_with('#') {
-                        continue;
-                    }
-                    let Some((key, raw_value)) = line.split_once('=') else {
-                        continue;
-                    };
-                    // Cut inline comments, which the raw editor preserves.
-                    let value = raw_value.split('#').next().unwrap_or("").trim();
-                    match key.trim() {
-                        "transport" => transport = value,
-                        "server-port" => {
-                            if let Ok(p) = value.parse() {
-                                port = p;
-                            }
-                        }
-                        "server-udp-ports" => udp_ports = Some(value.to_string()),
-                        _ => {}
-                    }
-                }
-                if let Some(udp) = udp_ports {
-                    omnipal_server::instances::validate_udp_ports_value(
-                        settings.backend,
-                        transport,
-                        port,
-                        &udp,
-                    )
-                    .map_err(ApiError::bad)?;
-                }
-            }
-            let _lock = s.edits.lock().await;
-            // Writes must land in the SAME file the reads come from: the
-            // X-Instance-scoped server dir, not the panel-level default.
-            atomic_write(
-                &safe_path(
-                    &svc.config.server_dir,
-                    FsPath::new("server.properties"),
-                )
-                .await?,
-                text.as_bytes(),
-            )
-            .await?;
-            success("Properties saved")
-        }
-        ["properties", key] if write => {
-            s.require_for(u, "PROPERTIES_EDIT", svc).await?;
-            let value = value_string(b, "value")?;
-            files::validate_property(key, value)?;
-            let _lock = s.edits.lock().await;
-            let text = properties_text(svc).await?;
-            // server-udp-ports means different things per backend/transport;
-            // reject values that would silently bind nothing instead of
-            // letting a bad forward rule surface as "clients can't join".
-            if *key == "server-udp-ports" {
-                let settings = svc.server.settings.borrow().clone();
-                let transport = text
-                    .lines()
-                    .find_map(|l| l.trim().strip_prefix("transport="))
-                    .map(str::trim)
-                    .unwrap_or("nethernet");
-                let port = text
-                    .lines()
-                    .find_map(|l| l.trim().strip_prefix("server-port="))
-                    .and_then(|v| v.trim().parse::<u16>().ok())
-                    .unwrap_or(19132);
-                omnipal_server::instances::validate_udp_ports_value(
-                    settings.backend,
-                    transport,
-                    port,
-                    value,
-                )
-                .map_err(ApiError::bad)?;
-            }
-            let mut entries = files::properties(&text);
-            let mut found = false;
-            for e in &mut entries {
-                if e["key"] == *key {
-                    e["value"] = json!(value);
-                    found = true;
-                }
-            }
-            if !found {
-                // A key missing from the file is appended, not rejected, so
-                // every property stays configurable even before the server
-                // has ever written it.
-                entries.push(json!({
-                    "key": key,
-                    "value": value,
-                    "comment": "",
-                    "inline_comment": ""
-                }));
-            }
-            let text = entries
-                .iter()
-                .map(|e| {
-                    if e["comment"].as_str().is_some_and(|s| !s.is_empty()) {
-                        e["comment"].as_str().unwrap_or_default().to_string()
-                    } else if e["key"] == "" {
-                        String::new()
-                    } else {
-                        let comment = e["inline_comment"].as_str().unwrap_or_default();
-                        format!(
-                            "{}={}{}",
-                            e["key"].as_str().unwrap_or_default(),
-                            e["value"].as_str().unwrap_or_default(),
-                            if comment.is_empty() {
-                                String::new()
-                            } else {
-                                format!(" {comment}")
-                            }
-                        )
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-                + "\n";
-            atomic_write(
-                &safe_path(
-                    &svc.config.server_dir,
-                    FsPath::new("server.properties"),
-                )
-                .await?,
-                text.as_bytes(),
-            )
-            .await?;
-            success(format!("'{key}' updated to '{value}'"))
-        }
-        ["worlds"] if read => {
-            s.require_for(u, "SERVER_VIEW", svc).await?;
-            json!(files::world_dirs(&svc.config.server_dir.join("worlds")).await?)
-        }
-        ["worlds", world] if read => {
-            s.require_for(u, "SERVER_VIEW", svc).await?;
-            component(world)?;
-            let path = safe_path(
-                &svc.config.server_dir.join("worlds"),
-                FsPath::new(world),
-            )
-            .await?;
-            if !tokio::fs::try_exists(&path).await? {
-                return Err(ApiError::missing("World not found"));
-            }
-            let name = world.to_string();
-            tokio::task::spawn_blocking(move || {
-                let mut size = 0;
-                let mut count = 0;
-                for entry in walkdir::WalkDir::new(&path).follow_links(false) {
-                    let entry = entry.map_err(anyhow::Error::from)?;
-                    if entry.file_type().is_file() {
-                        size += entry.metadata().map_err(anyhow::Error::from)?.len();
-                        count += 1;
-                    }
-                }
-                Ok::<_, anyhow::Error>(
-                    json!({"name":name,"path":path,"size_bytes":size,"files":count}),
-                )
-            })
-            .await
-            .map_err(anyhow::Error::from)??
-        }
-        ["worlds", world, "contents"] if read => {
-            s.require_for(u, "SERVER_VIEW", svc).await?;
-            component(world)?;
-            let path = safe_path(
-                &svc.config.server_dir.join("worlds"),
-                FsPath::new(world),
-            )
-            .await?;
-            tokio::task::spawn_blocking(move || files::world_tree(&path))
-                .await
-                .map_err(anyhow::Error::from)??
-        }
-        ["addons", ..] => {
-            return addons(s, svc, u, m, p, q, b).await;
-        }
-        ["store", ..] => {
-            return store(s, svc, u, m, p, q, b).await;
-        }
         ["backups", ..] => {
             return backups(s, svc, u, m, p, q, b).await;
-        }
-        ["broadcaster", ..] => {
-            return broadcaster(s, svc, u, m, p, q, b).await;
         }
         // ---- Multi-instance management ----
         ["instances"] if read => {
@@ -624,32 +438,9 @@ pub(super) async fn dispatch_authenticated(
             let instance = s.resolve_instance(Some(id), u).await?;
             let mut item = instance.summary();
             item["usage"] = usage_json(&s.instance_metrics(&instance.record().id));
-            // Live scan: pack uuids referenced by world order files or pack
-            // dependencies with nothing on disk, so the UI can warn before a
-            // boot logs per-pack "was not found" noise.
-            let warnings = tokio::task::spawn_blocking({
-                let worlds = instance.config.server_dir.join("worlds");
-                move || omnipal_server::addons::missing_dependencies(&worlds)
-            })
-            .await
-            .unwrap_or_default();
-            if !warnings.is_empty() {
-                item["pack_warnings"] = json!(warnings);
-            }
+            // Surface the game REST health (null while stopped).
+            item["rest_ok"] = s.instance_metrics(&instance.record().id)["rest_ok"].clone();
             item
-        }
-        // Deployment switch preflight: checks + the steps the switch implies.
-        ["instances", id, "migration"] if read => {
-            let instance = s.resolve_instance(Some(id), u).await?;
-            let target = omnipal_server::instances::Deployment::parse(
-                q.get("to").map(String::as_str).unwrap_or(""),
-            )
-            .map_err(|e| ApiError::bad(e.to_string()))?;
-            let plan = s
-                .instances
-                .migration_plan(&instance.record().id, target)
-                .await?;
-            serde_json::to_value(plan).map_err(anyhow::Error::from)?
         }
         ["instances", id] if write => {
             let instance = s.resolve_instance(Some(id), u).await?;
@@ -684,22 +475,6 @@ pub(super) async fn dispatch_authenticated(
                     ""
                 }
             ))
-        }
-        // ---- Endstone plugins (id-in-path form, resolved like command/action) ----
-        ["instances", id, "plugins"] if read => {
-            let instance = s.resolve_instance(Some(id), u).await?;
-            s.require_for(u, "PLUGIN_MANAGE", &instance).await?;
-            plugins::list(&instance).await?
-        }
-        ["instances", id, "plugins", filename] if read => {
-            let instance = s.resolve_instance(Some(id), u).await?;
-            s.require_for(u, "PLUGIN_MANAGE", &instance).await?;
-            return plugins::download(&instance, filename).await;
-        }
-        ["instances", id, "plugins", filename] if delete => {
-            let instance = s.resolve_instance(Some(id), u).await?;
-            s.require_for(u, "PLUGIN_MANAGE", &instance).await?;
-            return plugins::delete_plugin(&instance, filename).await;
         }
         // ---- Instance file explorer (id-in-path form) ----
         ["instances", id, "files"] if read => {
@@ -737,13 +512,6 @@ pub(super) async fn dispatch_authenticated(
             s.require_for(u, "FILES_WRITE", &instance).await?;
             explorer::delete(s, &instance, q).await?
         }
-        // Single-request console command: one POST that returns the server's
-        // response lines, for scripts and agents (api/command.rs).
-        ["instances", id, "command"] if create => {
-            let instance = s.resolve_instance(Some(id), u).await?;
-            s.require_for(u, "CONSOLE_SEND", &instance).await?;
-            return super::command::run_command(&instance, b, q).await;
-        }
         ["instances", id, "action"] if create => {
             let instance = s.resolve_instance(Some(id), u).await?;
             let record = instance.record();
@@ -754,38 +522,24 @@ pub(super) async fn dispatch_authenticated(
             }
             s.require_for(u, "SERVER_MANAGE", &instance).await?;
             let action = value_string(b, "action")?.to_owned();
-            let backend = instance.server.settings.borrow().backend;
-            let deployment = instance.record().deployment;
-            let bootstrap = if action == "start" {
-                match backend {
-                    Backend::Vanilla => ensure_vanilla_installed(&instance).await,
-                    Backend::Endstone if deployment == Deployment::Docker => Ok(()),
-                    Backend::Endstone => ensure_endstone_toolchain(&instance).await,
-                }
-            } else {
-                Ok(())
-            };
-            if let Err(e) = bootstrap {
-                json!({"success": false, "message": e.to_string()})
-            } else {
-                let server = instance.server.clone();
-                let lock = instance.operations.clone().lock_owned().await;
-                let result = tokio::spawn(async move {
-                    let _lock = lock;
-                    server.action(&action).await
-                })
-                .await
-                .map_err(anyhow::Error::from)?;
-                match result {
-                    Ok(message) => success(message),
-                    Err(e) => json!({"success":false,"message":e.to_string()}),
-                }
+            let server = instance.server.clone();
+            let lock = instance.operations.clone().lock_owned().await;
+            let result = tokio::spawn(async move {
+                let _lock = lock;
+                server.action(&action).await
+            })
+            .await
+            .map_err(anyhow::Error::from)?;
+            match result {
+                Ok(message) => success(message),
+                Err(e) => json!({"success":false,"message":e.to_string()}),
             }
         }
         ["host"] if read => {
             s.auth.require(u, "SERVER_VIEW").await?;
             let mut host = s.metrics.all.borrow()["host"].clone();
             host["capabilities"] = json!(s.instances.capabilities());
+            host["docker"] = json!(s.instances.capabilities().docker);
             let records = s.instances.records().await;
             let allocated_memory: u64 = records
                 .iter()

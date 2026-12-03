@@ -20,11 +20,11 @@
 //! stripped, and a mod starts only when the segment after the last `:` is
 //! `1`. A bare mod name is DISABLED, not enabled.
 
+use anyhow::Context as _;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
 use zip::ZipArchive;
-use anyhow::Context as _;
 
 /// UE4SS release version psp-palworld-server pins and tests against. UE4SS
 /// v4+ moves `UE4SS.dll` into an `ue4ss/` subfolder, which psp's installer
@@ -146,13 +146,14 @@ pub fn list_mods(mods_dir: &Path) -> Vec<Ue4ssMod> {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !names.contains(&name) {
-                names.push(name);
+            if reserved(&name) || names.contains(&name) {
+                continue;
             }
+            names.push(name);
         }
     }
     let mut out = Vec::new();
-    for (order, name) in names.into_iter().enumerate() {
+    for name in names {
         let listed_entry = listed.iter().position(|(n, _)| n == &name);
         let enabled = listed_entry
             .and_then(|i| listed.get(i))
@@ -184,7 +185,11 @@ pub fn list_mods(mods_dir: &Path) -> Vec<Ue4ssMod> {
             order: listed_entry,
         });
     }
-    out.sort_by(|a, b| a.order.unwrap_or(usize::MAX).cmp(&b.order.unwrap_or(usize::MAX)));
+    out.sort_by(|a, b| {
+        a.order
+            .unwrap_or(usize::MAX)
+            .cmp(&b.order.unwrap_or(usize::MAX))
+    });
     out
 }
 
@@ -253,7 +258,9 @@ pub fn list_files(dir: &Path, extensions: &[&str]) -> Vec<Value> {
         };
         let name = entry.file_name().to_string_lossy().into_owned();
         if meta.is_file()
-            && extensions.iter().any(|ext| name.to_ascii_lowercase().ends_with(ext))
+            && extensions
+                .iter()
+                .any(|ext| name.to_ascii_lowercase().ends_with(ext))
         {
             out.push(json!({
                 "name": name,
@@ -269,14 +276,19 @@ pub fn list_files(dir: &Path, extensions: &[&str]) -> Vec<Value> {
 /// Proxy DLL names UE4SS / PalDefender-style mods hijack; psp's native-mod
 /// sync turns these into `WINEDLLOVERRIDES` entries.
 pub const PROXY_DLLS: &[&str] = &[
-    "d3d9", "d3d11", "dinput8", "dxgi", "winhttp", "version", "winmm", "xinput1_3",
+    "d3d9",
+    "d3d11",
+    "dinput8",
+    "dxgi",
+    "winhttp",
+    "version",
+    "winmm",
+    "xinput1_3",
 ];
 
 pub fn is_proxy_dll(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    PROXY_DLLS
-        .iter()
-        .any(|p| lower == format!("{p}.dll"))
+    PROXY_DLLS.iter().any(|p| lower == format!("{p}.dll"))
 }
 
 /// Whether the UE4SS runtime itself is present in `win64_dir` (the image's
@@ -304,8 +316,19 @@ pub enum ModKind {
 /// native mod; `scripts/` or a single top folder means a script mod.
 pub fn classify_zip(names: &[String], stem: &str) -> ModKind {
     let clean: Vec<&str> = names.iter().map(|n| n.trim_start_matches("./")).collect();
-    if clean.iter().any(|n| n.to_ascii_lowercase().ends_with(".pak")) {
+    if clean
+        .iter()
+        .any(|n| n.to_ascii_lowercase().ends_with(".pak"))
+    {
         return ModKind::Logic;
+    }
+    // DLLs at the zip root are native/proxy mods (PalDefender style); a
+    // script or C++ mod always ships its DLLs INSIDE its mod folder.
+    if clean
+        .iter()
+        .any(|n| !n.contains('/') && n.to_ascii_lowercase().ends_with(".dll"))
+    {
+        return ModKind::Native;
     }
     let root_dlls = clean
         .iter()
@@ -317,12 +340,18 @@ pub fn classify_zip(names: &[String], stem: &str) -> ModKind {
     });
     let mut top_folders: Vec<&str> = clean
         .iter()
+        .filter(|n| n.contains('/'))
         .filter_map(|n| n.split('/').next())
         .filter(|f| !f.is_empty())
         .collect();
     top_folders.sort();
     top_folders.dedup();
-    if has_scripts || (top_folders.len() == 1 && !top_folders[0].to_ascii_lowercase().ends_with(".dll")) {
+    let looks_like_mod_folder = top_folders.len() == 1
+        && !matches!(
+            top_folders[0].to_ascii_lowercase().as_str(),
+            "scripts" | "shared" | "paks" | "logicmods"
+        );
+    if has_scripts || looks_like_mod_folder {
         ModKind::Script
     } else if root_dlls > 0 {
         ModKind::Native
@@ -362,7 +391,10 @@ fn extract_zip<R: std::io::Read + std::io::Seek>(
             std::fs::create_dir_all(&target)?;
             continue;
         }
-        if file.unix_mode().is_some_and(|mode| mode & 0o170000 == 0o120000) {
+        if file
+            .unix_mode()
+            .is_some_and(|mode| mode & 0o170000 == 0o120000)
+        {
             anyhow::bail!("archive contains a symlink: {display_name}");
         }
         anyhow::ensure!(
@@ -396,10 +428,7 @@ pub fn install_archive(
         .trim()
         .to_owned();
     anyhow::ensure!(
-        !stem.is_empty()
-            && !stem.contains(['/', '\\', '\0'])
-            && stem != "."
-            && stem != "..",
+        !stem.is_empty() && !stem.contains(['/', '\\', '\0']) && stem != "." && stem != "..",
         "invalid archive name"
     );
     const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
@@ -417,11 +446,21 @@ pub fn install_archive(
     let cursor = std::io::Cursor::new(bytes);
     let (dest, wrap) = match kind {
         ModKind::Script => {
-            let wrap = if names.iter().all(|n| !n.contains('/')) {
-                Some(stem.clone())
-            } else {
-                None
-            };
+            let top: std::collections::BTreeSet<&str> = names
+                .iter()
+                .map(|n| n.trim_start_matches("./"))
+                .filter_map(|n| n.split('/').next())
+                .collect();
+            let root_files = names
+                .iter()
+                .any(|n| !n.trim_start_matches("./").contains('/'));
+            let single_mod_folder = top.len() == 1
+                && !root_files
+                && !matches!(
+                    top.iter().next().map(|s| s.to_ascii_lowercase()).as_deref(),
+                    Some("scripts" | "shared")
+                );
+            let wrap = (!single_mod_folder).then(|| stem.clone());
             (mods_dir.to_path_buf(), wrap)
         }
         ModKind::Logic => (logicmods_dir.to_path_buf(), None),
@@ -430,8 +469,7 @@ pub fn install_archive(
     };
     tokio::task::block_in_place(|| {
         std::fs::create_dir_all(&dest)?;
-        let (files, bytes) = extract_zip(cursor, &dest, MAX_ARCHIVE, wrap.as_deref())
-            .map_err(anyhow::Error::from)?;
+        let (files, bytes) = extract_zip(cursor, &dest, MAX_ARCHIVE, wrap.as_deref())?;
         Ok(json!({
             "kind": match kind { ModKind::Script => "script", ModKind::Logic => "logic", ModKind::Native => "native", _ => "unknown" },
             "destination": dest.display().to_string(),
@@ -469,10 +507,7 @@ mod tests {
 
     #[test]
     fn render_round_trips() {
-        let entries = vec![
-            ("A".to_string(), true),
-            ("B".to_string(), false),
-        ];
+        let entries = vec![("ModA".to_string(), true), ("ModB".to_string(), false)];
         let text = render_mods_txt(&entries, &["; hello".to_string()]);
         let parsed = parse_mods_txt(&text);
         assert_eq!(parsed, entries);
@@ -491,9 +526,17 @@ mod tests {
         set_enabled(mods, "ActorDumperMod", true).await.unwrap();
         let parsed = read_mods_txt(mods);
         let names: Vec<_> = parsed.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["CheatManagerEnablerMod", "ActorDumperMod", "Keybinds"]);
-        set_enabled(mods, "CheatManagerEnablerMod", false).await.unwrap();
-        assert_eq!(read_mods_txt(mods)[0], ("CheatManagerEnablerMod".to_string(), false));
+        assert_eq!(
+            names,
+            ["CheatManagerEnablerMod", "ActorDumperMod", "Keybinds"]
+        );
+        set_enabled(mods, "CheatManagerEnablerMod", false)
+            .await
+            .unwrap();
+        assert_eq!(
+            read_mods_txt(mods)[0],
+            ("CheatManagerEnablerMod".to_string(), false)
+        );
         set_enabled(mods, "Keybinds", false).await.unwrap();
         assert_eq!(read_mods_txt(mods)[2], ("Keybinds".to_string(), false));
         // Bad names are refused.
@@ -543,7 +586,10 @@ mod tests {
         assert_eq!(classify_zip(&flat_script, "Other"), ModKind::Script);
         let logic = vec!["CoolMod.pak".to_string()];
         assert_eq!(classify_zip(&logic, "CoolMod"), ModKind::Logic);
-        let native = vec!["PalDefender.dll".to_string(), "Config/PalDefender/Config.json".to_string()];
+        let native = vec![
+            "PalDefender.dll".to_string(),
+            "Config/PalDefender/Config.json".to_string(),
+        ];
         assert_eq!(classify_zip(&native, "PalDefender"), ModKind::Native);
         let nothing = vec!["readme.txt".to_string()];
         assert!(matches!(classify_zip(&nothing, "x"), ModKind::Unknown(_)));

@@ -45,17 +45,14 @@ pub async fn spawn(
     let boot = std::time::Instant::now();
     config.ensure_dirs().await?;
     tracing::info!(
-        portable = config.portable,
-        data_mode = %config.data_mode,
         config_source = %config.config_source,
         host = %config.host,
         port = config.port,
-        bedrock_dir = %config.server_dir.display(),
         data_dir = %config.data_dir.display(),
         logs_dir = %config.logs_dir.display(),
-        backups_dir = %config.backups_dir.display(),
         cache_dir = %config.cache_dir.display(),
-        broadcaster_dir = %config.broadcaster_dir.display(),
+        docker_image = %config.docker_image,
+        psp_dir = %config.psp_dir.display(),
         "configuration loaded"
     );
     let state = crate::api::AppState::new(config, shutdown.clone()).await?;
@@ -119,10 +116,7 @@ pub async fn run_standalone(cli: Cli) -> anyhow::Result<()> {
     let _guard = init_tracing(&config);
     let shutdown = CancellationToken::new();
     let (_state, address, server) = spawn(config, shutdown).await?;
-    tracing::info!(
-        "Open the panel at http://localhost:{} (or use --desktop for a window)",
-        address.port()
-    );
+    tracing::info!("Open the panel at http://localhost:{}", address.port());
     server.await?;
     Ok(())
 }

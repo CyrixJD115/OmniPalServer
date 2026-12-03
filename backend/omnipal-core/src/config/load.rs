@@ -182,7 +182,10 @@ mod tests {
         assert_eq!(config.data_dir, dir.path().join("root"));
         assert_eq!(config.logs_dir, dir.path().join("root/logs"));
         assert_eq!(config.cache_dir, dir.path().join("root/cache"));
-        assert_eq!(config.docker_image, super::super::model::DEFAULT_DOCKER_IMAGE);
+        assert_eq!(
+            config.docker_image,
+            super::super::model::DEFAULT_DOCKER_IMAGE
+        );
         assert_eq!(config.psp_dir, PathBuf::from("/opt/psp-palworld-server"));
         assert!(!config.docker_allow_host_mounts);
         assert!(!config.backup_hooks_enabled);
@@ -192,7 +195,10 @@ mod tests {
     fn discovered_config_in_the_data_root_applies() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
-        write(&root.join("config.toml"), "port = 18001\ndocker_image = \"omnipal-palworld:test\"\n");
+        write(
+            &root.join("config.toml"),
+            "port = 18001\ndocker_image = \"omnipal-palworld:test\"\n",
+        );
         let mut c = cli();
         c.data_dir = Some(root.clone());
         let config = isolated(&c).unwrap();
@@ -226,7 +232,10 @@ mod tests {
     fn unknown_config_key_rejected() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("root");
-        write(&root.join("config.toml"), "port = 18111\nnonsense_key = 1\n");
+        write(
+            &root.join("config.toml"),
+            "port = 18111\nnonsense_key = 1\n",
+        );
         let mut c = cli();
         c.data_dir = Some(root);
         assert!(isolated(&c).is_err());
@@ -239,7 +248,10 @@ mod tests {
         write(&root.join("config.toml"), "data_dir = \"/elsewhere\"\n");
         let mut c = cli();
         c.data_dir = Some(root.clone());
-        let err = isolated(&c).err().map(|e| e.to_string()).unwrap_or_default();
+        let err = isolated(&c)
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
         assert!(!err.is_empty(), "data_dir must be rejected in config files");
     }
 

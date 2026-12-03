@@ -29,6 +29,14 @@ pub struct SaveWorld {
     pub modified: f64,
 }
 
+/// World ids are the server-minted folder names: 32 hex chars, or the
+/// dashed GUID form used by older/co-op saves.
+fn looks_like_world(id: &str) -> bool {
+    let hex = id.chars().all(|c| c.is_ascii_hexdigit());
+    let dashed = id.len() == 36 && id.chars().filter(|c| *c == '-').count() == 4;
+    (id.len() == 32 && hex) || dashed
+}
+
 /// Every world under `SaveGames/`, sorted by modification time (newest
 /// first).
 pub fn list_worlds(save_games_dir: &Path) -> Vec<SaveWorld> {
@@ -101,37 +109,41 @@ pub fn list_worlds(save_games_dir: &Path) -> Vec<SaveWorld> {
     out
 }
 
-/// World ids are the server-minted folder names: 32 hex chars, or the
-/// dashed GUID form used by older/co-op saves.
-fn looks_like_world(id: &str) -> bool {
-    let hex = id.chars().all(|c| c.is_ascii_hexdigit());
-    let dashed = id.len() == 36 && id.chars().filter(|c| *c == '-').count() == 4;
-    id.len() == 32 && hex || dashed
-}
-
 /// Best-effort world name from `LevelMeta.sav`: zlib (`PlZ`) payloads only —
 /// Oodle (`PlM`) blobs are left unparsed rather than half-read.
+///
+/// GVAS serialises a `StrProperty` as `name\0 StrProperty\0 size:u64 pad:u8
+/// len:u32 bytes`; the world meta's `WorldName` is the only such field, so
+/// the marker is searched directly instead of parsing the whole tree.
 fn world_name_from_level_meta(bytes: &[u8]) -> Option<String> {
     if bytes.len() < 16 || &bytes[0..3] != b"PlZ" {
         return None;
     }
     let mut decoder = flate2::read::ZlibDecoder::new(&bytes[12..]);
-    let mut text = Vec::new();
-    std::io::Read::read_to_end(&mut decoder, &mut text).ok()?;
-    let text = String::from_utf8(text).ok()?;
-    // GVAS property: "SaveData\0…WorldName\0SaveData.WorldName\0…<len><str>"
-    let marker = "WorldName\0";
-    let idx = text.find(marker)?;
-    let after = &text[idx + marker.len()..];
-    let rest = after.strip_prefix("SaveData.WorldName\0")?;
-    if rest.len() < 8 {
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut decoder, &mut data).ok()?;
+    let marker = b"WorldName\0StrProperty\0";
+    let idx = find(&data, marker)?;
+    let after = &data[idx + marker.len()..];
+    if after.len() < 8 + 1 + 4 {
         return None;
     }
-    let bytes_after = rest.as_bytes();
-    let len = u64::from_le_bytes(bytes_after[4..12].try_into().ok()?) as usize;
-    let candidate = rest.get(12..12 + len)?.trim_end_matches('\0');
-    let clean: String = candidate.chars().filter(|c| !c.is_control()).collect();
+    // size:u64 (ignored), pad:u8, len:u32
+    let len = u32::from_le_bytes(after[9..13].try_into().ok()?) as usize;
+    if len == 0 || len > 4096 || 13 + len > after.len() {
+        return None;
+    }
+    let raw = &after[13..13 + len];
+    let text = std::str::from_utf8(raw).ok()?.trim_end_matches('\0');
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
     (!clean.is_empty()).then_some(clean)
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
 }
 
 /// The world the server loads, from
@@ -147,12 +159,12 @@ pub fn active_world(server_dir: &Path) -> Option<String> {
     )
     .ok()?;
     for line in text.lines() {
-        if let Some((k, v)) = line.split_once('=') {
-            if k.trim().eq_ignore_ascii_case("DedicatedServerName") {
-                let v = v.trim();
-                if !v.is_empty() {
-                    return Some(v.to_owned());
-                }
+        if let Some((k, v)) = line.split_once('=')
+            && k.trim().eq_ignore_ascii_case("DedicatedServerName")
+        {
+            let v = v.trim();
+            if !v.is_empty() {
+                return Some(v.to_owned());
             }
         }
     }
@@ -177,7 +189,7 @@ mod tests {
     #[test]
     fn world_id_shapes() {
         assert!(looks_like_world("3F8B9C2D1E4A5B6C7D8E9F0A1B2C3D4E"));
-        assert!(!looks_like_world("3F8B9C2D1E4A5B6C7D8E9F0A1B2C3D4")); // 31
+        assert!(!looks_like_world("3F8B9C2D1E4A5B6C7D8E9F0A1B2C3D")); // 31
         assert!(looks_like_world("12345678-1234-1234-1234-123456789012"));
         assert!(!looks_like_world("backup"));
         assert!(!looks_like_world("not-a-world"));
@@ -191,11 +203,18 @@ mod tests {
         std::fs::create_dir_all(world.join("Players")).unwrap();
         std::fs::write(world.join("Level.sav"), b"PlM-not-parsed").unwrap();
         std::fs::write(world.join("WorldOption.sav"), b"x").unwrap();
-        std::fs::write(world.join("Players/AABBCCDD111122223333444455556677.sav"), b"x").unwrap();
-        std::fs::write(world.join("Players/AABBCCDD111122223333444455556677_dps.sav"), b"x").unwrap();
+        std::fs::write(
+            world.join("Players/AABBCCDD111122223333444455556677.sav"),
+            b"x",
+        )
+        .unwrap();
+        std::fs::write(
+            world.join("Players/AABBCCDD111122223333444455556677_dps.sav"),
+            b"x",
+        )
+        .unwrap();
         std::fs::create_dir_all(world.join("backup")).unwrap();
         std::fs::write(world.join("backup/old.sav"), b"xy").unwrap();
-        // A non-world folder must be ignored.
         std::fs::create_dir_all(save_games.join("random_folder")).unwrap();
         let worlds = list_worlds(&dir.path().join("SaveGames").join("missing"));
         assert!(worlds.is_empty());
@@ -229,15 +248,15 @@ mod tests {
 
     #[test]
     fn zlib_level_meta_yields_the_world_name() {
-        use flate2::write::ZlibEncoder;
         use flate2::Compression;
+        use flate2::write::ZlibEncoder;
         use std::io::Write;
-        // A minimal GVAS-ish blob: header + "SaveData\0SaveData.WorldName\0<len><name>"
-        let mut payload = b"GVAS\0SaveData\0".to_vec();
-        payload.extend_from_slice(b"SaveData.WorldName\0");
+        // GVAS StrProperty: name\0 StrProperty\0 size:u64 pad:u8 len:u32 bytes
         let name = b"Pal HQ";
-        payload.extend_from_slice(&[0, 0, 0, 0]); // unknown prefix len slot
-        payload.extend_from_slice(&(name.len() as u64 + 1).to_le_bytes());
+        let mut payload = b"GVAS\0SaveData\0WorldName\0StrProperty\0".to_vec();
+        payload.extend_from_slice(&(4 + name.len() as u64 + 1).to_le_bytes());
+        payload.push(0);
+        payload.extend_from_slice(&(name.len() as u32 + 1).to_le_bytes());
         payload.extend_from_slice(name);
         payload.push(0);
         let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
@@ -247,11 +266,7 @@ mod tests {
         blob.push(0x31);
         blob.extend_from_slice(&[0u8; 8]);
         blob.extend_from_slice(&compressed);
-        assert_eq!(
-            world_name_from_level_meta(&blob).as_deref(),
-            Some("Pal HQ")
-        );
-        // Oodle magic is left alone.
+        assert_eq!(world_name_from_level_meta(&blob).as_deref(), Some("Pal HQ"));
         let mut oodle = b"PlM".to_vec();
         oodle.extend_from_slice(&[0u8; 16]);
         assert_eq!(world_name_from_level_meta(&oodle), None);

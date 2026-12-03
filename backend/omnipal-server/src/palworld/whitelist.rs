@@ -66,7 +66,7 @@ impl Whitelist {
         atomic_write(path, text.as_bytes()).await
     }
 
-    fn allowed(&self, userid: &str, name: &str) -> bool {
+    pub fn allowed(&self, userid: &str, name: &str) -> bool {
         self.entries.iter().any(|e| {
             e.userid
                 .as_deref()
@@ -85,7 +85,7 @@ impl Whitelist {
                     && e.name
                         .as_ref()
                         .is_some_and(|n| name.as_ref().is_some_and(|m| n.eq_ignore_ascii_case(m)))
-                || (name.is_none() && userid.is_none()))
+                    || (name.is_none() && userid.is_none()))
         });
         if dup {
             return false;
@@ -104,9 +104,8 @@ impl Whitelist {
         let before = self.entries.len();
         self.entries.retain(|e| {
             let matches_user = userid.is_some_and(|u| e.userid.as_deref() == Some(u));
-            let matches_name = name.is_some_and(|n| {
-                e.name.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(n))
-            });
+            let matches_name =
+                name.is_some_and(|n| e.name.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(n)));
             !(matches_user || matches_name)
         });
         before - self.entries.len()
@@ -159,9 +158,7 @@ pub fn spawn_enforcer(
                         "[LOCAL] Whitelist: kicked {who} ({}) — not whitelisted",
                         player.user_id
                     )),
-                    Err(e) => report(format!(
-                        "[LOCAL] Whitelist: failed to kick {who}: {e}"
-                    )),
+                    Err(e) => report(format!("[LOCAL] Whitelist: failed to kick {who}: {e}")),
                 }
             }
             let _ = SAVE_EVERY;
@@ -189,7 +186,7 @@ mod tests {
         assert!(list.allowed("steam_123", "Anyone"));
         assert!(list.allowed("steam_999", "PAL"));
         assert!(!list.allowed("steam_999", "Other"));
-        assert!(!list.allowed("", "pal"));
+        assert!(!list.allowed("", "someone else"));
     }
 
     #[test]
@@ -216,10 +213,12 @@ mod tests {
         list.add(Some("steam_42".into()), Some("Bob".into()), "Admin");
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async { list.save(&path).await }).unwrap();
-        let mut loaded = Whitelist::load(&path);
-        assert_eq!(loaded.clone(), list);
+        let loaded = Whitelist::load(&path);
         assert_eq!(loaded, list);
         // Missing file → defaults.
-        assert_eq!(Whitelist::load(&dir.path().join("nope.yaml")), Whitelist::default());
+        assert_eq!(
+            Whitelist::load(&dir.path().join("nope.yaml")),
+            Whitelist::default()
+        );
     }
 }

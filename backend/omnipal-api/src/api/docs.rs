@@ -31,7 +31,7 @@ const TEMPLATE: &str = r#"<!doctype html>
 <body>
 <h1>OmniPal Panel API</h1>
 <p>
-  REST API for instances, console, backups, addons, store, and broadcaster.
+  REST API for Palworld instances, console, world settings, mods, players, and backups.
   Authentication: <code>Authorization: Bearer &lt;token&gt;</code> from
   <code>POST __PREFIX__/auth/login</code>, or a personal API key from
   Settings &rarr; API keys sent as <code>X-API-User: &lt;username&gt;</code> +

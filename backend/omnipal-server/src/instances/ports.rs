@@ -32,9 +32,7 @@ pub async fn port_bindable(port: u16) -> bool {
     let v4 = tokio::net::UdpSocket::bind(addr).await.is_ok();
     // Windows/Mac only need the v4 probe; Linux dual-stack hosts get the v6
     // probe as a bonus check.
-    let v6 = tokio::net::UdpSocket::bind(("::", port).into())
-        .await
-        .is_ok();
+    let v6 = tokio::net::UdpSocket::bind(("[::]", port)).await.is_ok();
     v4 && v6
 }
 
@@ -60,20 +58,14 @@ pub async fn ensure_instance_port(paths: &InstancePaths, port: u16) {
     match tokio::fs::read_to_string(&path).await {
         Ok(text) => {
             let mut doc = crate::palworld::settings::WorldSettings::parse(&text);
-            let current = doc
-                .get("PublicPort")
-                .and_then(|v| v.parse::<u16>().ok());
+            let current = doc.get("PublicPort").and_then(|v| v.parse::<u16>().ok());
             if current != Some(port)
                 && doc.set_int("PublicPort", port as i64).is_ok()
+                && let Err(e) =
+                    omnipal_core::files::atomic_write_shared(&path, doc.to_ini_text().as_bytes())
+                        .await
             {
-                if let Err(e) = omnipal_core::files::atomic_write_shared(
-                    &path,
-                    doc.to_ini_text().as_bytes(),
-                )
-                .await
-                {
-                    tracing::warn!(%e, "re-pinning PublicPort failed");
-                }
+                tracing::warn!(%e, "re-pinning PublicPort failed");
             }
         }
         Err(e) => tracing::warn!(%e, path = %path.display(), "reading PalWorldSettings.ini failed"),
@@ -87,7 +79,10 @@ pub async fn legacy_port(config: &Config) -> u16 {
     let path = paths.palworld_settings_path();
     if let Ok(text) = tokio::fs::read_to_string(&path).await {
         let doc = crate::palworld::settings::WorldSettings::parse(&text);
-        if let Some(v) = doc.get("PublicPort").and_then(|v| v.trim().parse::<u16>().ok()) {
+        if let Some(v) = doc
+            .get("PublicPort")
+            .and_then(|v| v.trim().parse::<u16>().ok())
+        {
             return v;
         }
     }

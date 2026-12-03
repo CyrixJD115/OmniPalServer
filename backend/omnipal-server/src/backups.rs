@@ -1,15 +1,14 @@
-//! Minecraft Bedrock world backups: zip creation and restore, trash
-//! management, pre/post command hooks with console capture, and scheduled
-//! automatic runs.
+//! Palworld save backups: `tar.gz` archives of the instance's `Pal/Saved`
+//! tree (config + every world), with trash, verification, restore, pre/post
+//! hooks, and scheduled automatic runs — mirroring psp's own `backup.sh`
+//! (`tar … "Saved/"`, excluding the game's rolling `backup/` folders) but
+//! driven and retained by the panel.
 
 mod archive;
 mod hooks;
-mod live;
 mod schedule;
 mod service;
 mod settings;
-#[cfg(test)]
-mod tests;
 mod types;
 
 pub use service::Backups;
