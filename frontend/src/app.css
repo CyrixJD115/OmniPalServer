@@ -360,7 +360,7 @@
 }
 
 /* ============================================================================
-   Components — the Minecraft layer
+   Components — the OmniPal layer
    ========================================================================= */
 
 @layer components {
@@ -404,7 +404,6 @@
       0 4px 10px rgb(0 0 0 / 0.35);
   }
   .btn:hover:not(:disabled) { filter: brightness(1.1); }
-  /* Minecraft highlights a hovered button with a bright outline. */
   .btn-primary:hover:not(:disabled),
   .btn-secondary:hover:not(:disabled),
   .btn-danger:hover:not(:disabled),

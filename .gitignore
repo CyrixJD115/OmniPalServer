@@ -6,7 +6,6 @@ venv/
 node_modules/
 .env
 *.log
-bedrock_server/
 backend/backups/
 backend/ini/
 backend/data/

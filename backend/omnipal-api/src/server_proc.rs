@@ -113,6 +113,10 @@ pub async fn spawn(
 #[tokio::main]
 pub async fn run_standalone(cli: Cli) -> anyhow::Result<()> {
     let config = Config::load(cli)?;
+    // The log file appender creates <logs_dir>/omnipal.log at init, so the
+    // directories must exist before tracing — on a fresh data root they do
+    // not, and the appender panics the process instead of degrading.
+    config.ensure_dirs().await?;
     let _guard = init_tracing(&config);
     let shutdown = CancellationToken::new();
     let (_state, address, server) = spawn(config, shutdown).await?;

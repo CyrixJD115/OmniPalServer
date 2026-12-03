@@ -103,8 +103,7 @@ export default {
         terminal: ['"JetBrains Mono"', 'monospace'],
       },
       boxShadow: {
-        // Classic hard "block" shadows (Minecraft-style). Color comes from a
-        // token so light mode can soften them.
+        // Soft offset shadows. Color comes from a token so light mode can soften them.
         block: '3px 3px 0 0 var(--shadow-block)',
         'block-sm': '2px 2px 0 0 var(--shadow-block)',
         'block-lg': '5px 5px 0 0 var(--shadow-block)',
