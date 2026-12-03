@@ -227,7 +227,7 @@
   <div class="flex items-center justify-between gap-4">
     <div>
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Instances</h1>
-      <div class="pixel-divider mt-2 w-32"></div>
+      <div class="accent-divider mt-2 w-32"></div>
     </div>
     <div class="flex gap-2">
       <button onclick={() => { void refreshInstances(); void loadHost(); }} class="btn-secondary text-xs flex items-center gap-1.5">

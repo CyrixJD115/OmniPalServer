@@ -138,7 +138,7 @@
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Backups</h1>
-      <div class="pixel-divider mt-2 w-32"></div>
+      <div class="accent-divider mt-2 w-32"></div>
     </div>
     {#if $backupRunning}
       <span class="flex items-center gap-1.5 text-pal-300 text-xs uppercase tracking-wider"><span class="w-2 h-2 rounded-full bg-pal-500 animate-pulse"></span> Backup running</span>

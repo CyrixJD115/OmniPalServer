@@ -34,13 +34,9 @@
   --deep-900: 10 18 36;
   --deep-950: 6 12 24;
 
-  /* -- emphasis text / scrim / shadow / bevels -------------------------- */
+  /* -- emphasis text / scrim -------------------------------------------- */
   --color-strong: 245 248 252;
   --color-overlay: 3 8 16;
-  --shadow-block: rgb(0 0 0 / 0.55);
-  --edge-top: rgb(255 255 255 / 0.32);
-  --edge-bottom: rgb(0 0 0 / 0.45);
-  --pal-text-shadow: rgb(0 0 0 / 0.55);
   --grid-line: 45 74 106;
   --grid-alpha: 0.16;
   --glow-alpha: 0.05;
@@ -137,10 +133,6 @@
 
   --color-strong: 19 28 46;
   --color-overlay: 15 23 42;
-  --shadow-block: rgb(51 65 85 / 0.3);
-  --edge-top: rgb(255 255 255 / 0.85);
-  --edge-bottom: rgb(15 23 42 / 0.28);
-  --pal-text-shadow: rgb(30 41 59 / 0.16);
   --grid-line: 100 116 139;
   --grid-alpha: 0.14;
   --glow-alpha: 0.04;
@@ -375,7 +367,7 @@
   }
 
   .card {
-    @apply rounded-md p-5;
+    @apply rounded-lg p-5;
     background: rgb(var(--deep-800) / 0.88);
     border: 1px solid rgb(var(--deep-600) / 0.55);
     box-shadow:
@@ -388,64 +380,79 @@
     @apply mb-3 flex items-center gap-2 border-b-2 pb-2 text-sm font-bold uppercase tracking-wider;
     color: rgb(var(--color-strong));
     border-color: rgb(var(--deep-600) / 0.4);
-    border-color: rgb(var(--deep-600) / 0.4);
   }
 
-  /* Buttons: Bedrock-style bevel (light top edge, dark bottom edge) plus the
-     hard block shadow; pressing sinks the button into the panel. */
+  /* Buttons: soft Palworld HUD style — a gentle top sheen and a colored
+     elevation glow instead of bevels and hard block shadows; hover lifts,
+     press softens. */
   .btn {
     @apply relative overflow-hidden px-5 py-2.5 font-body text-sm font-semibold uppercase tracking-wider transition-all duration-150
            disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none;
     color: #16192b;
-    border-radius: 6px;
+    border-radius: 8px;
     box-shadow:
-      inset 0 2px 0 rgb(255 255 255 / 0.35),
-      0 2px 0 0 var(--shadow-block),
-      0 4px 10px rgb(0 0 0 / 0.35);
+      inset 0 1px 0 rgb(255 255 255 / 0.25),
+      0 3px 8px rgb(0 0 0 / 0.35);
   }
-  .btn:hover:not(:disabled) { filter: brightness(1.1); }
-  .btn-primary:hover:not(:disabled),
-  .btn-secondary:hover:not(:disabled),
-  .btn-danger:hover:not(:disabled),
-  .btn-success:hover:not(:disabled) {
-    border-color: rgb(255 255 255 / 0.7);
-  }
+  .btn:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
   .btn:active:not(:disabled) {
-    transform: translate(2px, 2px);
+    transform: translateY(0);
+    filter: brightness(0.97);
     box-shadow:
-      inset 0 1px 0 var(--edge-top),
-      inset 0 -1px 0 var(--edge-bottom),
-      1px 1px 0 0 var(--shadow-block);
+      inset 0 1px 0 rgb(255 255 255 / 0.15),
+      0 1px 3px rgb(0 0 0 / 0.3);
   }
 
   .btn-primary {
     @apply btn;
-    background: rgb(var(--pal-600));
-    border: 2px solid rgb(var(--pal-700) / 0.6);
+    background: linear-gradient(180deg, rgb(var(--pal-400)), rgb(var(--pal-600)));
+    border: 1px solid rgb(var(--pal-700) / 0.55);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.35),
+      0 4px 16px rgb(var(--pal-500) / 0.3),
+      0 2px 6px rgb(0 0 0 / 0.35);
   }
-  .btn-primary:hover:not(:disabled) { background: rgb(var(--pal-500)); }
+  .btn-primary:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgb(var(--pal-300)), rgb(var(--pal-500)));
+  }
 
   .btn-secondary {
     @apply btn;
-    background: rgb(var(--deep-700));
+    background: linear-gradient(180deg, rgb(var(--deep-600)), rgb(var(--deep-700)));
     color: rgb(var(--deep-100));
-    border: 2px solid rgb(var(--deep-500) / 0.5);
+    border: 1px solid rgb(var(--deep-500) / 0.5);
   }
-  .btn-secondary:hover:not(:disabled) { background: rgb(var(--deep-600)); filter: none; }
+  .btn-secondary:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgb(var(--deep-500)), rgb(var(--deep-600)));
+    border-color: rgb(var(--pal-500) / 0.45);
+    filter: none;
+  }
 
   .btn-danger {
     @apply btn;
-    background: rgb(var(--c-red-600));
-    border: 2px solid rgb(var(--c-red-700) / 0.6);
+    background: linear-gradient(180deg, rgb(var(--c-red-500)), rgb(var(--c-red-600)));
+    border: 1px solid rgb(var(--c-red-700) / 0.6);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.22),
+      0 4px 16px rgb(var(--c-red-500) / 0.25),
+      0 2px 6px rgb(0 0 0 / 0.35);
   }
-  .btn-danger:hover:not(:disabled) { background: rgb(var(--c-red-500)); }
+  .btn-danger:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgb(var(--c-red-400)), rgb(var(--c-red-500)));
+  }
 
   .btn-success {
     @apply btn;
-    background: rgb(var(--c-teal-600));
-    border: 2px solid rgb(var(--c-teal-700) / 0.6);
+    background: linear-gradient(180deg, rgb(var(--c-teal-500)), rgb(var(--c-teal-600)));
+    border: 1px solid rgb(var(--c-teal-700) / 0.6);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.22),
+      0 4px 16px rgb(var(--c-teal-500) / 0.25),
+      0 2px 6px rgb(0 0 0 / 0.35);
   }
-  .btn-success:hover:not(:disabled) { background: rgb(var(--c-teal-500)); }
+  .btn-success:hover:not(:disabled) {
+    background: linear-gradient(180deg, rgb(var(--c-teal-400)), rgb(var(--c-teal-500)));
+  }
 
   .btn-ghost {
     @apply btn;
@@ -474,14 +481,14 @@
     outline: none;
     border-color: rgb(var(--pal-500));
     box-shadow:
-      inset 2px 2px 0 rgb(0 0 0 / 0.18),
-      0 0 0 2px rgb(var(--pal-500) / 0.25);
+      0 0 0 2px rgb(var(--pal-500) / 0.25),
+      0 0 12px rgb(var(--pal-500) / 0.12);
   }
   .input:disabled { opacity: 0.5; cursor: not-allowed; }
   select.input option { background: rgb(var(--deep-900)); color: rgb(var(--deep-50)); }
 
   .badge {
-    @apply inline-flex items-center rounded-sm px-2.5 py-1 text-xs font-semibold uppercase tracking-wider;
+    @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold uppercase tracking-wider;
     font-family: 'Montserrat', system-ui, sans-serif;
   }
 
@@ -511,55 +518,54 @@
   }
 
   .pal-border {
-    border: 2px solid rgb(var(--deep-500));
-    box-shadow:
-      inset 2px 2px 0 rgb(255 255 255 / 0.04),
-      inset -1px -1px 0 rgb(0 0 0 / 0.25);
+    border: 1px solid rgb(var(--deep-500) / 0.8);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
   }
 
-  /* Sunken slot: the recessed square every item sits in. */
+  /* Recessed well: panels, meters and grouped controls sit in this. */
   .pal-slot {
-    @apply rounded-sm;
+    @apply rounded-md;
     background: rgb(var(--deep-950) / 0.55);
-    border: 2px solid rgb(var(--deep-600) / 0.6);
-    box-shadow:
-      inset 2px 2px 0 rgb(0 0 0 / 0.35),
-      inset -2px -2px 0 rgb(255 255 255 / 0.05);
+    border: 1px solid rgb(var(--deep-600) / 0.5);
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.3);
   }
 
   /* Toast frame. */
   .pal-toast {
-    @apply rounded-md;
-    border-top: 2px solid rgb(255 255 255 / 0.12);
-    border-right: 2px solid rgb(0 0 0 / 0.35);
-    border-bottom: 2px solid rgb(0 0 0 / 0.45);
+    @apply rounded-lg;
+    border: 1px solid rgb(var(--deep-500) / 0.5);
     box-shadow:
-      inset 1px 1px 0 rgb(255 255 255 / 0.08),
-      3px 3px 0 0 var(--shadow-block);
-    text-shadow: 1px 1px 0 rgb(0 0 0 / 0.35);
+      0 8px 24px rgb(0 0 0 / 0.45),
+      inset 0 1px 0 rgb(255 255 255 / 0.06);
   }
 
-  /* Experience-bar progress: segmented green fill on a dark trough. */
+  /* Progress: sleek accent-gradient bar with a soft glow (theme-following,
+     no Minecraft XP segments). */
   .pal-progress {
-    height: 8px;
+    height: 6px;
     background: rgb(var(--deep-950));
-    border: 2px solid rgb(0 0 0 / 0.5);
+    border: 1px solid rgb(var(--deep-600) / 0.5);
+    border-radius: 999px;
     overflow: hidden;
   }
   .pal-progress > span {
     display: block;
     height: 100%;
-    background:
-      repeating-linear-gradient(90deg, transparent 0 9px, rgb(0 0 0 / 0.35) 9px 10px),
-      linear-gradient(rgb(128 255 32), rgb(75 170 10));
-    transition: width 300ms steps(12);
+    background: linear-gradient(90deg, rgb(var(--pal-600)), rgb(var(--pal-400)));
+    box-shadow: 0 0 8px rgb(var(--pal-400) / 0.4);
+    transition: width 300ms ease;
   }
 
   /* Accent rule under page titles. */
-  .pixel-divider {
+  .accent-divider {
     height: 2px;
     background: linear-gradient(90deg, rgb(var(--pal-500) / 0.9), transparent);
     border-radius: 1px;
+  }
+
+  /* Brand gem: the Omnipal mark glows in the active accent color. */
+  .brand-gem {
+    filter: drop-shadow(0 0 22px rgb(var(--pal-500) / 0.35));
   }
 
   /* Dark scrim shared by every modal/popover backdrop. */
@@ -570,10 +576,10 @@
 
   .terminal-surface {
     background: rgb(var(--term-bg));
+    border: 1px solid rgb(var(--deep-600) / 0.6);
     box-shadow:
-      inset 2px 2px 0 rgb(0 0 0 / 0.45),
-      inset -1px -1px 0 rgb(255 255 255 / 0.03),
-      4px 4px 0 0 var(--shadow-block);
+      inset 0 2px 8px rgb(0 0 0 / 0.5),
+      0 6px 18px rgb(0 0 0 / 0.35);
   }
 
   .terminal-line-error { color: rgb(var(--term-error)); border-left: 2px solid rgb(var(--term-error) / 0.25); padding-left: 0.5rem; }
@@ -587,7 +593,7 @@
 .status-dot {
   width: 8px;
   height: 8px;
-  border-radius: 0;
+  border-radius: 999px;
   display: inline-block;
 }
 

@@ -40,7 +40,7 @@
 <div class="space-y-4">
   <div>
     <h1 class="page-title">Settings</h1>
-    <div class="pixel-divider mt-2 w-24"></div>
+    <div class="accent-divider mt-2 w-24"></div>
   </div>
 
   <div class="grid grid-cols-1 lg:grid-cols-[14rem_1fr] gap-4 items-start">

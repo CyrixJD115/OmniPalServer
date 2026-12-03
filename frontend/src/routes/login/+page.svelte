@@ -44,37 +44,41 @@
   }
 </script>
 
-<div class="min-h-screen bg-deep-950 flex items-center justify-center p-4"
-     style="background-image: radial-gradient(ellipse at 50% 30%, rgb(var(--pal-500) / 0.07) 0%, transparent 60%);">
-  <div class="card w-full max-w-sm p-8">
-    <div class="flex items-center gap-3 mb-6 pb-4 border-b-2 border-deep-600/40">
-      <img src="/favicon.svg" alt="" class="w-8 h-8" />
-      <div>
-        <h1 class="pal-heading text-strong font-bold text-sm uppercase tracking-widest">OmniPal</h1>
-        <p class="text-deep-400 text-xs uppercase tracking-wider">Control Panel</p>
-      </div>
+<div class="min-h-screen bg-deep-950 flex items-center justify-center p-4 relative overflow-hidden"
+     style="background-image:
+       radial-gradient(ellipse at 50% 12%, rgb(var(--pal-500) / 0.10) 0%, transparent 55%),
+       radial-gradient(ellipse at 50% 115%, rgb(var(--deep-500) / 0.30) 0%, transparent 60%);">
+  <div class="w-full max-w-sm relative">
+    <!-- Brand: the Omnipal gem over the wordmark. -->
+    <div class="flex flex-col items-center mb-7 text-center">
+      <img src="/gem.png" alt="" width={96} height={96}
+           class="brand-gem w-24 h-24 object-contain" />
+      <h1 class="pal-heading text-strong font-bold text-xl uppercase tracking-[0.35em] mt-4 [text-indent:0.35em]">OmniPal</h1>
+      <p class="text-deep-400 text-[11px] uppercase tracking-[0.28em] mt-1.5 [text-indent:0.28em]">Palworld Server Control</p>
     </div>
 
-    <p class="text-deep-300 text-xs uppercase tracking-wider mb-4">Sign In</p>
+    <div class="card p-8">
+      <p class="text-deep-300 text-xs uppercase tracking-wider mb-4">Sign In</p>
 
-    <form onsubmit={handleSubmit} class="space-y-3">
-      <input type="text" bind:value={username} placeholder="Username"
-             class="input w-full text-sm" autocomplete="username" />
-      <input type="password" bind:value={password} placeholder="Password"
-             class="input w-full text-sm" autocomplete="current-password" />
-      {#if error}
-        <p class="text-red-400 text-xs uppercase tracking-wider" role="alert">{error}</p>
-      {/if}
-      <button type="submit" disabled={loading} class="btn-primary w-full text-xs">
-        {loading ? 'Signing in...' : 'Sign In'}
-      </button>
-    </form>
+      <form onsubmit={handleSubmit} class="space-y-3">
+        <input type="text" bind:value={username} placeholder="Username"
+               class="input w-full text-sm" autocomplete="username" />
+        <input type="password" bind:value={password} placeholder="Password"
+               class="input w-full text-sm" autocomplete="current-password" />
+        {#if error}
+          <p class="text-red-400 text-xs uppercase tracking-wider" role="alert">{error}</p>
+        {/if}
+        <button type="submit" disabled={loading} class="btn-primary w-full text-xs">
+          {loading ? 'Signing in...' : 'Sign In'}
+        </button>
+      </form>
 
-    <div class="mt-5 pt-4 border-t border-deep-600/30">
-      <p class="text-[10px] text-deep-400 uppercase tracking-wider leading-relaxed">
-        First run? Sign in with the credentials printed in the server log at
-        first boot (default Admin / 123456) and change the password in Users.
-      </p>
+      <div class="mt-5 pt-4 border-t border-deep-600/30">
+        <p class="text-[10px] text-deep-400 uppercase tracking-wider leading-relaxed">
+          First run? Sign in with the credentials printed in the server log at
+          first boot (default Admin / 123456) and change the password in Users.
+        </p>
+      </div>
     </div>
   </div>
 </div>

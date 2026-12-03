@@ -95,7 +95,7 @@
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Mods</h1>
-      <div class="pixel-divider mt-2 w-32"></div>
+      <div class="accent-divider mt-2 w-32"></div>
       <p class="text-[11px] text-deep-400 mt-1">
         {ue4ss?.installed ? `UE4SS v${ue4ss.version}` : 'UE4SS not installed (installs on next start when enabled)'} · restart to apply changes
       </p>

@@ -66,7 +66,7 @@
   <div class="flex flex-wrap items-end justify-between gap-4">
     <div>
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Performance</h1>
-      <div class="pixel-divider mt-2 w-40"></div>
+      <div class="accent-divider mt-2 w-40"></div>
     </div>
     <div class="flex items-center gap-3">
       {#if $activeInstance}

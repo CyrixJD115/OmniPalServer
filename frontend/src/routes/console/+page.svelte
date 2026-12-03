@@ -102,7 +102,7 @@
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Console{#if $activeInstance && $activeInstance.id !== 'default'} <span class="text-deep-400 text-sm">· {$activeInstance.name}</span>{/if}</h1>
-      <div class="pixel-divider mt-2 w-32"></div>
+      <div class="accent-divider mt-2 w-32"></div>
     </div>
     <div class="flex flex-wrap items-center justify-end gap-3 text-xs">
       <span class="{$isServerRunning ? 'badge-running' : 'badge-stopped'} !text-[9px] !py-0.5 inline-flex items-center gap-1.5">

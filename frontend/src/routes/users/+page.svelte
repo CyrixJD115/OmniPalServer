@@ -31,7 +31,7 @@
 <div class="space-y-4">
   <div>
     <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Users &amp; Roles</h1>
-    <div class="pixel-divider mt-2 w-28"></div>
+    <div class="accent-divider mt-2 w-28"></div>
     <div class="flex gap-1 mt-3" role="tablist" aria-label="Users and roles">
       <button onclick={() => pick('users')} class={tabClass('users')} role="tab" aria-selected={tab === 'users'}>
         <UsersIcon size={13} /> Users

@@ -70,7 +70,7 @@
   <div class="flex items-center justify-between">
     <div>
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Audit Log</h1>
-      <div class="pixel-divider mt-2 w-28"></div>
+      <div class="accent-divider mt-2 w-28"></div>
     </div>
     <button onclick={() => load()} class="btn-ghost p-2" aria-label="Refresh" disabled={loading}><RotateCw size={14} /></button>
   </div>

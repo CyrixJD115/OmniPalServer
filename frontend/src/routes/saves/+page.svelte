@@ -43,7 +43,7 @@
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Saves</h1>
-      <div class="pixel-divider mt-2 w-32"></div>
+      <div class="accent-divider mt-2 w-32"></div>
       <p class="text-[11px] text-deep-400 mt-1">
         Pal/Saved/SaveGames · active world: {active ?? 'server default'}
       </p>

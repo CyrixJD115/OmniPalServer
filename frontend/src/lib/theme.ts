@@ -40,7 +40,7 @@ export const THEMES: ThemeMeta[] = [
   { id: 'blue', label: 'Blue', hint: 'Classic panel blue', swatch: ['#60a5fa', '#2563eb'] },
   { id: 'purple', label: 'Purple', hint: 'Pal sphere purple', swatch: ['#a78bfa', '#7c3aed'] },
   { id: 'emerald', label: 'Emerald', hint: 'Deep gemstone green', swatch: ['#34d399', '#059669'] },
-  { id: 'lime', label: 'Lime', hint: 'Grass-block green', swatch: ['#a3e635', '#65a30d'] },
+  { id: 'lime', label: 'Lime', hint: 'Pal meadow green', swatch: ['#a3e635', '#65a30d'] },
   { id: 'amber', label: 'Amber', hint: 'Camping-fire gold', swatch: ['#fbbf24', '#d97706'] },
   { id: 'orange', label: 'Orange', hint: 'Sunset orange', swatch: ['#fb923c', '#ea580c'] },
   { id: 'red', label: 'Red', hint: 'Raid-warning red', swatch: ['#f87171', '#dc2626'] },

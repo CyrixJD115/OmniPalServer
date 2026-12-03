@@ -166,7 +166,7 @@
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Players</h1>
-      <div class="pixel-divider mt-2 w-32"></div>
+      <div class="accent-divider mt-2 w-32"></div>
     </div>
     <button onclick={() => load()} class="btn-ghost p-2" title="Refresh"><RotateCw size={14} /></button>
   </div>

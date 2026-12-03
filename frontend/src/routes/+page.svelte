@@ -56,10 +56,10 @@
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest flex items-center gap-3">
         <!-- The Omnipal gem (assets/OmniPal_Network_Gem.png): the dashboard emblem. -->
         <img src="/gem.png" alt="" width={40} height={40}
-             class="w-10 h-10 object-contain drop-shadow-[0_2px_10px_rgba(0,0,0,0.6)]" />
+             class="brand-gem w-10 h-10 object-contain" />
         Dashboard
       </h1>
-      <div class="pixel-divider mt-2 w-48"></div>
+      <div class="accent-divider mt-2 w-48"></div>
     </div>
     {#if $userPermissions.includes('SERVER_MANAGE')}
       <div class="flex gap-2">
