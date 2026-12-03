@@ -1,0 +1,42 @@
+---
+services:
+  palworld:
+    build: .
+    restart: unless-stopped
+    container_name: psp-palworld-server
+    stop_grace_period: 30s
+    ports:
+      - 8211:8211/udp
+      - 27015:27015/udp
+      - 8212:8212/tcp  # REST API — DO NOT PORT FORWARD THIS
+    environment:
+      PUID: 1000
+      PGID: 1000
+      PORT: 8211
+      QUERY_PORT: 27015
+      PLAYERS: 16
+      SERVER_PASSWORD: "changeme"
+      MULTITHREADING: true
+      REST_API_ENABLED: true
+      REST_API_PORT: 8212
+      TZ: "UTC"
+      ADMIN_PASSWORD: "changemeAdmin"
+      COMMUNITY: false
+      SERVER_NAME: "PSP Palworld Server"
+      SERVER_DESCRIPTION: "Modded Palworld Server with UE4SS"
+      CROSSPLAY_PLATFORMS: "(Steam,Xbox,PS5,Mac)"
+      ENABLE_UE4SS: true
+      UE4SS_VERSION: "3.0.1"
+    volumes:
+      # Named volume for game files (required — bind mounts crash on Docker Desktop/WSL2)
+      - palworld-data:/palworld/
+      # Bind mounts for mod access via File Explorer
+      - ./mods:/palworld/Pal/Binaries/Win64/Mods/
+      - ./logicmods:/palworld/Pal/Content/Paks/LogicMods/
+      # Bind mount for native/proxy DLL mods (PalDefender, etc.) — synced into Win64 on boot
+      - ./nativemods:/palworld/nativemods/
+      # Bind mount for save data access
+      - ./saves:/palworld/Pal/Saved/
+
+volumes:
+  palworld-data:

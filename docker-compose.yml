@@ -1,51 +1,44 @@
+---
+# OmniPal: the panel is the only service. Game servers are psp-palworld-server
+# containers the panel itself creates (one per instance) through the host
+# Docker daemon, so the panel needs the Docker socket — that is the mount
+# below, and it is root-equivalent access: keep the panel off the public
+# internet and behind the login.
 services:
-  backend:
-    build:
-      context: .
-      target: endstone
-      args:
-        ENDSTONE_VERSION: ${ENDSTONE_VERSION:-0.11.16}
-    platform: linux/amd64
+  panel:
+    build: .
+    image: omnipal:latest
+    container_name: omnipal
     init: true
     restart: unless-stopped
-    stop_grace_period: 90s
+    stop_grace_period: 30s
     environment:
+      # JWT signing key; blank generates and persists one on first boot.
       SECRET_KEY: ${SECRET_KEY:-}
+      # Initial admin password (6+ chars); blank seeds the documented default
+      # and pins the listener to loopback until it is changed.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:17755}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:17754}
+      # File ownership of the game bind mounts must match the panel's uid —
+      # the panel passes its own uid/gid to every game container as PUID/PGID.
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      TZ: ${TZ:-UTC}
+      # Operator opt-in for extra per-instance Docker bind mounts.
+      DOCKER_ALLOW_HOST_MOUNTS: ${DOCKER_ALLOW_HOST_MOUNTS:-false}
+      # Operator opt-in for backup pre/post shell hooks.
+      BACKUP_HOOKS_ENABLED: ${BACKUP_HOOKS_ENABLED:-false}
     ports:
-      - "127.0.0.1:17754:17754"
-      - "19132:19132/udp"
-      - "19133:19133/udp"
+      # UI + API on one port (the release binary embeds the web UI).
+      - "17754:17754"
     volumes:
-      - bedrock:/data/bedrock
-      - backups:/data/backups
-      - panel-data:/data/panel
+      # The host Docker daemon: how the panel builds the psp-palworld-server
+      # image and creates/attaches game containers.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - panel-data:/data
       - panel-logs:/data/logs
-      - broadcaster:/data/broadcaster
-  frontend:
-    build:
-      context: .
-      dockerfile: frontend/Dockerfile
-    init: true
-    restart: unless-stopped
-    environment:
-      ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:17755}
-  gateway:
-    image: nginx:1.28-alpine
-    restart: unless-stopped
-    ports:
-      - "17755:17755"
-    volumes:
-      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
-    depends_on:
-      backend:
-        condition: service_healthy
-      frontend:
-        condition: service_started
+      - panel-cache:/data/cache
 volumes:
-  bedrock:
-  backups:
   panel-data:
   panel-logs:
-  broadcaster:
+  panel-cache:

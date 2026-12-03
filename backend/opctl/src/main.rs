@@ -2,13 +2,25 @@
 //! operations agents perform over plain HTTP, wrapped for humans. Reads the
 //! panel URL and bearer token from --url/--token or $OP_URL/$OP_TOKEN.
 //!
-//!     opctl login --username admin --password ...   # prints the token
+//!     opctl login -u admin -p ...            # prints the token
 //!     export OP_TOKEN=...
-//!     opctl instances list
-//!     opctl instances start default
-//!     opctl command default list
-//!     opctl broadcaster status
-//!     opctl routes                                  # discovery aid
+//!     opctl instances list                   # multi-instance registry
+//!     opctl status                           # default instance status
+//!     opctl start | stop | kill | restart | update
+//!     opctl players                          # online (game REST API)
+//!     opctl announce "Restart in 5 minutes"
+//!     opctl save | shutdown 60 "Bye"
+//!     opctl kick steam_7656… "Reason"
+//!     opctl whitelist on | off | add steam_… | remove steam_…
+//!     opctl settings get ServerName | settings set ServerName "My Server"
+//!     opctl mods                             # UE4SS / logic / native mods
+//!     opctl saves                            # save worlds + active world
+//!     opctl backup | backups list | backups restore <file>
+//!     opctl rest players                     # raw game REST API passthrough
+//!     opctl routes                           # discovery aid
+//!
+//! Designed to run inside the panel container too:
+//!     docker exec omnipal opctl status
 //!
 //! Add --json to print raw response JSON instead of the human formatting.
 use clap::{Parser, Subcommand};
@@ -22,8 +34,8 @@ const API_PREFIX: &str = "/api/v1";
     name = "opctl",
     bin_name = "opctl",
     version,
-    about = "Command-line client for the OmniPal panel API",
-    after_help = "Environment: OP_URL (default http://127.0.0.1:17754), OP_TOKEN (bearer token).\nDiscover the full API at GET /api/v1 (route list) and /openapi.json."
+    about = "Command-line client for the OmniPal panel API (Palworld)",
+    after_help = "Environment: OP_URL (default http://127.0.0.1:17754), OP_TOKEN (bearer token).\nInstance-scoped commands take -i/--instance (default: default).\nDiscover the full API at GET /api/v1 (route list) and /openapi.json."
 )]
 struct Cli {
     /// Panel base URL, without the /api/v1 prefix.
@@ -40,6 +52,9 @@ struct Cli {
     /// Print raw JSON responses instead of human formatting.
     #[arg(long, global = true)]
     json: bool,
+    /// Instance for runtime commands (status/start/players/settings/...).
+    #[arg(short = 'i', long, global = true, default_value = "default")]
+    instance: String,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -55,25 +70,194 @@ enum Cmd {
         #[arg(short = 'p', long)]
         password: String,
     },
-    /// Instance operations.
+    /// Instance registry operations.
     Instances {
         #[command(subcommand)]
         cmd: InstanceCmd,
     },
-    /// Send one console command and print the server's response lines.
-    Command {
-        /// Instance id.
-        #[arg(short, long, default_value = "default")]
-        instance: String,
-        /// The command (joined with spaces), e.g. `opctl command -i default list`.
+    /// Default-instance runtime operations (-i to scope another instance).
+    #[command(flatten)]
+    Runtime(RuntimeCmd),
+    /// Game REST API proxy (info, players, metrics, settings, announce,
+    /// save, shutdown, kick, ban, unban — as the game documents them).
+    Rest {
+        /// Game endpoint name, e.g. `info` or `metrics`.
+        api: String,
+        /// JSON body for POST endpoints, e.g. '{"message":"hi"}'.
+        #[arg(default_value = "")]
+        body: String,
+    },
+}
+
+/// The day-to-day runtime commands, all instance-scoped.
+#[derive(Subcommand, Clone)]
+enum RuntimeCmd {
+    /// Container status, build id, and REST health.
+    Status,
+    /// Start the game container.
+    Start,
+    /// Stop gracefully (REST save + shutdown countdown, then docker stop).
+    Stop,
+    /// Restart the container.
+    Restart,
+    /// Kill the container without a graceful stop.
+    Kill,
+    /// Restart through psp's UPDATE_ON_BOOT (SteamCMD validate first).
+    Update,
+    /// Announce an in-game message.
+    Announce {
+        /// The message (one line).
         #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
-        command: Vec<String>,
+        message: Vec<String>,
     },
-    /// Broadcaster operations.
-    Broadcaster {
+    /// Save the world.
+    Save,
+    /// Graceful shutdown with an in-game countdown.
+    Shutdown {
+        /// Countdown seconds.
+        #[arg(default_value = "60")]
+        seconds: u64,
+        /// Message broadcast during the countdown.
+        #[arg(default_value = "Server is shutting down.")]
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        message: Vec<String>,
+    },
+    /// Online players (game REST API).
+    Players,
+    /// Persistent player history, whitelist, and ban ledger.
+    Known,
+    /// Kick a player (userId or known name).
+    Kick {
+        target: String,
+        #[arg(default_value = "Kicked by an administrator")]
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        reason: Vec<String>,
+    },
+    /// Ban a player (game ban + panel ledger).
+    Ban {
+        target: String,
+        #[arg(default_value = "Banned by an administrator")]
+        #[arg(allow_hyphen_values = true, trailing_var_arg = true)]
+        reason: Vec<String>,
+    },
+    /// Unban a player by userId.
+    Unban { userid: String },
+    /// Whitelist operations (Palworld has no native whitelist; the panel
+    /// polls the game REST API and kicks players not on this list).
+    Whitelist {
         #[command(subcommand)]
-        cmd: BroadcasterCmd,
+        cmd: WhitelistCmd,
     },
+    /// PalWorldSettings.ini operations.
+    Settings {
+        #[command(subcommand)]
+        cmd: SettingsCmd,
+    },
+    /// Engine.ini tuning (tick rate, net speeds).
+    Engine {
+        #[command(subcommand)]
+        cmd: EngineCmd,
+    },
+    /// UE4SS / logic / native mod operations.
+    Mods {
+        #[command(subcommand)]
+        cmd: ModsCmd,
+    },
+    /// Save worlds and the active world.
+    Saves,
+    /// Backup operations.
+    Backups {
+        #[command(subcommand)]
+        cmd: BackupCmd,
+    },
+}
+
+#[derive(Subcommand, Clone)]
+enum WhitelistCmd {
+    /// Show the whitelist document.
+    Show,
+    /// Enable enforcement.
+    On,
+    /// Disable enforcement.
+    Off,
+    /// Add an entry (userId and/or name).
+    Add {
+        #[arg(long)]
+        userid: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Remove an entry (by userId or name).
+    Remove {
+        #[arg(long)]
+        userid: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+    },
+}
+
+#[derive(Subcommand, Clone)]
+enum SettingsCmd {
+    /// Show every world setting (typed, with defaults and warnings).
+    Show,
+    /// Show one setting's current value.
+    Get { key: String },
+    /// Set one setting (validated; applied at next container start).
+    Set { key: String, value: String },
+    /// Raw PalWorldSettings.ini text.
+    Raw,
+    /// Replace PalWorldSettings.ini from a file (`-` for stdin).
+    RawSet { file: String },
+}
+
+#[derive(Subcommand, Clone)]
+enum EngineCmd {
+    /// Show the Engine.ini keys (typed) and raw text.
+    Show,
+    /// Set one key: opctl engine set /script/engine.engine NetServerMaxTickRate 30
+    Set {
+        section: String,
+        key: String,
+        value: String,
+    },
+    /// Raw Engine.ini text.
+    Raw,
+}
+
+#[derive(Subcommand, Clone)]
+enum ModsCmd {
+    /// List UE4SS, logic (.pak), and native mods.
+    List,
+    /// Enable or disable a UE4SS mod.
+    Enable {
+        name: String,
+        #[arg(default_value_t = true)]
+        enabled: bool,
+    },
+    /// Remove a mod: opctl mods delete script MyMod | logic Big.pak | native PalDefender
+    Delete { kind: String, name: String },
+}
+
+#[derive(Subcommand, Clone)]
+enum BackupCmd {
+    /// List archives.
+    List,
+    /// Create a backup now.
+    Create {
+        #[arg(long, default_value = "manual")]
+        tag: String,
+    },
+    /// Restore an archive over Pal/Saved (stops the server).
+    Restore {
+        filename: String,
+        /// Start the server afterwards.
+        #[arg(long, default_value_t = true)]
+        start_after: bool,
+    },
+    /// Move an archive to trash.
+    Delete { filename: String },
+    /// Backup settings + scheduler status.
+    Settings,
 }
 
 #[derive(Subcommand)]
@@ -82,7 +266,7 @@ enum InstanceCmd {
     List,
     /// Show one instance's summary.
     Status { id: String },
-    /// Start an instance (auto-installs the backend when missing).
+    /// Start an instance.
     Start { id: String },
     /// Stop an instance gracefully.
     Stop { id: String },
@@ -90,12 +274,25 @@ enum InstanceCmd {
     Restart { id: String },
     /// Kill an instance without a graceful stop.
     Kill { id: String },
-}
-
-#[derive(Subcommand)]
-enum BroadcasterCmd {
-    /// Show the broadcaster integration status.
-    Status,
+    /// Create an instance (game port auto-picked with port 0).
+    Create {
+        name: String,
+        /// Game (UDP) port; 0 = auto.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Memory limit MiB.
+        #[arg(long)]
+        memory_mb: Option<u64>,
+        /// CPU limit.
+        #[arg(long)]
+        cpus: Option<f64>,
+    },
+    /// Delete an instance (?confirm=yes; --keep-data keeps files).
+    Delete {
+        id: String,
+        #[arg(long)]
+        keep_data: bool,
+    },
 }
 
 #[tokio::main]
@@ -160,20 +357,28 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 let Value::Array(instances) = list else {
                     anyhow::bail!("instances response was not an array");
                 };
-                let rows: Vec<[String; 6]> = instances
+                let rows: Vec<[String; 7]> = instances
                     .iter()
                     .map(|i| {
                         [
                             i["id"].as_str().unwrap_or_default().to_owned(),
                             i["name"].as_str().unwrap_or_default().to_owned(),
-                            i["backend"].as_str().unwrap_or_default().to_owned(),
                             i["status"].as_str().unwrap_or_default().to_owned(),
                             i["port"].as_u64().map_or(String::new(), |p| p.to_string()),
+                            i["query_port"]
+                                .as_u64()
+                                .map_or(String::new(), |p| p.to_string()),
+                            i["usage"]["players"]
+                                .as_u64()
+                                .map_or("-".into(), |p| p.to_string()),
                             i["owner"].as_str().unwrap_or_default().to_owned(),
                         ]
                     })
                     .collect();
-                print_table(&["ID", "NAME", "BACKEND", "STATUS", "PORT", "OWNER"], &rows);
+                print_table(
+                    &["ID", "NAME", "STATUS", "GAME", "QUERY", "PLAYERS", "OWNER"],
+                    &rows,
+                );
             }
             InstanceCmd::Status { id } => {
                 let body = client.get(&format!("/instances/{id}")).await?;
@@ -189,42 +394,528 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 instance_action(&client, &id, "restart", cli.json).await?
             }
             InstanceCmd::Kill { id } => instance_action(&client, &id, "kill", cli.json).await?,
-        },
-        Cmd::Command { instance, command } => {
-            let command = command.join(" ");
-            if command.trim().is_empty() {
-                anyhow::bail!("usage: opctl command -i <instance> <command...>");
-            }
-            let body = client
-                .post(
-                    &format!("/instances/{instance}/command"),
-                    json!({"command": command}),
-                )
-                .await?;
-            if cli.json {
-                println!("{}", serde_json::to_string_pretty(&body)?);
-                return Ok(());
-            }
-            match body["lines"].as_array() {
-                Some(lines) => {
-                    for line in lines {
-                        println!("{}", line.as_str().unwrap_or_default());
-                    }
+            InstanceCmd::Create {
+                name,
+                port,
+                memory_mb,
+                cpus,
+            } => {
+                let mut body = json!({"name": name, "port": port});
+                if let Some(memory_mb) = memory_mb {
+                    body["memory_mb"] = json!(memory_mb);
                 }
-                None => print_value(&body, 0),
+                if let Some(cpus) = cpus {
+                    body["cpus"] = json!(cpus);
+                }
+                let body = client.post("/instances", body).await?;
+                if cli.json {
+                    println!("{}", serde_json::to_string_pretty(&body)?);
+                } else {
+                    println!(
+                        "created {} ({}) on port {}",
+                        body["id"].as_str().unwrap_or("?"),
+                        body["name"].as_str().unwrap_or("?"),
+                        body["port"].as_u64().unwrap_or(0)
+                    );
+                }
             }
-        }
-        Cmd::Broadcaster {
-            cmd: BroadcasterCmd::Status,
-        } => {
-            let body = client.get("/broadcaster/status").await?;
+            InstanceCmd::Delete { id, keep_data } => {
+                let suffix = if keep_data { "&keep_data=1" } else { "" };
+                let body = client
+                    .delete(&format!("/instances/{id}?confirm=yes{suffix}"))
+                    .await?;
+                println!("{}", body["message"].as_str().unwrap_or("deleted"));
+            }
+        },
+        Cmd::Rest { api, body } => {
+            let body = if body.trim().is_empty() {
+                client.get(&format!("/server/rest/{api}")).await?
+            } else {
+                let parsed: Value = serde_json::from_str(&body)
+                    .map_err(|e| anyhow::anyhow!("--body must be JSON: {e}"))?;
+                client.post(&format!("/server/rest/{api}"), parsed).await?
+            };
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&body)?);
             } else {
                 print_value(&body, 0);
             }
         }
+        Cmd::Runtime(cmd) => runtime(&client, cmd, &cli.instance, cli.json).await?,
     }
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines)]
+async fn runtime(
+    client: &Client,
+    cmd: RuntimeCmd,
+    instance: &str,
+    json_mode: bool,
+) -> anyhow::Result<()> {
+    let scope = format!("X-Instance: {instance}");
+    match cmd {
+        RuntimeCmd::Status => {
+            let body = client.get_scoped("/server/status", instance).await?;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&body)?);
+            } else {
+                let status = body["status"].as_str().unwrap_or("?");
+                println!("status:    {status}");
+                println!(
+                    "uptime:    {}s",
+                    body["uptime"].as_f64().unwrap_or(0.0) as u64
+                );
+                if let Some(build) = body["build_id"].as_str() {
+                    println!("build:     {build}");
+                }
+                println!("container: {}", body["container"].as_str().unwrap_or("?"));
+                println!(
+                    "rest:      {}",
+                    if body["rest_ok"].as_bool().unwrap_or(false) {
+                        "ok"
+                    } else {
+                        "unavailable"
+                    }
+                );
+                println!("crashes:   {}", body["crash_count"].as_u64().unwrap_or(0));
+            }
+        }
+        RuntimeCmd::Start => runtime_action(client, instance, "start", json_mode).await?,
+        RuntimeCmd::Stop => runtime_action(client, instance, "stop", json_mode).await?,
+        RuntimeCmd::Restart => runtime_action(client, instance, "restart", json_mode).await?,
+        RuntimeCmd::Kill => runtime_action(client, instance, "kill", json_mode).await?,
+        RuntimeCmd::Update => runtime_action(client, instance, "update", json_mode).await?,
+        RuntimeCmd::Announce { message } => {
+            let message = message.join(" ");
+            if message.trim().is_empty() {
+                anyhow::bail!("usage: opctl announce <message>");
+            }
+            let body = client
+                .post_scoped("/console/announce", instance, json!({"message": message}))
+                .await?;
+            done(&body, json_mode, &scope)?;
+        }
+        RuntimeCmd::Save => {
+            let body = client
+                .post_scoped("/server/rest/save", instance, json!({}))
+                .await?;
+            done(&body, json_mode, &scope)?;
+        }
+        RuntimeCmd::Shutdown { seconds, message } => {
+            let message = message.join(" ");
+            let body = client
+                .post_scoped(
+                    "/server/rest/shutdown",
+                    instance,
+                    json!({"waittime": seconds, "message": message}),
+                )
+                .await?;
+            done(&body, json_mode, &scope)?;
+        }
+        RuntimeCmd::Players => {
+            let body = client.get_scoped("/players/", instance).await?;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&body)?);
+                return Ok(());
+            }
+            if body["rest_ok"] != json!(true) {
+                anyhow::bail!(
+                    "{}",
+                    body["error"]
+                        .as_str()
+                        .unwrap_or("game REST API unavailable")
+                );
+            }
+            println!("count: {}", body["count"].as_u64().unwrap_or(0));
+            for player in body["players"].as_array().cloned().unwrap_or_default() {
+                println!(
+                    "{}  {}  lvl {}  ping {}",
+                    player["userId"].as_str().unwrap_or("?"),
+                    player["name"].as_str().unwrap_or("?"),
+                    player["level"].as_u64().unwrap_or(0),
+                    player["ping"].as_f64().unwrap_or(0.0) as u64,
+                );
+            }
+        }
+        RuntimeCmd::Known => {
+            let body = client.get_scoped("/players/known", instance).await?;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&body)?);
+                return Ok(());
+            }
+            for player in body["players"].as_array().cloned().unwrap_or_default() {
+                println!(
+                    "{}  {}  sessions {}  playtime {}s  wl:{} ban:{}",
+                    player["key"].as_str().unwrap_or("?"),
+                    player["name"].as_str().unwrap_or("?"),
+                    player["sessions"].as_u64().unwrap_or(0),
+                    player["playtime_secs"].as_u64().unwrap_or(0),
+                    player["whitelisted"].as_bool().unwrap_or(false),
+                    player["banned"].as_bool().unwrap_or(false),
+                );
+            }
+            println!(
+                "whitelist: {} ({} entries)",
+                body["whitelist"]["enabled"].as_bool().unwrap_or(false),
+                body["whitelist"]["entries"].as_array().map_or(0, Vec::len),
+            );
+            println!("bans: {}", body["bans"].as_array().map_or(0, Vec::len));
+        }
+        RuntimeCmd::Kick { target, reason } => {
+            let body = client
+                .post_scoped(
+                    "/players/action",
+                    instance,
+                    json!({"action": "kick", "target": target, "reason": reason.join(" ")}),
+                )
+                .await?;
+            done(&body, json_mode, &scope)?;
+        }
+        RuntimeCmd::Ban { target, reason } => {
+            let body = client
+                .post_scoped(
+                    "/players/action",
+                    instance,
+                    json!({"action": "ban", "target": target, "reason": reason.join(" ")}),
+                )
+                .await?;
+            done(&body, json_mode, &scope)?;
+        }
+        RuntimeCmd::Unban { userid } => {
+            let body = client
+                .delete_scoped(&format!("/players/bans/{userid}"), instance)
+                .await?;
+            done(&body, json_mode, &scope)?;
+        }
+        RuntimeCmd::Whitelist { cmd } => match cmd {
+            WhitelistCmd::Show => {
+                let body = client.get_scoped("/whitelist", instance).await?;
+                if json_mode {
+                    println!("{}", serde_json::to_string_pretty(&body)?);
+                } else {
+                    print_value(&body, 0);
+                }
+            }
+            WhitelistCmd::On | WhitelistCmd::Off => {
+                let enabled = matches!(cmd, WhitelistCmd::On);
+                let body = client
+                    .put_scoped("/whitelist", instance, json!({"enabled": enabled}))
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+            WhitelistCmd::Add { userid, name } => {
+                let mut body = json!({});
+                if let Some(userid) = userid {
+                    body["userid"] = json!(userid);
+                }
+                if let Some(name) = name {
+                    body["name"] = json!(name);
+                }
+                let body = client
+                    .post_scoped("/whitelist/entries", instance, body)
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+            WhitelistCmd::Remove { userid, name } => {
+                let mut body = json!({});
+                if let Some(userid) = userid {
+                    body["userid"] = json!(userid);
+                }
+                if let Some(name) = name {
+                    body["name"] = json!(name);
+                }
+                let body = client
+                    .post_scoped("/whitelist/entries/delete", instance, body)
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+        },
+        RuntimeCmd::Settings { cmd } => match cmd {
+            SettingsCmd::Show => {
+                let body = client.get_scoped("/worldsettings", instance).await?;
+                if json_mode {
+                    println!("{}", serde_json::to_string_pretty(&body)?);
+                    return Ok(());
+                }
+                for warning in body["warnings"].as_array().cloned().unwrap_or_default() {
+                    println!("warning: {}", warning.as_str().unwrap_or_default());
+                }
+                for entry in body["entries"].as_array().cloned().unwrap_or_default() {
+                    println!(
+                        "{} = {}",
+                        entry["key"].as_str().unwrap_or("?"),
+                        entry["value"]
+                    );
+                }
+            }
+            SettingsCmd::Get { key } => {
+                let body = client.get_scoped("/worldsettings", instance).await?;
+                let entry = body["entries"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|e| e["key"] == json!(key))
+                    .ok_or_else(|| anyhow::anyhow!("unknown setting '{key}'"))?;
+                if json_mode {
+                    println!("{}", serde_json::to_string_pretty(&entry)?);
+                } else {
+                    println!(
+                        "{} = {} (default {})",
+                        key, entry["value"], entry["default"]
+                    );
+                }
+            }
+            SettingsCmd::Set { key, value } => {
+                let parsed: Value = serde_json::from_str(&value).unwrap_or(json!(value));
+                let body = client
+                    .put_scoped(
+                        &format!("/worldsettings/{key}"),
+                        instance,
+                        json!({"value": parsed}),
+                    )
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+            SettingsCmd::Raw => {
+                let text = client
+                    .get_text_scoped("/worldsettings/raw", instance)
+                    .await?;
+                println!("{text}");
+            }
+            SettingsCmd::RawSet { file } => {
+                let text = if file == "-" {
+                    use std::io::Read;
+                    let mut buf = String::new();
+                    std::io::stdin().read_to_string(&mut buf)?;
+                    buf
+                } else {
+                    std::fs::read_to_string(&file)?
+                };
+                let body = client
+                    .put_scoped("/worldsettings/raw", instance, json!({"text": text}))
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+        },
+        RuntimeCmd::Engine { cmd } => match cmd {
+            EngineCmd::Show => {
+                let body = client.get_scoped("/engine", instance).await?;
+                if json_mode {
+                    println!("{}", serde_json::to_string_pretty(&body)?);
+                } else {
+                    print_value(&body, 0);
+                }
+            }
+            EngineCmd::Raw => {
+                let text = client
+                    .get_text_scoped("/engine?format=text", instance)
+                    .await?;
+                println!("{text}");
+            }
+            EngineCmd::Set {
+                section,
+                key,
+                value,
+            } => {
+                let parsed: Value = serde_json::from_str(&value).unwrap_or(json!(value));
+                let body = client
+                    .put_scoped(
+                        "/engine",
+                        instance,
+                        json!({"section": section, "key": key, "value": parsed}),
+                    )
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+        },
+        RuntimeCmd::Mods { cmd } => match cmd {
+            ModsCmd::List => {
+                let body = client.get_scoped("/mods", instance).await?;
+                if json_mode {
+                    println!("{}", serde_json::to_string_pretty(&body)?);
+                    return Ok(());
+                }
+                let ue4ss = &body["ue4ss"];
+                println!(
+                    "UE4SS: {} (v{})",
+                    if ue4ss["installed"].as_bool().unwrap_or(false) {
+                        "installed"
+                    } else {
+                        "missing"
+                    },
+                    ue4ss["version"].as_str().unwrap_or("?"),
+                );
+                for m in ue4ss["mods"].as_array().cloned().unwrap_or_default() {
+                    println!(
+                        "  script  {} [{}]",
+                        m["name"].as_str().unwrap_or("?"),
+                        if m["enabled"].as_bool().unwrap_or(false) {
+                            "on"
+                        } else {
+                            "off"
+                        },
+                    );
+                }
+                for m in body["logic"].as_array().cloned().unwrap_or_default() {
+                    println!("  logic   {}", m["name"].as_str().unwrap_or("?"));
+                }
+                for m in body["native"].as_array().cloned().unwrap_or_default() {
+                    println!("  native  {}", m["name"].as_str().unwrap_or("?"));
+                }
+            }
+            ModsCmd::Enable { name, enabled } => {
+                let body = client
+                    .post_scoped(
+                        "/mods/enable",
+                        instance,
+                        json!({"name": name, "enabled": enabled}),
+                    )
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+            ModsCmd::Delete { kind, name } => {
+                let body = client
+                    .post_scoped(
+                        "/mods/delete",
+                        instance,
+                        json!({"kind": kind, "name": name}),
+                    )
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+        },
+        RuntimeCmd::Saves => {
+            let body = client.get_scoped("/saves", instance).await?;
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&body)?);
+                return Ok(());
+            }
+            println!(
+                "active world: {}",
+                body["active"].as_str().unwrap_or("(server default)")
+            );
+            for world in body["worlds"].as_array().cloned().unwrap_or_default() {
+                println!(
+                    "{}  {}  players {}  {} MB{}",
+                    world["id"].as_str().unwrap_or("?"),
+                    world["name"].as_str().unwrap_or("?"),
+                    world["player_files"].as_u64().unwrap_or(0),
+                    world["size_bytes"].as_u64().unwrap_or(0) / (1024 * 1024),
+                    if world["has_world_option"].as_bool().unwrap_or(false) {
+                        "  [WorldOption.sav overrides PalWorldSettings.ini]"
+                    } else {
+                        ""
+                    },
+                );
+                for player in world["players"].as_array().cloned().unwrap_or_default() {
+                    println!(
+                        "    {}  lvl {}",
+                        player["name"]
+                            .as_str()
+                            .unwrap_or(player["file"].as_str().unwrap_or("?")),
+                        player["level"].as_u64().unwrap_or(0),
+                    );
+                }
+            }
+        }
+        RuntimeCmd::Backups { cmd } => match cmd {
+            BackupCmd::List => {
+                let body = client.get_scoped("/backups", instance).await?;
+                if json_mode {
+                    println!("{}", serde_json::to_string_pretty(&body)?);
+                    return Ok(());
+                }
+                for backup in body["backups"].as_array().cloned().unwrap_or_default() {
+                    println!(
+                        "{}  {} MB  {}",
+                        backup["filename"].as_str().unwrap_or("?"),
+                        backup["size_bytes"].as_u64().unwrap_or(0) / (1024 * 1024),
+                        backup["modified"].as_str().unwrap_or("?"),
+                    );
+                }
+            }
+            BackupCmd::Create { tag } => {
+                let body = client
+                    .post_scoped("/backups/create", instance, json!({"tag": tag}))
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+            BackupCmd::Restore {
+                filename,
+                start_after,
+            } => {
+                let body = client
+                    .post_scoped(
+                        &format!("/backups/{filename}/restore"),
+                        instance,
+                        json!({"start_after": start_after}),
+                    )
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+            BackupCmd::Delete { filename } => {
+                let body = client
+                    .delete_scoped(&format!("/backups/{filename}"), instance)
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+            BackupCmd::Settings => {
+                let settings = client.get_scoped("/backups/settings", instance).await?;
+                let scheduler = client.get_scoped("/backups/scheduler", instance).await?;
+                if json_mode {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(
+                            &json!({"settings": settings, "scheduler": scheduler})
+                        )?
+                    );
+                } else {
+                    print_value(&scheduler, 0);
+                    print_value(&settings, 0);
+                }
+            }
+        },
+    }
+    Ok(())
+}
+
+fn done(body: &Value, json_mode: bool, scope: &str) -> anyhow::Result<()> {
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(body)?);
+        return Ok(());
+    }
+    let message = body["message"].as_str().unwrap_or_default();
+    if body["success"] == json!(false) {
+        anyhow::bail!("{message}");
+    }
+    println!("{scope}  {message}");
+    Ok(())
+}
+
+async fn runtime_action(
+    client: &Client,
+    instance: &str,
+    action: &str,
+    json_mode: bool,
+) -> anyhow::Result<()> {
+    let body = client
+        .post_scoped(
+            &format!("/instances/{instance}/action"),
+            instance,
+            json!({"action": action}),
+        )
+        .await?;
+    if json_mode {
+        println!("{}", serde_json::to_string_pretty(&body)?);
+        return Ok(());
+    }
+    let message = body["message"].as_str().unwrap_or_default();
+    if body["success"] == json!(false) {
+        anyhow::bail!("{message}");
+    }
+    println!("{message}");
     Ok(())
 }
 
@@ -262,7 +953,7 @@ impl Client {
     fn new(url: &str, token: Option<String>) -> anyhow::Result<Self> {
         Ok(Self {
             http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
+                .timeout(Duration::from_secs(120))
                 .build()?,
             url: url.trim_end_matches('/').to_owned(),
             token,
@@ -271,6 +962,14 @@ impl Client {
 
     fn endpoint(&self, path: &str) -> String {
         format!("{}{API_PREFIX}{path}", self.url)
+    }
+
+    fn auth(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if let Some(token) = &self.token {
+            request.bearer_auth(token)
+        } else {
+            request
+        }
     }
 
     async fn send(&self, request: reqwest::RequestBuilder) -> anyhow::Result<Value> {
@@ -296,26 +995,70 @@ impl Client {
     }
 
     async fn get(&self, path: &str) -> anyhow::Result<Value> {
-        let mut request = self.http.get(self.endpoint(path));
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(token);
-        }
+        let request = self.auth(self.http.get(self.endpoint(path)));
         self.send(request).await
     }
 
-    async fn post(&self, path: &str, body: Value) -> anyhow::Result<Value> {
-        let mut request = self.http.post(self.endpoint(path)).json(&body);
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(token);
+    async fn get_scoped(&self, path: &str, instance: &str) -> anyhow::Result<Value> {
+        let request = self
+            .auth(self.http.get(self.endpoint(path)))
+            .header("X-Instance", instance);
+        self.send(request).await
+    }
+
+    async fn get_text_scoped(&self, path: &str, instance: &str) -> anyhow::Result<String> {
+        let response = self
+            .auth(self.http.get(self.endpoint(path)))
+            .header("X-Instance", instance)
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("panel unreachable at {}: {e}", self.url))?;
+        let status = response.status();
+        let text = response.text().await?;
+        if !status.is_success() {
+            anyhow::bail!("HTTP {status}: {text}");
         }
+        Ok(text)
+    }
+
+    async fn post(&self, path: &str, body: Value) -> anyhow::Result<Value> {
+        let request = self.auth(self.http.post(self.endpoint(path))).json(&body);
+        self.send(request).await
+    }
+
+    async fn post_scoped(&self, path: &str, instance: &str, body: Value) -> anyhow::Result<Value> {
+        let request = self
+            .auth(self.http.post(self.endpoint(path)))
+            .header("X-Instance", instance)
+            .json(&body);
+        self.send(request).await
+    }
+
+    async fn put_scoped(&self, path: &str, instance: &str, body: Value) -> anyhow::Result<Value> {
+        let request = self
+            .auth(self.http.put(self.endpoint(path)))
+            .header("X-Instance", instance)
+            .json(&body);
+        self.send(request).await
+    }
+
+    async fn delete_scoped(&self, path: &str, instance: &str) -> anyhow::Result<Value> {
+        let request = self
+            .auth(self.http.delete(self.endpoint(path)))
+            .header("X-Instance", instance);
+        self.send(request).await
+    }
+
+    async fn delete(&self, path: &str) -> anyhow::Result<Value> {
+        let request = self.auth(self.http.delete(self.endpoint(path)));
         self.send(request).await
     }
 }
 
 /// Aligned table with a dashed header separator, matching the panel's own
 /// `?format=text` rendering.
-fn print_table(headers: &[&str; 6], rows: &[[String; 6]]) {
-    let widths: Vec<usize> = (0..6)
+fn print_table<const N: usize>(headers: &[&str; N], rows: &[[String; N]]) {
+    let widths: Vec<usize> = (0..N)
         .map(|col| {
             rows.iter()
                 .map(|row| row[col].chars().count())
@@ -324,7 +1067,7 @@ fn print_table(headers: &[&str; 6], rows: &[[String; 6]]) {
                 .unwrap_or(0)
         })
         .collect();
-    let line = |cells: &[String; 6]| {
+    let line = |cells: &[String; N]| {
         cells
             .iter()
             .enumerate()
@@ -334,7 +1077,7 @@ fn print_table(headers: &[&str; 6], rows: &[[String; 6]]) {
             .trim_end()
             .to_owned()
     };
-    let header_cells: [String; 6] = headers.map(str::to_owned);
+    let header_cells: [String; N] = headers.map(str::to_owned);
     let header_line = line(&header_cells);
     println!("{header_line}");
     println!("{}", "-".repeat(header_line.chars().count()));

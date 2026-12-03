@@ -1,0 +1,10 @@
+.git
+.github
+.gitignore
+*.md
+LICENSE
+docusaurus/
+kubernetes/
+examples/
+migration/
+docs/
