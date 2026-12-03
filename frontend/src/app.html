@@ -20,7 +20,7 @@
             var v = parse(localStorage.getItem(key));
             return guard(v) ? v : fallback;
           };
-          var themes = ['cyan', 'minecraft', 'blue', 'purple', 'emerald', 'lime', 'amber', 'orange', 'red', 'rose', 'pink', 'fuchsia', 'indigo', 'sky', 'teal', 'slate', 'custom'];
+          var themes = ['yellow', 'blue', 'purple', 'emerald', 'lime', 'amber', 'orange', 'red', 'rose', 'pink', 'fuchsia', 'indigo', 'sky', 'teal', 'slate', 'custom'];
           var themeId = read('op.theme', function (v) { return themes.indexOf(v) !== -1; }, 'cyan');
           var mode = read('op.theme-mode', function (v) { return v === 'dark' || v === 'light' || v === 'system'; }, 'dark');
           var resolved = mode;

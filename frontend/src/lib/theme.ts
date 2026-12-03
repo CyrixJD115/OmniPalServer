@@ -15,7 +15,7 @@ import { derived } from 'svelte/store';
 import { persisted } from './persisted.ts';
 
 export type ThemeId =
-  | 'cyan' | 'minecraft' | 'blue' | 'purple'
+  | 'yellow' | 'blue' | 'purple'
   | 'red' | 'orange' | 'pink' | 'teal'
   | 'emerald' | 'lime' | 'amber' | 'rose'
   | 'fuchsia' | 'sky' | 'indigo' | 'slate'
@@ -36,23 +36,22 @@ export interface ThemeMeta {
 }
 
 export const THEMES: ThemeMeta[] = [
-  { id: 'cyan', label: 'Cyan', hint: 'OmniPal default', swatch: ['#22d3ee', '#0891b2'] },
-  { id: 'minecraft', label: 'Minecraft', hint: 'Bedrock green & stone', swatch: ['#4aa73e', '#3c8527'] },
+  { id: 'yellow', label: 'Palworld', hint: 'Signature yellow', swatch: ['#fad939', '#f4ca0e'] },
   { id: 'blue', label: 'Blue', hint: 'Classic panel blue', swatch: ['#60a5fa', '#2563eb'] },
-  { id: 'purple', label: 'Purple', hint: 'End portal vibes', swatch: ['#a78bfa', '#7c3aed'] },
+  { id: 'purple', label: 'Purple', hint: 'Pal sphere purple', swatch: ['#a78bfa', '#7c3aed'] },
   { id: 'emerald', label: 'Emerald', hint: 'Deep gemstone green', swatch: ['#34d399', '#059669'] },
-  { id: 'lime', label: 'Lime', hint: 'Creeper-bright green', swatch: ['#a3e635', '#65a30d'] },
-  { id: 'amber', label: 'Amber', hint: 'Gold block shine', swatch: ['#fbbf24', '#d97706'] },
-  { id: 'orange', label: 'Orange', hint: 'Copper & lava', swatch: ['#fb923c', '#ea580c'] },
-  { id: 'red', label: 'Red', hint: 'Nether-hot accent', swatch: ['#f87171', '#dc2626'] },
+  { id: 'lime', label: 'Lime', hint: 'Grass-block green', swatch: ['#a3e635', '#65a30d'] },
+  { id: 'amber', label: 'Amber', hint: 'Camping-fire gold', swatch: ['#fbbf24', '#d97706'] },
+  { id: 'orange', label: 'Orange', hint: 'Sunset orange', swatch: ['#fb923c', '#ea580c'] },
+  { id: 'red', label: 'Red', hint: 'Raid-warning red', swatch: ['#f87171', '#dc2626'] },
   { id: 'rose', label: 'Rose', hint: 'Crimson bloom', swatch: ['#fb7185', '#e11d48'] },
-  { id: 'pink', label: 'Pink', hint: 'Cherry blossom', swatch: ['#f472b6', '#db2777'] },
+  { id: 'pink', label: 'Pink', hint: 'Fluffmallow pink', swatch: ['#f472b6', '#db2777'] },
   { id: 'fuchsia', label: 'Fuchsia', hint: 'Dragon-egg purple', swatch: ['#e879f9', '#c026d3'] },
   { id: 'indigo', label: 'Indigo', hint: 'Deep dusk blue', swatch: ['#818cf8', '#4f46e5'] },
   { id: 'sky', label: 'Sky', hint: 'Open daylight blue', swatch: ['#38bdf8', '#0284c7'] },
   { id: 'teal', label: 'Teal', hint: 'Deep ocean', swatch: ['#2dd4bf', '#0d9488'] },
   { id: 'slate', label: 'Slate', hint: 'Stone, no color cast', swatch: ['#94a3b8', '#475569'] },
-  { id: 'custom', label: 'Custom', hint: 'Your own accent color', swatch: ['#38bdf8', '#0284c7'] },
+  { id: 'custom', label: 'Custom', hint: 'Your own accent color', swatch: ['#fad939', '#f4ca0e'] },
 ];
 
 export const THEME_MODES: { id: ThemeMode; label: string }[] = [
@@ -69,10 +68,10 @@ const isDensity = (v: unknown): v is UiDensity =>
   v === 'comfortable' || v === 'compact';
 
 /** Persisted accent choice. Keys mirror the pre-paint script in app.html. */
-export const theme = persisted<ThemeId>('op.theme', 'cyan');
+export const theme = persisted<ThemeId>('op.theme', 'yellow');
 export const themeMode = persisted<ThemeMode>('op.theme-mode', 'dark');
 /** Base color for the 'custom' theme (any #rrggbb). */
-export const customAccent = persisted<string>('op.theme-custom-hex', '#38bdf8');
+export const customAccent = persisted<string>('op.theme-custom-hex', '#fad939');
 export const uiDensity = persisted<UiDensity>('op.ui-density', 'comfortable');
 /** UI font-size multiplier (0.9–1.2); drives the root font-size. */
 export const uiFontScale = persisted<number>('op.ui-font-scale', 1);
@@ -80,7 +79,7 @@ export const uiFontScale = persisted<number>('op.ui-font-scale', 1);
 export const isHexColor = (v: unknown): v is string =>
   typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v);
 
-const CUSTOM_FALLBACK = '#38bdf8';
+const CUSTOM_FALLBACK = '#fad939';
 
 // ─── custom accent ramp ───────────────────────────────────────────────────────
 
@@ -203,7 +202,7 @@ function applyUi(root: HTMLElement = document.documentElement) {
  */
 export function initTheme(): () => void {
   const root = document.documentElement;
-  applyToDocument(readStored('op.theme', isThemeId, 'cyan'), readStored('op.theme-mode', isThemeMode, 'dark'));
+  applyToDocument(readStored('op.theme', isThemeId, 'yellow'), readStored('op.theme-mode', isThemeMode, 'dark'));
   applyUi(root);
 
   const unsubTheme = theme.subscribe((id) => {
@@ -212,10 +211,10 @@ export function initTheme(): () => void {
   });
   const unsubMode = themeMode.subscribe((mode) => {
     if (!isThemeMode(mode)) return;
-    applyToDocument(readStored('op.theme', isThemeId, 'cyan'), mode);
+    applyToDocument(readStored('op.theme', isThemeId, 'yellow'), mode);
   });
   const unsubAccent = customAccent.subscribe(() => {
-    if (readStored('op.theme', isThemeId, 'cyan') !== 'custom') return;
+    if (readStored('op.theme', isThemeId, 'yellow') !== 'custom') return;
     applyToDocument('custom', readStored('op.theme-mode', isThemeMode, 'dark'));
   });
   const unsubDensity = uiDensity.subscribe(() => applyUi(root));
@@ -225,7 +224,7 @@ export function initTheme(): () => void {
     const mq = matchMedia('(prefers-color-scheme: light)');
     const onChange = () => {
       if (themeModeCurrent() === 'system') {
-        applyToDocument(readStored('op.theme', isThemeId, 'cyan'), 'system');
+        applyToDocument(readStored('op.theme', isThemeId, 'yellow'), 'system');
       }
     };
     mq.addEventListener('change', onChange);

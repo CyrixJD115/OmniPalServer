@@ -243,7 +243,7 @@
          onkeydown={(e) => { if (e.key === 'Escape') showShortcuts = false; }}>
       <div class="bg-deep-900 border-2 border-deep-600/50 p-6 w-full max-w-md shadow-block-lg" role="none"
            onmousedown={(e) => e.stopPropagation()}>
-        <h2 class="mc-heading text-sm font-bold uppercase tracking-widest mb-4">Keyboard Shortcuts</h2>
+        <h2 class="pal-heading text-sm font-bold uppercase tracking-widest mb-4">Keyboard Shortcuts</h2>
         <div class="space-y-2 text-xs">
           <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">?</kbd> — Help</span><span class="text-deep-400">Toggle this overlay</span></div>
           <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+1</kbd> — Dashboard</span><span class="text-deep-400">Go to Dashboard</span></div>

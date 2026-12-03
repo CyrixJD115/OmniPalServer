@@ -12,7 +12,7 @@
   import MetricChart from '$lib/components/performance/MetricChart.svelte';
   import { Cpu, HardDrive, Activity, ShieldCheck, ShieldAlert, Server, Gauge } from '@lucide/svelte';
 
-  type Point = { t: number; cpu: number; mem: number; tps: number | null };
+  type Point = { t: number; cpu: number; mem: number; fps: number | null };
   const RANGES = [5, 15, 60] as const;
   let range = $state<(typeof RANGES)[number]>(15);
   let samples = $state<Point[]>([]);
@@ -24,10 +24,10 @@
     const mine = ++epoch;
     samples = [];
     loadingHistory = true;
-    api.getMetricsHistory(60)
+    api.getMetrics(true, 60)
       .then((r) => {
         if (mine !== epoch) return;
-        const seeded = r.history.map(([t, cpu, mem, tps]) => ({ t, cpu, mem, tps }));
+        const seeded = (r.history ?? []).map(([t, cpu, mem, fps]) => ({ t, cpu, mem, fps }));
         // Keep live samples that arrived while the request was in flight.
         const last = seeded.length ? seeded[seeded.length - 1].t : 0;
         samples = [...seeded, ...samples.filter((s) => s.t > last)];
@@ -43,7 +43,7 @@
     untrack(() => {
       const last = samples[samples.length - 1];
       if (last && m.timestamp <= last.t) return;
-      const next = [...samples, { t: m.timestamp, cpu: m.cpu_percent, mem: m.memory_mb, tps: m.tps ?? null }];
+      const next = [...samples, { t: m.timestamp, cpu: m.cpu_percent, mem: m.memory_mb, fps: m.fps ?? null }];
       const cutoff = m.timestamp - 3600;
       samples = next[0].t < cutoff ? next.filter((s) => s.t >= cutoff) : next;
     });
@@ -53,8 +53,8 @@
   const view = $derived(samples.filter((s) => s.t >= now - range * 60));
   const cpuPts = $derived(view.map((s) => ({ t: s.t, v: s.cpu })));
   const memPts = $derived(view.map((s) => ({ t: s.t, v: s.mem })));
-  const tpsPts = $derived(view.map((s) => ({ t: s.t, v: s.tps })));
-  const hasTps = $derived(view.some((s) => s.tps !== null));
+  const fpsPts = $derived(view.map((s) => ({ t: s.t, v: s.fps })));
+  const hasFps = $derived(view.some((s) => s.fps !== null));
   const running = $derived($metrics?.status === 'running');
   const memLimit = $derived($activeInstance?.resources.memory_mb ?? null);
   const cpuLimit = $derived($activeInstance?.resources.cpus ?? null);
@@ -70,9 +70,9 @@
     </div>
     <div class="flex items-center gap-3">
       {#if $activeInstance}
-        <p class="text-xs text-deep-400 uppercase tracking-wider">{$activeInstance.name} · {$activeInstance.deployment}</p>
+        <p class="text-xs text-deep-400 uppercase tracking-wider">{$activeInstance.name} · docker</p>
       {/if}
-      <div class="flex mc-slot" role="group" aria-label="Time range">
+      <div class="flex pal-slot" role="group" aria-label="Time range">
         {#each RANGES as r (r)}
           <button class="text-[11px] px-2.5 py-1 font-mono {range === r ? 'bg-pal-500/20 text-strong' : 'text-deep-400 hover:text-deep-200'}"
                   onclick={() => (range = r)} aria-pressed={range === r}>{r === 60 ? '1h' : `${r}m`}</button>
@@ -102,9 +102,9 @@
       <p class="text-[10px] text-deep-400 mt-1">{memLimit ? `limit ${memLimit} MB` : 'of host memory'} · {($metrics?.memory_percent ?? 0).toFixed(1)}%</p>
     </div>
     <div class="card !p-3">
-      <div class="flex items-center justify-between"><span class="text-[10px] text-deep-400 uppercase tracking-wider">TPS</span><Gauge size={14} class="text-teal-400" /></div>
-      <p class="mt-2 text-lg font-bold font-mono text-strong">{$metrics?.tps != null ? $metrics.tps.toFixed(1) : '—'}</p>
-      <p class="text-[10px] text-deep-400">{$metrics?.tps != null ? 'reported by the server' : running ? 'not reported by this server' : 'server stopped'}</p>
+      <div class="flex items-center justify-between"><span class="text-[10px] text-deep-400 uppercase tracking-wider">FPS</span><Gauge size={14} class="text-teal-400" /></div>
+      <p class="mt-2 text-lg font-bold font-mono text-strong">{$metrics?.fps != null ? $metrics.fps.toFixed(1) : '—'}</p>
+      <p class="text-[10px] text-deep-400">{$metrics?.fps != null ? 'reported by the game REST API' : running ? 'waiting for the game REST API' : 'server stopped'}</p>
     </div>
   </div>
 
@@ -119,9 +119,9 @@
   {:else}
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <MetricChart points={cpuPts} label="CPU usage" unit="%" color="teal" />
-      <MetricChart points={memPts} label="Memory" unit=" MB" digits={0} color="bedrock" max={memLimit} />
-      {#if hasTps}
-        <MetricChart points={tpsPts} label="Ticks per second" color="yellow" max={20} />
+      <MetricChart points={memPts} label="Memory" unit=" MB" digits={0} color="pal" max={memLimit} />
+      {#if hasFps}
+        <MetricChart points={fpsPts} label="Server FPS" color="yellow" />
       {/if}
     </div>
   {/if}
@@ -131,9 +131,8 @@
     {#if $activeInstance}
       <div class="card text-xs space-y-2">
         <h2 class="card-header">Limits</h2>
-        <p class="flex items-center gap-1.5 {$activeInstance.enforcement === 'advisory' ? 'text-amber-400' : 'text-teal-400'}">
-          {#if $activeInstance.enforcement === 'advisory'}<ShieldAlert size={14} />{:else}<ShieldCheck size={14} />{/if}
-          {#if $activeInstance.enforcement === 'container'}Enforced by the container runtime{:else if $activeInstance.enforcement === 'cgroup'}Enforced by systemd cgroups{:else}Advisory only: a native process is not limited. Use systemd or docker to enforce.{/if}
+        <p class="flex items-center gap-1.5 text-teal-400">
+          <ShieldCheck size={14} /> Enforced by the container runtime
         </p>
         <p class="text-deep-400">Memory limit <span class="font-mono text-strong">{memLimit ? `${memLimit} MB` : 'unlimited'}</span> · CPU limit <span class="font-mono text-strong">{cpuLimit ? `${cpuLimit} cores` : 'unlimited'}</span></p>
       </div>

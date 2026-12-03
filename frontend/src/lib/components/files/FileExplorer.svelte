@@ -10,7 +10,8 @@
   import { baseName, breadcrumbs, joinPath, normalizePath, parentPath, isTextFile } from '$lib/files/paths';
   import { prettyView, type PrettyView } from '$lib/files/pretty';
   import { jsonError } from '$lib/files/jsonCheck';
-  import { fmtDate, fmtSize } from '$lib/addons/display';
+  const fmtSize = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KB` : `${n} B`);
+  const fmtDate = (unix: number) => new Date(unix * 1000).toLocaleString();
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
   import ValueTree from '$lib/components/files/ValueTree.svelte';
   import type { ExplorerEntry, ExplorerListing } from '$types/index';

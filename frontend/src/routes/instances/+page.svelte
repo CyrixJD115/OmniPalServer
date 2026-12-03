@@ -7,7 +7,7 @@
   import type { Instance, AccessEntry, RoleInfo } from '$types/index';
   import { Plus, RefreshCw, Layers } from '@lucide/svelte';
   import { goto } from '$app/navigation';
-  import { parseMounts } from '$lib/instances/forms';
+  import { parseMounts, toPayload } from '$lib/instances/forms';
   import type { CreateInstanceForm, EditInstanceForm } from '$lib/instances/forms';
   import { roleInfo } from '$lib/instances/access';
   import HostCapacityCard from '$lib/components/instances/HostCapacityCard.svelte';
@@ -24,65 +24,35 @@
   let deleteKeepData = $state(false);
   let poll: ReturnType<typeof setInterval> | undefined;
 
-  let form = $state<CreateInstanceForm>({
-    name: '',
-    backend: 'vanilla',
-    deployment: 'native',
-    dockerImage: '',
-    dockerMounts: '',
-    memory: '',
-    cpus: '',
-    port: '',
-    vanillaVersion: 'latest',
-    endstoneVersion: '',
-    installAfter: true,
-    autostart: false,
-  });
-  /** Per-OS deployment default: no official macOS bedrock_server binary, so
-   *  macOS prefers docker; Windows and Linux stay native (opt-in docker). */
-  function defaultDeployment(): 'native' | 'docker' {
-    return $hostInfo?.capabilities?.platform === 'macos' ? 'docker' : 'native';
-  }
+  let form = $state<CreateInstanceForm>(emptyForm());
+
   function emptyForm(): CreateInstanceForm {
     return {
       name: '',
-      backend: 'vanilla',
-      deployment: defaultDeployment(),
-      dockerImage: '',
-      dockerMounts: '',
+      gamePort: '',
+      queryPort: '',
       memory: '',
       cpus: '',
-      port: '',
-      vanillaVersion: 'latest',
-      endstoneVersion: '',
-      installAfter: true,
+      image: '',
+      mounts: '',
       autostart: false,
+      multithreading: true,
+      community: false,
+      enableUe4ss: true,
     };
-  }
-  let vanillaVersions = $state<string[]>([]);
-  let versionsLoading = $state(false);
-
-  async function loadVersions() {
-    if (vanillaVersions.length > 0 || versionsLoading) return;
-    versionsLoading = true;
-    try {
-      const registry = await api.getVersionRegistry();
-      // Release channel only; previews stay available via Settings → Backend.
-      vanillaVersions = (registry.release?.versions ?? []).slice(0, 40);
-    } catch {
-      vanillaVersions = [];
-    }
-    versionsLoading = false;
   }
   let editForm = $state<EditInstanceForm>({
     name: '',
     port: '',
+    queryPort: '',
     memory: '',
     cpus: '',
-    deployment: 'native',
-    dockerImage: '',
-    dockerMounts: '',
+    image: '',
+    mounts: '',
     autostart: false,
+    multithreading: true,
+    community: false,
+    enableUe4ss: true,
     access: [],
   });
   let accessUser = $state('');
@@ -136,7 +106,7 @@
   async function act(i: Instance, action: string) {
     acting = `${i.id}:${action}`;
     try {
-      const res = await api.instanceAction(i.id, action);
+      const res = await api.serverAction(action as never);
       addToast(res.message, res.success ? 'success' : 'error');
       setTimeout(() => void refreshInstances(), 1500);
     } catch (e) {
@@ -149,40 +119,11 @@
     if (!form.name.trim()) { addToast('Name required', 'error'); return; }
     creating = true;
     try {
-      const body: Record<string, unknown> = { name: form.name.trim(), backend: form.backend, deployment: form.deployment };
-      if (form.deployment === 'systemd') body.autostart = form.autostart;
-      if (form.deployment === 'docker') {
-        body.docker = {
-          image: form.dockerImage.trim() || null,
-          extra_mounts: parseMounts(form.dockerMounts),
-        };
-      }
-      if (form.memory !== '' && form.memory !== null) body.memory_mb = Number(form.memory) || null;
-      if (form.cpus !== '' && form.cpus !== null) body.cpus = Number(form.cpus) || null;
-      if (form.port !== '' && form.port !== null) body.port = Number(form.port);
-      if (form.backend === 'vanilla' && form.vanillaVersion) body.vanilla_version = form.vanillaVersion;
-      const created = await api.createInstance(body as never);
-      addToast(`Instance '${created.name}' created`, 'success');
+      const payload = toPayload({ ...form, name: form.name.trim() });
+      const created = await api.createInstance(payload as never);
+      addToast(`Instance '${created.name}' created on port ${created.port}`, 'success');
       showCreate = false;
       await refreshInstances();
-      if (form.installAfter && created.id !== 'default') {
-        // Seed the runtime the instance will launch with; progress streams
-        // into that instance's console.
-        switchInstance(created.id);
-        try {
-          if (form.backend === 'vanilla') {
-            await api.installBds(form.vanillaVersion || 'latest');
-            addToast(`Vanilla BDS ${form.vanillaVersion || 'latest'} install started — open the console to watch`, 'success');
-          } else {
-            const version = form.endstoneVersion.trim();
-            await api.installEndstone(version || undefined);
-            addToast(`Endstone ${version || 'latest'} install started — open the console to watch`, 'success');
-          }
-        } catch (e) {
-          addToast(`Install not started: ${(e as Error).message}`, 'error');
-        }
-        goto('/console');
-      }
     } catch (e) {
       addToast(`Create failed: ${(e as Error).message}`, 'error');
     }
@@ -194,12 +135,15 @@
     editForm = {
       name: i.name,
       port: i.port,
+      queryPort: i.query_port,
       memory: i.resources.memory_mb ?? '',
       cpus: i.resources.cpus ?? '',
-      deployment: i.deployment,
-      dockerImage: i.docker?.image ?? '',
-      dockerMounts: (i.docker?.extra_mounts ?? []).join('\n'),
+      image: i.docker?.image ?? '',
+      mounts: (i.docker?.extra_mounts ?? []).join('\n'),
       autostart: i.autostart ?? false,
+      multithreading: i.palworld?.flags?.multithreading ?? true,
+      community: i.palworld?.flags?.community ?? false,
+      enableUe4ss: i.palworld?.enable_ue4ss ?? true,
       access: [...i.access],
     };
   }
@@ -228,17 +172,22 @@
     if (!editing) return;
     const body: Record<string, unknown> = {
       name: editForm.name.trim(),
-      deployment: editForm.deployment,
       access: editForm.access,
       port: Number(editForm.port) || 0,
+      autostart: editForm.autostart,
+      docker: {
+        image: editForm.image.trim() || null,
+        extra_mounts: parseMounts(editForm.mounts),
+      },
+      palworld: {
+        query_port: Number(editForm.queryPort) || undefined,
+        flags: {
+          multithreading: editForm.multithreading,
+          community: editForm.community,
+        },
+        enable_ue4ss: editForm.enableUe4ss,
+      },
     };
-    body.autostart = editForm.deployment === 'systemd' && editForm.autostart;
-    if (editForm.deployment === 'docker') {
-      body.docker = {
-        image: editForm.dockerImage.trim() || null,
-        extra_mounts: parseMounts(editForm.dockerMounts),
-      };
-    }
     body.memory_mb = editForm.memory === '' ? null : Number(editForm.memory);
     body.cpus = editForm.cpus === '' ? null : Number(editForm.cpus);
     try {
@@ -285,7 +234,7 @@
         <RefreshCw size={12} /> Refresh
       </button>
       {#if $userPermissions.includes('INSTANCES_CREATE')}
-        <button onclick={() => { form = emptyForm(); void loadVersions(); showCreate = true; }}
+        <button onclick={() => { form = emptyForm(); showCreate = true; }}
                 class="btn-primary text-xs flex items-center gap-1.5">
           <Plus size={12} /> New Instance
         </button>
@@ -340,10 +289,10 @@
 
 <!-- Edit modal -->
 {#if editing}
-  <EditInstanceModal instance={editing} bind:editForm hostInfo={$hostInfo}
-                     users={users} roleCatalog={roleCatalog}
-                     bind:accessUser bind:accessRoles
-                     onaddaccess={addAccess} ontoggleentryrole={toggleEntryRole}
+  <EditInstanceModal bind:editForm instance={editing} hostInfo={$hostInfo}
+                     roles={roleCatalog as unknown as Array<Record<string, unknown>>}
+                     accessUser={accessUser} accessRoles={accessRoles}
+                     onaddaccess={addAccess} ontogglerole={toggleEntryRole}
                      onsave={saveEdit} onclose={() => (editing = null)} />
 {/if}
 

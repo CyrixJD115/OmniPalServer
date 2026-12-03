@@ -31,5 +31,6 @@
     "clsx": "^2.1.0",
     "js-yaml": "^5.4.3",
     "tailwind-merge": "^2.5.0"
-  }
+  },
+  "test": "node --test src/lib/instanceScope.test.ts src/lib/files/paths.test.ts src/lib/files/pretty.test.ts src/lib/theme.test.ts src/lib/properties/schema.test.ts src/lib/files/jsonCheck.test.ts"
 }

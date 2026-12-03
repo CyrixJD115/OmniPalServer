@@ -5,16 +5,15 @@
  */
 import type { Instance } from '$types/index';
 
-export function deploymentBadge(d: string): string {
-  if (d === 'docker') return 'text-sky-400 border-sky-500/40 bg-sky-500/10';
-  if (d === 'systemd') return 'text-violet-400 border-violet-500/40 bg-violet-500/10';
+export function statusBadge(status: string): string {
+  if (status === 'running') return 'text-teal-400 border-teal-500/40 bg-teal-500/10';
+  if (status === 'starting' || status === 'stopping') return 'text-yellow-400 border-yellow-500/40 bg-yellow-500/10';
+  if (status === 'crashed') return 'text-red-400 border-red-500/40 bg-red-500/10';
   return 'text-deep-300 border-deep-500/40 bg-deep-600/20';
 }
 
-export function enforcementNote(i: Instance): string {
-  if (i.enforcement === 'container') return 'Limits enforced by the container runtime (hard cgroup limits; OOM kills the container).';
-  if (i.enforcement === 'cgroup') return 'Runs as a systemd user service: MemoryMax/CPUQuota enforced, and the server keeps running through panel restarts.';
-  return 'Advisory only: usage is reported, but the OS does not enforce these limits on native processes.';
+export function enforcementNote(): string {
+  return 'Limits enforced by the container runtime (hard cgroup limits; OOM kills the container).';
 }
 
 export function memBar(i: Instance): number {

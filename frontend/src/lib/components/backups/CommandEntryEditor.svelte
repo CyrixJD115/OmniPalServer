@@ -9,7 +9,7 @@
     ondelete: () => void;
   } = $props();
 
-  let typeOptions: CommandEntry['type'][] = ['command', 'wait', 'comment', 'send'];
+  let typeOptions: CommandEntry['type'][] = ['announce', 'command', 'wait', 'comment'];
 
   let testing = $state(false);
   let testResult = $state<{ kind: string; output: string; exit_code: number } | null>(null);
@@ -72,7 +72,7 @@
         value={String(entry.value)}
         oninput={(e) => handleValueChange((e.target as HTMLInputElement).value)}
         class="w-full bg-deep-900 text-deep-100 text-xs border border-deep-600/40 rounded px-2 py-1"
-        placeholder={entry.type === 'send' ? 'save hold' : 'Comment text...'}
+        placeholder={entry.type === 'announce' ? 'Backing up…' : 'Comment text...'}
       />
     {/if}
     {#if testResult}

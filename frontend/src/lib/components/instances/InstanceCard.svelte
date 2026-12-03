@@ -10,7 +10,7 @@
     Cpu, MemoryStick, ShieldAlert, ShieldCheck, Users2, HardDrive
   } from '@lucide/svelte';
   import type { Instance, RoleInfo } from '$types/index';
-  import { deploymentBadge, enforcementNote, fmtMb, fmtUptime, memBar } from '$lib/instances/format';
+  import { statusBadge, fmtMb, fmtUptime, memBar } from '$lib/instances/format';
   import { roleInfo } from '$lib/instances/access';
 
   let {
@@ -42,22 +42,13 @@
         {/if}
       </div>
       <p class="text-[10px] uppercase tracking-wider text-deep-400 mt-1">
-        {instance.owner} · {instance.backend} · port {instance.port} · up {fmtUptime(instance.uptime)}
+        {instance.owner} · port {instance.port}{#if instance.query_port} / {instance.query_port}{/if} · up {fmtUptime(instance.uptime)}
       </p>
     </div>
     <div class="flex flex-col items-end gap-1 shrink-0">
-      <span class="px-1.5 py-0.5 border text-[10px] uppercase tracking-wider {deploymentBadge(instance.deployment)}" title={enforcementNote(instance)}>
-        {instance.deployment}
+      <span class="px-1.5 py-0.5 border text-[10px] uppercase tracking-wider {statusBadge(instance.status)}" title="Limits enforced by the container runtime">
+        docker
       </span>
-      {#if instance.enforcement === 'advisory'}
-        <span class="flex items-center gap-1 text-[10px] text-amber-400" title={enforcementNote(instance)}>
-          <ShieldAlert size={10} /> advisory limits
-        </span>
-      {:else}
-        <span class="flex items-center gap-1 text-[10px] text-teal-400" title={enforcementNote(instance)}>
-          <ShieldCheck size={10} /> enforced
-        </span>
-      {/if}
     </div>
   </div>
 

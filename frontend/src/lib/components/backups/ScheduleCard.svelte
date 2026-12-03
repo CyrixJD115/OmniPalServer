@@ -1,11 +1,11 @@
 <script lang="ts">
-  /** Scheduled backups: cadence, worlds, retention, and live scheduler status. */
+  /** Scheduled backups: cadence, retention, and live scheduler status. */
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import type { SchedulerConfig } from '$types/index';
   import { CalendarClock, Save } from '@lucide/svelte';
 
-  let { worlds, canEdit, instanceId }: { worlds: string[]; canEdit: boolean; instanceId: string } = $props();
+  let { canEdit, instanceId }: { canEdit: boolean; instanceId: string } = $props();
 
   let cfg = $state<SchedulerConfig | null>(null);
   let saving = $state(false);
@@ -22,11 +22,8 @@
         trash_days: c.trash_days ?? 7,
         skip_if_idle: c.skip_if_idle ?? false,
         verify: c.verify ?? true,
-        // Older settings could hold full_backup=false with no include list,
-        // which produced empty archives; scheduled backups are whole worlds.
-        full_backup: true,
+        save_first: c.save_first ?? true,
         compression: c.compression === 'store' ? 'store' : 'deflate',
-        worlds: c.worlds ?? [],
       };
       dirty = false;
     } catch (e: any) {
@@ -42,13 +39,6 @@
   });
 
   function touch() { dirty = true; }
-
-  function toggleWorld(w: string) {
-    if (!cfg) return;
-    const list = cfg.worlds ?? [];
-    cfg.worlds = list.includes(w) ? list.filter((x) => x !== w) : [...list, w];
-    touch();
-  }
 
   async function save() {
     if (!cfg) return;
@@ -96,22 +86,14 @@
       </div>
       <div class="flex flex-wrap gap-x-5 gap-y-2 text-xs text-deep-300">
         <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" bind:checked={cfg.verify} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Verify each backup</label>
-        <label class="flex items-center gap-2 cursor-pointer" title="When the server is stopped and no world file changed since the last backup, skip that world">
-          <input type="checkbox" bind:checked={cfg.skip_if_idle} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Skip unchanged worlds</label>
+        <label class="flex items-center gap-2 cursor-pointer" title="When the server is stopped and no save file changed since the last backup, skip the run">
+          <input type="checkbox" bind:checked={cfg.skip_if_idle} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Skip unchanged saves</label>
+        <label class="flex items-center gap-2" title="Save the world through the game REST API before archiving (when running)">
+          <input type="checkbox" bind:checked={cfg.save_first} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Save world first</label>
         <label class="flex items-center gap-2">Compression
           <select bind:value={cfg.compression} onchange={touch} disabled={!canEdit} class="input text-xs py-1">
             <option value="deflate">Compressed</option><option value="store">Stored</option>
           </select></label>
-      </div>
-      <div>
-        <span class="block text-deep-400 text-xs uppercase tracking-wider mb-2">Worlds <span class="normal-case tracking-normal">(none selected = every world)</span></span>
-        <div class="flex flex-wrap gap-2">
-          {#each worlds as w (w)}
-            <label class="flex items-center gap-1.5 text-xs cursor-pointer px-2 py-1 mc-slot {cfg.worlds?.includes(w) ? 'ring-1 ring-pal-400/60' : ''}">
-              <input type="checkbox" checked={cfg.worlds?.includes(w)} onchange={() => toggleWorld(w)} disabled={!canEdit} class="accent-pal-500" /> {w}
-            </label>
-          {/each}
-        </div>
       </div>
       {#if canEdit}
         <div class="flex items-center gap-3">

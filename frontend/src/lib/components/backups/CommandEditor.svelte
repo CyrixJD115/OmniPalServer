@@ -13,7 +13,7 @@
   let addingTo = $state<'before' | 'after'>('before');
 
   function addEntry() {
-    const entry: CommandEntry = { type: 'send', value: '' };
+    const entry: CommandEntry = { type: 'announce', value: '' };
     if (activeTab === 'before') {
       onchange([...before, entry], after);
     } else {

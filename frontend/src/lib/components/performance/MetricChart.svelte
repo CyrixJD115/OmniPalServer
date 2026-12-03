@@ -8,7 +8,7 @@
     points: { t: number; v: number | null }[];
     label: string;
     unit?: string;
-    color?: 'teal' | 'bedrock' | 'yellow' | 'red';
+    color?: 'teal' | 'pal' | 'yellow' | 'red';
     max?: number | null;
     digits?: number;
     gapSecs?: number;
@@ -53,7 +53,7 @@
 
   const stroke: Record<string, string> = {
     teal: 'rgb(var(--c-teal-400))',
-    bedrock: 'rgb(var(--pal-400))',
+    pal: 'rgb(var(--pal-400))',
     yellow: 'rgb(var(--c-yellow-400))',
     red: 'rgb(var(--c-red-400))',
   };
@@ -75,9 +75,9 @@
     <span class="font-mono text-lg font-bold text-strong">{fmt(hovered ? hovered.v : latest)}</span>
   </div>
   {#if valid.length < 2}
-    <div class="h-[140px] flex items-center justify-center text-xs text-deep-400 mc-slot">Waiting for samples…</div>
+    <div class="h-[140px] flex items-center justify-center text-xs text-deep-400 pal-slot">Waiting for samples…</div>
   {:else}
-    <svg bind:this={svg} viewBox="0 0 {W} {H}" preserveAspectRatio="none" class="w-full h-[140px] mc-slot overflow-visible"
+    <svg bind:this={svg} viewBox="0 0 {W} {H}" preserveAspectRatio="none" class="w-full h-[140px] pal-slot overflow-visible"
          role="img" aria-label="{label} over time" onpointermove={move} onpointerleave={() => (hover = null)}>
       {#each [0.25, 0.5, 0.75] as g (g)}
         <line x1="0" x2={W} y1={H * g} y2={H * g} stroke="currentColor" class="text-deep-600/30" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />

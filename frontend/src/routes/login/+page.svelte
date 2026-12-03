@@ -50,7 +50,7 @@
     <div class="flex items-center gap-3 mb-6 pb-4 border-b-2 border-deep-600/40">
       <img src="/favicon.png" alt="" class="w-8 h-8" />
       <div>
-        <h1 class="mc-heading text-strong font-bold text-sm uppercase tracking-widest">OmniPal</h1>
+        <h1 class="pal-heading text-strong font-bold text-sm uppercase tracking-widest">OmniPal</h1>
         <p class="text-deep-400 text-xs uppercase tracking-wider">Control Panel</p>
       </div>
     </div>

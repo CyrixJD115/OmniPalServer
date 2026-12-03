@@ -6,7 +6,10 @@ export const serverStatus = writable<ServerStatus>({
   status: 'stopped',
   pid: null,
   uptime: 0,
-  version: null,
+  build_id: null,
+  container: '',
+  crash_count: 0,
+  auto_restart: true,
 });
 
 // Capped at 2000 lines with stable per-line keys and rAF batching — see

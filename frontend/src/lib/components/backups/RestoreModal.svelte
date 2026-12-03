@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** Confirm restoring a backup over its world. */
+  /** Confirm restoring a backup over the current save tree. */
   import type { Backup } from '$types/index';
   import { formatBytes } from '$lib/utils';
   import { TriangleAlert, X } from '@lucide/svelte';
@@ -30,7 +30,7 @@
         <button class="btn-ghost p-1" onclick={oncancel} disabled={busy} aria-label="Close"><X size={14} /></button>
       </div>
       <p class="text-deep-200">
-        Replace world <b class="text-strong">{target.world}</b> with
+        Replace the current save tree with
         <code class="font-mono bg-deep-800/60 px-1">{target.filename}</code>
         ({formatBytes(target.size_bytes)}, {new Date(target.modified).toLocaleString()}).
       </p>
@@ -44,12 +44,12 @@
       <label class="flex items-center gap-2 cursor-pointer text-deep-200">
         <input type="checkbox" bind:checked={startAfter} class="accent-pal-500" /> Start the server after restoring
       </label>
-      <label class="block text-deep-300">Type the world name to confirm
-        <input class="input w-full mt-1 text-xs" bind:value={typed} placeholder={target.world} disabled={busy} />
+      <label class="block text-deep-300">Type the file name to confirm
+        <input class="input w-full mt-1 text-xs" bind:value={typed} placeholder={target.filename} disabled={busy} />
       </label>
       <div class="flex justify-end gap-2">
         <button onclick={oncancel} class="btn-secondary text-xs" disabled={busy}>Cancel</button>
-        <button onclick={() => onconfirm(startAfter)} disabled={busy || typed.trim() !== target.world}
+        <button onclick={() => onconfirm(startAfter)} disabled={busy || typed.trim() !== target.filename}
                 class="btn-danger text-xs px-4 py-1.5 uppercase tracking-wider disabled:opacity-40">{busy ? 'Restoring…' : 'Restore'}</button>
       </div>
     </div>

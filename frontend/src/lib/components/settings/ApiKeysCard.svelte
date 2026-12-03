@@ -104,7 +104,7 @@
 
   <div class="space-y-4">
     <!-- Where to call -->
-    <div class="mc-slot p-3 space-y-2 text-xs">
+    <div class="pal-slot p-3 space-y-2 text-xs">
       <div class="flex items-center justify-between gap-2">
         <span class="text-deep-400 uppercase tracking-wider text-[10px]">Base URL — same address &amp; port as this panel</span>
         <button onclick={() => copy(baseUrl, 'Base URL copied')} class="text-pal-400 hover:text-pal-300" title="Copy base URL"><Copy size={12} /></button>

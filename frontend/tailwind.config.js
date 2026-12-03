@@ -10,7 +10,7 @@
  * Palette roles:
  *   deep     — neutral surfaces & text (flips per mode; "minecraft" theme
  *              swaps in an earthy ramp)
- *   bedrock  — the ACCENT ramp; re-pointed per theme (cyan, green, blue, …)
+ *   pal      — the ACCENT ramp; re-pointed per theme (palworld yellow, blue, …)
  *   strong   — highest-emphasis text (near-white in dark, near-black in light)
  *   overlay  — modal scrims
  *   red/green/yellow/teal/blue/purple/indigo — semantic status colors,
@@ -40,7 +40,7 @@ export default {
           900: rgb('--deep-900'),
           950: rgb('--deep-950'),
         },
-        bedrock: {
+        pal: {
           50: rgb('--pal-50'),
           100: rgb('--pal-100'),
           200: rgb('--pal-200'),
@@ -92,14 +92,15 @@ export default {
         indigo: { 400: rgb('--c-indigo-400') },
       },
       borderRadius: {
-        DEFAULT: '2px',
-        sm: '2px',
+        DEFAULT: '4px',
+        sm: '3px',
+        md: '6px',
+        lg: '10px',
       },
       fontFamily: {
-        minecraft: ['"Press Start 2P"', 'monospace'],
         body: ['Montserrat', 'system-ui', 'sans-serif'],
         mono: ['"JetBrains Mono"', '"Fira Code"', 'monospace'],
-        terminal: ['"JetBrains Mono"', '"VT323"', 'monospace'],
+        terminal: ['"JetBrains Mono"', 'monospace'],
       },
       boxShadow: {
         // Classic hard "block" shadows (Minecraft-style). Color comes from a

@@ -1,17 +1,18 @@
 <script lang="ts">
   /** Player history table with per-row moderation actions. */
-  import type { KnownPlayer, PlayerAction } from '$types/players';
-  import { PERMISSION_CLASS, ago, dateTime, duration } from '$lib/players/format';
-  import { Ban, Copy, Crown, ListChecks, ListX, LogOut, MessageSquare, ShieldHalf, Trash2, Undo2 } from '@lucide/svelte';
+  import type { PlayerRecord } from '$types/index';
+  import { ago, dateTime, duration } from '$lib/players/format';
+  import { Ban, Copy, ListPlus, ListX, LogOut, Trash2, Zap } from '@lucide/svelte';
   import { addToast } from '$stores/toast';
 
-  let { players, running, bansSupported, can, onaction, empty }: {
-    players: KnownPlayer[];
-    running: boolean;
-    bansSupported: boolean;
-    can: { kick: boolean; ban: boolean; op: boolean };
-    onaction: (action: PlayerAction, p: KnownPlayer) => void;
-    empty: string;
+  type PlayerAction = 'kick' | 'ban' | 'unban' | 'whitelist_add' | 'whitelist_remove' | 'forget';
+
+  let { players, onlineKeys, can, onaction, ontogglewhitelist }: {
+    players: PlayerRecord[];
+    onlineKeys: Set<string>;
+    can: { kick: boolean; ban: boolean };
+    onaction: (action: PlayerAction, p: PlayerRecord) => void;
+    ontogglewhitelist: (p: PlayerRecord) => void;
   } = $props();
 
   let now = $state(Date.now() / 1000);
@@ -33,13 +34,13 @@
         <th class="text-left py-2 px-3 font-medium">Status</th>
         <th class="text-right py-2 px-3 font-medium hidden md:table-cell">Sessions</th>
         <th class="text-right py-2 px-3 font-medium hidden md:table-cell">Playtime</th>
-        <th class="text-left py-2 px-3 font-medium hidden lg:table-cell">First seen</th>
+        <th class="text-left py-2 px-3 font-medium hidden lg:table-cell">Last seen</th>
         <th class="text-right py-2 px-3 font-medium">Actions</th>
       </tr>
     </thead>
     <tbody>
-      {#each players as p (p.name)}
-        {@const online = p.online_since !== null}
+      {#each players as p (p.key)}
+        {@const online = onlineKeys.has(p.user_id ?? `name:${p.name.toLowerCase()}`) || p.online_since !== null}
         <tr class="border-b border-deep-700/20 hover:bg-deep-800/30">
           <td class="py-2 px-3">
             <div class="flex items-center gap-2.5">
@@ -48,58 +49,56 @@
               <div class="min-w-0">
                 <p class="text-strong font-medium truncate flex items-center gap-1.5">
                   {p.name}
-                  {#if p.permission === 'operator'}<Crown size={11} class="text-yellow-400" />{/if}
+                  {#if p.level}<span class="text-[10px] text-deep-400 font-mono">lvl {p.level}</span>{/if}
                 </p>
-                <p class="text-[10px] text-deep-400 flex flex-wrap items-center gap-1.5">
-                  {#if p.xuid}
-                    <button class="font-mono hover:text-deep-200 flex items-center gap-1" onclick={() => copy(p.xuid ?? '')} title="Copy xuid">{p.xuid}<Copy size={9} /></button>
-                  {:else}<span>xuid unknown</span>{/if}
-                  <span class="{PERMISSION_CLASS[p.permission]} !text-[8px] !py-0 !px-1">{p.permission}</span>
-                  {#if p.allowlisted}<span class="badge-running !text-[8px] !py-0 !px-1">allowlist</span>{/if}
-                  {#if p.banned}<span class="badge-stopped !text-[8px] !py-0 !px-1">banned</span>{/if}
-                </p>
+                <p class="font-mono text-[10px] text-deep-400 truncate max-w-[18rem]" title={p.user_id ?? ''}>{p.user_id ?? p.key}</p>
               </div>
+              <button class="btn-ghost p-1 opacity-50 hover:opacity-100" title="Copy userId"
+                      onclick={() => p.user_id && copy(p.user_id)}>
+                <Copy size={11} />
+              </button>
             </div>
           </td>
-          <td class="py-2 px-3 whitespace-nowrap">
+          <td class="py-2 px-3">
             {#if online}
-              <span class="flex items-center gap-1.5 text-teal-300"><span class="status-dot bg-teal-400"></span>online {duration(now - (p.online_since ?? now))}</span>
+              <span class="badge-running">online</span>
             {:else}
-              <span class="text-deep-400" title={dateTime(p.last_seen)}>seen {ago(p.last_seen, now)}</span>
+              <span class="badge-stopped">offline</span>
             {/if}
+            {#if p.whitelisted}<span class="badge-info ml-1" title="On the panel whitelist">wl</span>{/if}
+            {#if p.banned}<span class="badge-stopped ml-1" title="In the ban ledger">banned</span>{/if}
           </td>
           <td class="py-2 px-3 text-right font-mono hidden md:table-cell">{p.sessions}</td>
-          <td class="py-2 px-3 text-right font-mono hidden md:table-cell">{duration(p.playtime_secs + (online ? now - (p.online_since ?? now) : 0))}</td>
-          <td class="py-2 px-3 text-deep-400 hidden lg:table-cell" title={dateTime(p.first_seen)}>{new Date(p.first_seen * 1000).toLocaleDateString()}</td>
+          <td class="py-2 px-3 text-right font-mono hidden md:table-cell">{duration(p.playtime_secs)}</td>
+          <td class="py-2 px-3 hidden lg:table-cell" title={dateTime(p.last_seen)}>
+            <span class="text-deep-300">{ago(p.last_seen, now)}</span>
+            {#if p.last_ip}<span class="block text-[10px] text-deep-500 font-mono">{p.last_ip}</span>{/if}
+          </td>
           <td class="py-2 px-3">
-            <div class="flex justify-end gap-0.5">
-              {#if can.kick && online && running}
-                <button onclick={() => onaction('tell', p)} class="btn-ghost p-1.5" title="Message"><MessageSquare size={12} /></button>
-                <button onclick={() => onaction('kick', p)} class="btn-ghost p-1.5 text-yellow-400" title="Kick"><LogOut size={12} /></button>
+            <div class="flex justify-end gap-1">
+              {#if online && can.kick}
+                <button class="btn-ghost p-1.5 text-yellow-300" title="Kick" onclick={() => onaction('kick', p)}><LogOut size={13} /></button>
               {/if}
-              {#if can.op}
-                <button onclick={() => onaction('permission', p)} class="btn-ghost p-1.5 text-pal-300" title="Permission level"><ShieldHalf size={12} /></button>
-                {#if p.allowlisted}
-                  <button onclick={() => onaction('allowlist_remove', p)} class="btn-ghost p-1.5 text-deep-300" title="Remove from allowlist"><ListX size={12} /></button>
-                {:else}
-                  <button onclick={() => onaction('allowlist_add', p)} class="btn-ghost p-1.5 text-teal-300" title="Add to allowlist"><ListChecks size={12} /></button>
-                {/if}
-              {/if}
-              {#if can.ban && bansSupported && running}
+              {#if can.ban}
                 {#if p.banned}
-                  <button onclick={() => onaction('pardon', p)} class="btn-ghost p-1.5 text-teal-300" title="Pardon"><Undo2 size={12} /></button>
+                  <button class="btn-ghost p-1.5 text-teal-300" title="Unban" onclick={() => onaction('unban', p)}><Zap size={13} /></button>
                 {:else}
-                  <button onclick={() => onaction('ban', p)} class="btn-ghost p-1.5 text-red-400" title="Ban"><Ban size={12} /></button>
+                  <button class="btn-ghost p-1.5 text-red-300" title="Ban" onclick={() => onaction('ban', p)}><Ban size={13} /></button>
                 {/if}
               {/if}
-              {#if can.op && !online}
-                <button onclick={() => onaction('forget', p)} class="btn-ghost p-1.5 text-deep-400" title="Forget history"><Trash2 size={12} /></button>
+              {#if can.ban}
+                {#if p.whitelisted}
+                  <button class="btn-ghost p-1.5 text-deep-300" title="Remove from whitelist" onclick={() => ontogglewhitelist(p)}><ListX size={13} /></button>
+                {:else}
+                  <button class="btn-ghost p-1.5 text-teal-300" title="Add to whitelist" onclick={() => ontogglewhitelist(p)}><ListPlus size={13} /></button>
+                {/if}
+              {/if}
+              {#if can.ban}
+                <button class="btn-ghost p-1.5 text-deep-400" title="Forget history" onclick={() => onaction('forget', p)}><Trash2 size={13} /></button>
               {/if}
             </div>
           </td>
         </tr>
-      {:else}
-        <tr><td colspan="6" class="text-center py-10 text-deep-400">{empty}</td></tr>
       {/each}
     </tbody>
   </table>

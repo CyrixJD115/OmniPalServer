@@ -29,10 +29,13 @@
   $effect(() => { saveSetting('op_console_tab', tab); });
 
   async function send(cmd: string) {
+    // Palworld's console takes no stdin; the only "command" is an in-game
+    // announcement through the game REST API.
     try {
-      await api.sendCommand(cmd);
+      await api.announce(cmd);
+      addToast('Announced in-game', 'success');
     } catch (e: any) {
-      addToast(`Command failed: ${e.message}`, 'error');
+      addToast(`Announce failed: ${e.message}`, 'error');
     }
   }
 
@@ -46,7 +49,7 @@
   async function act(action: string) {
     acting = action;
     try {
-      const res = await api.serverAction(action);
+      const res = await api.serverAction(action as 'start' | 'stop' | 'kill' | 'restart' | 'update');
       addToast(res.message, res.success ? 'success' : 'error');
       // No refetch-and-set here: the console websocket pushes status
       // transitions (type "status"), which the layout folds into the store.
@@ -104,7 +107,7 @@
     <div class="flex flex-wrap items-center justify-end gap-3 text-xs">
       <span class="{$isServerRunning ? 'badge-running' : 'badge-stopped'} !text-[9px] !py-0.5 inline-flex items-center gap-1.5">
         <span class="w-1.5 h-1.5 rounded-full {$isServerRunning ? 'bg-teal-400 animate-pulse' : 'bg-deep-400'}"></span>
-        {$serverStatus.status}{#if $isServerRunning && $serverStatus.version}<span class="font-mono opacity-70 hidden sm:inline">· {$serverStatus.version}</span>{/if}
+        {$serverStatus.status}{#if $isServerRunning && $serverStatus.build_id}<span class="font-mono opacity-70 hidden sm:inline">· build {$serverStatus.build_id}</span>{/if}
       </span>
       {#if $userPermissions.includes('SERVER_MANAGE')}
         <div class="flex gap-2 flex-wrap justify-end">
@@ -146,7 +149,7 @@
       onclear={clearLines}
       onsend={send}
       canSend={$userPermissions.includes('CONSOLE_SEND')}
-      sendPlaceholder="Enter command..."
+      sendPlaceholder="Announce in-game…"
     />
   {:else}
     <div class="card">

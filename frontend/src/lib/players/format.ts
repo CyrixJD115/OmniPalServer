@@ -21,9 +21,3 @@ export function ago(unix: number, now = Date.now() / 1000): string {
 export function dateTime(unix: number): string {
   return new Date(unix * 1000).toLocaleString();
 }
-
-export const PERMISSION_CLASS: Record<string, string> = {
-  operator: 'badge-warn',
-  member: 'badge-info',
-  visitor: 'badge-stopped',
-};

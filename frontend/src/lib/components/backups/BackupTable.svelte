@@ -39,13 +39,13 @@
       </tr>
     </thead>
     <tbody>
-      {#each backups as b (b.world + b.filename)}
+      {#each backups as b (b.filename)}
         {@const m = b.meta}
         <tr class="border-b border-deep-700/20 hover:bg-deep-800/30">
           <td class="py-2 px-3 min-w-0">
             <p class="flex items-center gap-1.5">
               {#if b.kind === 'auto'}<Clock size={11} class="text-pal-300 shrink-0" />{/if}
-              <span class="text-strong font-medium">{b.world}</span>
+              <span class="text-strong font-medium">{b.filename}</span>
               <span class="{b.kind === 'auto' ? 'badge-info' : 'badge-running'} !text-[8px] !py-0 !px-1">{b.kind}</span>
             </p>
             <p class="font-mono text-[10px] text-deep-400 truncate max-w-[22rem]" title={b.filename}>{b.filename}</p>
@@ -60,10 +60,10 @@
                 {:else}
                   <span class="flex items-center gap-1 text-deep-400"><ShieldQuestion size={11} />not verified</span>
                 {/if}
-                {#if m.live}<span class="flex items-center gap-1 text-yellow-300" title="Taken while running with save hold; {m.truncated} file(s) cut to the held length"><Zap size={10} />live</span>{/if}
+                {#if m.live}<span class="flex items-center gap-1 text-yellow-300" title="Taken while the server was running (REST save first)"><Zap size={10} />live</span>{/if}
                 <span>{m.files.toLocaleString()} files</span>
                 <span>{duration(m.duration_ms)}</span>
-                {#if m.server_version}<span class="font-mono text-deep-400">{m.server_version}</span>{/if}
+                {#if m.build_id}<span class="font-mono text-deep-400">build {m.build_id}</span>{/if}
               </span>
             {:else}
               <span class="text-[10px] text-deep-400">no metadata (older backup)</span>

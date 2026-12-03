@@ -8,11 +8,9 @@
   import { userPermissions } from '$stores/auth';
   import { activeInstance } from '$stores/instances';
   import AppearanceCard from '$lib/components/settings/AppearanceCard.svelte';
-  import BackendCard from '$lib/components/settings/BackendCard.svelte';
   import SupervisorCard from '$lib/components/settings/SupervisorCard.svelte';
   import AccessCard from '$lib/components/settings/AccessCard.svelte';
   import ApiKeysCard from '$lib/components/settings/ApiKeysCard.svelte';
-  import CurseForgeCard from '$lib/components/settings/CurseForgeCard.svelte';
   import AppInfoCard from '$lib/components/settings/AppInfoCard.svelte';
   import { Palette, Server, ShieldCheck, Plug, Info } from '@lucide/svelte';
 
@@ -68,13 +66,10 @@
         {#if $activeInstance}
           <p class="text-[11px] text-deep-400">These apply to the active instance, <b class="text-strong">{$activeInstance.name}</b>. Switch instances in the sidebar.</p>
         {/if}
-        <BackendCard {canManage} />
         <SupervisorCard {canEditSettings} />
       {:else if section === 'security'}
         <AccessCard {canEditSettings} />
         <ApiKeysCard />
-      {:else if section === 'integrations'}
-        <CurseForgeCard {canEditSettings} />
       {:else}
         <AppInfoCard />
       {/if}

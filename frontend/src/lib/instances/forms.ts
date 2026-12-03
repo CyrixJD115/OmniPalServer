@@ -6,29 +6,57 @@ import type { AccessEntry } from '$types/index';
 
 export interface CreateInstanceForm {
   name: string;
-  backend: 'vanilla' | 'endstone';
-  deployment: string;
-  dockerImage: string;
-  dockerMounts: string;
+  gamePort: string | number;
+  queryPort: string | number;
   memory: string | number;
   cpus: string | number;
-  port: string | number;
-  vanillaVersion: string;
-  endstoneVersion: string;
-  installAfter: boolean;
+  image: string;
+  mounts: string;
   autostart: boolean;
+  multithreading: boolean;
+  community: boolean;
+  enableUe4ss: boolean;
 }
 
 export interface EditInstanceForm {
   name: string;
   port: string | number;
+  queryPort: string | number;
   memory: string | number;
   cpus: string | number;
-  deployment: string;
-  dockerImage: string;
-  dockerMounts: string;
+  image: string;
+  mounts: string;
   autostart: boolean;
+  multithreading: boolean;
+  community: boolean;
+  enableUe4ss: boolean;
   access: AccessEntry[];
+}
+
+export function toPayload(form: CreateInstanceForm): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    name: form.name,
+    port: Number(form.gamePort) || 0,
+    palworld: {
+      query_port: Number(form.queryPort) || 0,
+      flags: {
+        multithreading: form.multithreading,
+        community: form.community,
+      },
+      enable_ue4ss: form.enableUe4ss,
+    },
+    autostart: form.autostart,
+  };
+  if (Number(form.memory) > 0) payload.memory_mb = Number(form.memory);
+  if (Number(form.cpus) > 0) payload.cpus = Number(form.cpus);
+  const mounts = parseMounts(form.mounts);
+  if (form.image.trim() || mounts.length) {
+    payload.docker = {
+      image: form.image.trim() || null,
+      extra_mounts: mounts,
+    };
+  }
+  return payload;
 }
 
 /** Parse the one-per-line "host:container[:opts]" textarea into a mount list. */

@@ -17,9 +17,7 @@
 
   type Tab = 'backups' | 'create' | 'schedule' | 'hooks' | 'activity';
   let tab = $state<Tab>('backups');
-  let worlds = $state<string[]>([]);
   let backups = $state<Backup[]>([]);
-  let filterWorld = $state('');
   let filterKind = $state<'all' | 'auto' | 'manual'>('all');
   let loading = $state(true);
   let trashOpen = $state(false);
@@ -49,9 +47,8 @@
   async function loadAll(mine: number) {
     loading = true;
     try {
-      const [w, s] = await Promise.all([api.listWorlds(), api.getBackupSettings()]);
+      const [s] = await Promise.all([api.getBackupSettings()]);
       if (mine !== epoch) return;
-      worlds = w;
       backupSettings.set(s);
       cmdBefore = s.pre_post?.before ?? [];
       cmdAfter = s.pre_post?.after ?? [];
@@ -65,7 +62,7 @@
   }
 
   async function loadBackups() {
-    try { backups = (await api.listBackups(filterWorld || undefined)).backups; } catch { /* keep the last list */ }
+    try { backups = (await api.listBackups()).backups; } catch { /* keep the last list */ }
   }
 
   // Refresh the list when a job finishes.
@@ -83,12 +80,12 @@
 
   async function del(b: Backup) {
     try {
-      await api.deleteBackup(b.world, b.filename);
+      await api.deleteBackup(b.filename);
       await loadBackups();
       addToast('Moved to trash', 'info', 6000, {
         label: 'Undo',
         callback: async () => {
-          try { await api.restoreBackup(b.world, b.filename); await loadBackups(); } catch (e: any) { addToast(`Undo failed: ${e.message}`, 'error'); }
+          try { await api.restoreFromTrash(b.filename); await loadBackups(); } catch (e: any) { addToast(`Undo failed: ${e.message}`, 'error'); }
         },
       });
     } catch (e: any) { addToast(`Delete failed: ${e.message}`, 'error'); }
@@ -97,7 +94,7 @@
   async function verify(b: Backup) {
     verifying = b.filename;
     try {
-      const r = await api.verifyBackup(b.world, b.filename);
+      const r = await api.verifyBackup(b.filename);
       addToast(r.ok ? `Verified: ${r.entries} entries OK (${r.elapsed_ms} ms)` : `Verification failed: ${r.error}`, r.ok ? 'success' : 'error');
       await loadBackups();
     } catch (e: any) { addToast(`Verify failed: ${e.message}`, 'error'); }
@@ -105,14 +102,14 @@
   }
 
   async function download(b: Backup) {
-    try { await api.downloadBackup(b.world, b.filename); } catch (e: any) { addToast(`Download failed: ${e.message}`, 'error'); }
+    try { await api.downloadBackup(b.filename); } catch (e: any) { addToast(`Download failed: ${e.message}`, 'error'); }
   }
 
   async function restore(startAfter: boolean) {
     if (!restoreTarget) return;
     restoring = true;
     try {
-      const r = await api.restoreToWorld(restoreTarget.world, restoreTarget.filename, startAfter);
+      const r = await api.restoreBackup(restoreTarget.filename, startAfter);
       addToast(r.message, 'success');
       restoreTarget = null;
     } catch (e: any) { addToast(`Restore failed: ${e.message.replace(/^API Error \d+: /, '')}`, 'error'); }
@@ -169,10 +166,6 @@
   {#if tab === 'backups'}
     <div class="card">
       <div class="flex flex-wrap items-center gap-2 mb-3">
-        <select bind:value={filterWorld} onchange={loadBackups} class="input w-44 text-xs py-1.5" aria-label="World">
-          <option value="">All worlds</option>
-          {#each worlds as w (w)}<option value={w}>{w}</option>{/each}
-        </select>
         <select bind:value={filterKind} class="input w-32 text-xs py-1.5" aria-label="Kind">
           <option value="all">All kinds</option><option value="manual">Manual</option><option value="auto">Scheduled</option>
         </select>
@@ -189,9 +182,9 @@
       {/if}
     </div>
   {:else if tab === 'create'}
-    <CreateBackupCard {worlds} canCreate={can.create} oncreated={loadBackups} />
+    <CreateBackupCard canCreate={can.create} oncreated={loadBackups} />
   {:else if tab === 'schedule'}
-    <ScheduleCard {worlds} canEdit={can.settings} instanceId={$activeInstance?.id ?? 'default'} />
+    <ScheduleCard canEdit={can.settings} instanceId={$activeInstance?.id ?? 'default'} />
   {:else if tab === 'hooks'}
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
       <div class="card lg:col-span-2">
@@ -203,9 +196,8 @@
       </div>
       <div class="card text-xs space-y-2 text-deep-300 leading-relaxed">
         <h2 class="card-header flex items-center gap-2"><ListChecks size={14} /> Optional</h2>
-        <p>Hooks are optional. When the server is running, the panel itself sends <code>save hold</code>, waits for <code>save query</code>, copies the held snapshot, and always sends <code>save resume</code>, even if the backup fails.</p>
-        <p>Use hooks for extras: announce the backup in chat (<code>send</code> → <code>say Backing up…</code>), wait, or run a host script (<code>command</code>, if enabled on this host).</p>
-        <p class="text-deep-400">Existing <code>save hold</code> / <code>save resume</code> hooks keep working and are not sent twice.</p>
+        <p>Hooks are optional. When the server is running, the panel asks the game to save first (REST), then archives <code>Pal/Saved</code>, even if the backup fails otherwise.</p>
+        <p>Use hooks for extras: announce the backup in-game (<code>announce</code> → <code>Backing up…</code>), wait, or run a script inside the panel container (<code>command</code>, if enabled on this host).</p>
       </div>
     </div>
   {:else if tab === 'activity'}
@@ -234,5 +226,5 @@
   {/if}
 </div>
 
-<TrashModal bind:open={trashOpen} world={filterWorld} canDelete={can.del} onchanged={loadBackups} />
+<TrashModal bind:open={trashOpen} canDelete={can.del} onchanged={loadBackups} />
 <RestoreModal target={restoreTarget} busy={restoring} onconfirm={restore} oncancel={() => (restoreTarget = null)} />

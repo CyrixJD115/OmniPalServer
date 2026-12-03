@@ -1,21 +1,20 @@
 <script lang="ts">
   /**
-   * Dashboard summary tiles: players online, last backup (and the next
-   * scheduled one), pack health from the compatibility checker, and the
-   * running version. Each tile links to its page and only loads what the
-   * user may see.
+   * Dashboard summary tiles: players online (game REST API), the last backup
+   * and the next scheduled one, installed vs latest build, and UE4SS state.
+   * Each tile links to its page and only loads what the user may see.
    */
   import { api } from '$lib/api/client';
   import { userPermissions } from '$stores/auth';
   import { serverStatus } from '$stores/index';
-  import { compact } from '$lib/compat/format';
-  import { Users, HardDrive, ShieldCheck, ShieldAlert, Tag } from '@lucide/svelte';
+  import { Users, HardDrive, ArrowUpCircle, CheckCircle2, XCircle, Puzzle } from '@lucide/svelte';
 
   let { instanceId }: { instanceId: string } = $props();
 
-  let players = $state<{ online: string[]; max: number | null } | null>(null);
+  let players = $state<{ count: number; names: string[] } | null>(null);
+  let restOk = $state(true);
   let backup = $state<{ at: string | null; verified: boolean | null; next: string | null; enabled: boolean } | null>(null);
-  let health = $state<{ bad: number; critical: number; events: number } | null>(null);
+  let version = $state<{ installed: string | null; latest: string | null; update_available: boolean } | null>(null);
 
   const can = (p: string) => $userPermissions.includes(p);
 
@@ -37,9 +36,13 @@
     $serverStatus.status;
     const mine = ++epoch;
     if (can('PLAYERS_VIEW')) {
-      api.knownPlayers()
-        .then((k) => { if (mine === epoch) players = { online: k.players.filter((p) => p.online_since !== null).map((p) => p.name), max: k.max_players }; })
-        .catch(() => undefined);
+      api.listPlayers()
+        .then((r) => {
+          if (mine !== epoch) return;
+          restOk = r.rest_ok;
+          players = { count: r.count, names: r.players.map((p) => p.name) };
+        })
+        .catch(() => { if (mine === epoch) restOk = false; });
     }
     if (can('BACKUPS_VIEW')) {
       Promise.all([api.listBackups(), api.getSchedulerConfig().catch(() => null)])
@@ -55,45 +58,86 @@
         })
         .catch(() => undefined);
     }
-    if (can('ADDONS_VIEW')) {
-      api.getCompat()
-        .then((r) => { if (mine === epoch) health = { bad: r.packs.filter((p) => p.status === 'error').length, critical: r.summary.critical, events: r.summary.events }; })
+    if (can('SERVER_VIEW')) {
+      api.serverVersion()
+        .then((v) => {
+          if (mine !== epoch) return;
+          version = {
+            installed: v.installed.build_id,
+            latest: v.latest.manifest_id ?? v.latest.build_id ?? null,
+            update_available: v.update_available,
+          };
+        })
         .catch(() => undefined);
     }
   });
-
-  const version = $derived(($serverStatus as any)?.version as string | undefined);
 </script>
 
 <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
   {#if can('PLAYERS_VIEW')}
     <a href="/players" class="card !p-4 hover:border-pal-500/40 transition-colors block">
-      <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Players online</span><Users size={15} class="text-pal-400" /></div>
-      <p class="mt-2 text-xl font-bold font-mono text-strong">{players ? players.online.length : '–'}{#if players?.max}<span class="text-deep-400 text-sm"> / {players.max}</span>{/if}</p>
-      <p class="text-[11px] text-deep-400 truncate">{players?.online.length ? players.online.join(', ') : $serverStatus.status === 'running' ? 'Nobody online' : 'Server stopped'}</p>
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-[10px] uppercase tracking-wider text-deep-400">Players online</span>
+        <Users size={15} class="text-teal-400" />
+      </div>
+      {#if !restOk}
+        <p class="text-sm text-deep-400">REST API unavailable</p>
+      {:else}
+        <p class="text-2xl font-bold font-mono text-strong">{players?.count ?? 0}</p>
+        <p class="text-[10px] text-deep-400 truncate" title={players?.names.join(', ')}>
+          {players?.names.length ? players.names.join(', ') : 'nobody online'}
+        </p>
+      {/if}
     </a>
   {/if}
+
   {#if can('BACKUPS_VIEW')}
     <a href="/backups" class="card !p-4 hover:border-pal-500/40 transition-colors block">
-      <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Last backup</span><HardDrive size={15} class="text-pal-400" /></div>
-      <p class="mt-2 text-xl font-bold text-strong {backup && !backup.at ? 'text-yellow-300' : ''}">{backup ? (backup.at ? ago(backup.at) : 'Never') : '–'}</p>
-      <p class="text-[11px] text-deep-400 truncate">
-        {#if backup?.verified === false}<span class="text-red-300">failed verification · </span>{:else if backup?.verified}<span class="text-teal-300">verified · </span>{/if}
-        {backup?.enabled ? (backup.next ? `next ${until(backup.next)}` : 'scheduled') : 'no schedule'}
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-[10px] uppercase tracking-wider text-deep-400">Backups</span>
+        <HardDrive size={15} class="text-pal-400" />
+      </div>
+      {#if backup?.at}
+        <p class="text-sm font-semibold text-strong">{ago(backup.at)}</p>
+        <p class="text-[10px] text-deep-400 flex items-center gap-1 mt-0.5">
+          {#if backup.verified === true}<CheckCircle2 size={10} class="text-teal-400" /> verified
+          {:else if backup.verified === false}<XCircle size={10} class="text-red-400" /> failed check
+          {/if}
+          {#if backup.enabled && backup.next}
+            <span class="ml-auto">next {until(backup.next)}</span>
+          {/if}
+        </p>
+      {:else}
+        <p class="text-sm text-deep-400">No backups yet</p>
+      {/if}
+    </a>
+  {/if}
+
+  {#if can('SERVER_VIEW')}
+    <a href="/performance" class="card !p-4 hover:border-pal-500/40 transition-colors block">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-[10px] uppercase tracking-wider text-deep-400">Server build</span>
+        <ArrowUpCircle size={15} class={version?.update_available ? 'text-yellow-300' : 'text-teal-400'} />
+      </div>
+      <p class="text-sm font-mono text-strong truncate">{version?.installed ?? 'not installed'}</p>
+      <p class="text-[10px] text-deep-400 flex items-center gap-1 mt-0.5">
+        {#if version?.update_available}
+          <span class="text-yellow-300">update available</span>
+        {:else}
+          up to date
+        {/if}
       </p>
     </a>
   {/if}
-  {#if can('ADDONS_VIEW')}
-    <a href="/addons" class="card !p-4 hover:border-pal-500/40 transition-colors block {health?.critical ? 'border-l-4 border-l-red-400' : ''}">
-      <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Pack health</span>
-        {#if health && (health.bad || health.critical)}<ShieldAlert size={15} class="text-red-400" />{:else}<ShieldCheck size={15} class="text-teal-400" />{/if}</div>
-      <p class="mt-2 text-xl font-bold text-strong">{health ? (health.bad ? `${health.bad} pack${health.bad === 1 ? '' : 's'} failing` : 'Healthy') : '–'}</p>
-      <p class="text-[11px] text-deep-400 truncate">{health ? `${health.critical} critical · ${compact(health.events)} log events` : 'Checking…'}</p>
+
+  {#if can('MODS_VIEW')}
+    <a href="/mods" class="card !p-4 hover:border-pal-500/40 transition-colors block">
+      <div class="flex items-center justify-between mb-2">
+        <span class="text-[10px] uppercase tracking-wider text-deep-400">Mods</span>
+        <Puzzle size={15} class="text-purple-400" />
+      </div>
+      <p class="text-sm text-strong truncate">UE4SS · logic · native</p>
+      <p class="text-[10px] text-deep-400">Manage on the Mods page</p>
     </a>
   {/if}
-  <div class="card !p-4">
-    <div class="flex items-center justify-between"><span class="text-[10px] uppercase tracking-wider text-deep-400">Version</span><Tag size={15} class="text-pal-400" /></div>
-    <p class="mt-2 text-sm font-bold font-mono text-strong truncate">{version ?? 'unknown'}</p>
-    <p class="text-[11px] text-deep-400"><a href="/settings#server" class="hover:text-deep-200">Change version →</a></p>
-  </div>
 </div>

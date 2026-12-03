@@ -6,7 +6,7 @@
    */
   import { ServerCog } from '@lucide/svelte';
   import type { HostInfo } from '$types/index';
-  import { deploymentBadge, fmtMb } from '$lib/instances/format';
+  import { statusBadge, fmtMb } from '$lib/instances/format';
 
   let { hostInfo, memoryPercent, diskPercent }: {
     hostInfo: HostInfo;
@@ -44,21 +44,11 @@
       <p class="text-[10px] text-deep-400 mt-0.5">host reserve {fmtMb(hostInfo.reserve_mb)} (monitoring-only budget)</p>
     </div>
     <div>
-      <p class="text-deep-400 uppercase tracking-wider text-[10px] mb-1">Enforcement backends</p>
-      <div class="flex flex-wrap gap-1.5">
-        <span class="px-1.5 py-0.5 border text-[10px] uppercase {deploymentBadge('native')}">native</span>
-        <span class="px-1.5 py-0.5 border text-[10px] uppercase {deploymentBadge('systemd')} {hostInfo.capabilities.systemd ? '' : 'opacity-40'}">
-          systemd {#if !hostInfo.capabilities.systemd}(unavailable){/if}
-        </span>
-        <span class="px-1.5 py-0.5 border text-[10px] uppercase {deploymentBadge('docker')} {hostInfo.capabilities.docker ? '' : 'opacity-40'}">
-          docker {#if !hostInfo.capabilities.docker}(unavailable){/if}
-        </span>
+      <p class="text-deep-400 uppercase tracking-wider text-[10px] mb-1">Runtime</p>
+      <div class="flex flex-wrap gap-1.5 items-center">
+        <span class="px-1.5 py-0.5 border text-[10px] uppercase {statusBadge('running')}">docker</span>
+        <span class="text-[10px] text-deep-400">{hostInfo.capabilities.docker ? `daemon ${hostInfo.capabilities.docker}` : 'daemon unreachable'}</span>
       </div>
-      {#if hostInfo.capabilities.systemd && !hostInfo.capabilities.linger}
-        <p class="text-[10px] text-amber-400 mt-1">
-          linger off — systemd units stop at logout; run <code>loginctl enable-linger $USER</code> for boot-persistent servers
-        </p>
-      {/if}
     </div>
   </div>
 </div>
