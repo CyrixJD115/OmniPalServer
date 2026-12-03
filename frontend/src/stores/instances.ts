@@ -15,9 +15,21 @@ export const activeInstance = derived(
   ([list, id]) => list.find((i) => i.id === id) ?? list.find((i) => i.id === 'default') ?? list[0] ?? null,
 );
 
+/** Store emissions invalidate every consumer, so identical data must not
+ *  re-set — the 8s status poll would otherwise re-render the whole panel
+ *  four times a minute. Lists are tiny; a JSON compare is plenty. */
+function sameInstances(a: Instance[], b: Instance[]): boolean {
+  return a.length === b.length && a.every((x, i) => JSON.stringify(x) === JSON.stringify(b[i]));
+}
+
+function publishInstances(list: Instance[]) {
+  const current = get(instances);
+  if (!sameInstances(current, list)) instances.set(list);
+}
+
 export async function loadInstances(): Promise<Instance[]> {
   const list = await api.listInstances();
-  instances.set(list);
+  publishInstances(list);
   const scope = fallbackInstanceId(get(activeInstanceId), list);
   if (scope !== get(activeInstanceId)) activeInstanceId.set(scope);
   setInstance(scope);
@@ -49,7 +61,7 @@ export async function refreshInstances(): Promise<void> {
   // forgotten tab used to keep hitting the panel every few seconds.
   if (typeof document !== 'undefined' && document.hidden) return;
   try {
-    instances.set(await api.listInstances());
+    publishInstances(await api.listInstances());
   } catch {
     /* keep the last known list */
   }

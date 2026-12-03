@@ -6,7 +6,7 @@
    */
   import { api } from '$lib/api/client';
   import { userPermissions } from '$stores/auth';
-  import { serverStatus } from '$stores/index';
+  import { isServerRunning } from '$stores/index';
   import { Users, HardDrive, ArrowUpCircle, CheckCircle2, XCircle, Puzzle } from '@lucide/svelte';
 
   let { instanceId }: { instanceId: string } = $props();
@@ -31,9 +31,7 @@
   }
 
   let epoch = 0;
-  $effect(() => {
-    instanceId;
-    $serverStatus.status;
+  async function reload() {
     const mine = ++epoch;
     if (can('PLAYERS_VIEW')) {
       api.listPlayers()
@@ -70,6 +68,24 @@
         })
         .catch(() => undefined);
     }
+  }
+
+  // Reload only on real changes: the instance switcher, a genuine
+  // start/stop flip (a derived boolean — the status store itself emits an
+  // object per WS frame and must not be a dependency), plus a slow tick so
+  // "last backup"/"next run" stay current. The debounce collapses the
+  // bursts a store emission storm would otherwise turn into fetch storms.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    instanceId;
+    $isServerRunning;
+    clearTimeout(timer);
+    timer = setTimeout(() => void reload(), 150);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => {
+    const tick = setInterval(() => void reload(), 30_000);
+    return () => clearInterval(tick);
   });
 </script>
 

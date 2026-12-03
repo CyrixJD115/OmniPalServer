@@ -38,18 +38,38 @@ pub(super) struct RunSpec {
 }
 
 /// The panel's own uid/gid: game containers must write the bind mounts as
-/// the same user the panel runs as, or the panel cannot edit them.
+/// the same user the panel runs as, or the panel cannot edit them. Root is
+/// the one value that may never pass through: psp's init.sh refuses to run
+/// the game as PUID/PGID 0 and exits, which with the container restart
+/// policy becomes a crash loop — map it to the conventional 1000 pair.
 fn panel_uid_gid() -> (u32, u32) {
     #[cfg(unix)]
     {
-        (
+        sanitize_uid_gid(
             nix::unistd::getuid().as_raw(),
             nix::unistd::getgid().as_raw(),
         )
     }
     #[cfg(not(unix))]
     {
-        (1000, 1000)
+        sanitize_uid_gid(1000, 1000)
+    }
+}
+
+fn sanitize_uid_gid(uid: u32, gid: u32) -> (u32, u32) {
+    (
+        if uid == 0 { 1000 } else { uid },
+        if gid == 0 { 1000 } else { gid },
+    )
+}
+
+/// `Keep` only means keep once there is something to keep: without an
+/// installed manifest the start installs first.
+fn effective_update_mode(installed_build_id: Option<&str>, requested: UpdateMode) -> UpdateMode {
+    if installed_build_id.is_none() && requested == UpdateMode::Keep {
+        UpdateMode::Update
+    } else {
+        requested
     }
 }
 
@@ -93,6 +113,16 @@ pub(super) fn docker_run_args(
         .image
         .clone()
         .unwrap_or_else(|| config.docker_image.clone());
+    // A never-installed instance has no appmanifest yet; starting it with
+    // UPDATE_ON_BOOT=false leaves start.sh without a server binary, the
+    // container exits instantly and the restart policy crash-loops it. The
+    // first start always installs.
+    let update = effective_update_mode(
+        crate::palworld::version::installed(&ctx.paths.root)
+            .build_id
+            .as_deref(),
+        update,
+    );
     let env = container_env(ctx, update);
     // The ini is the source of truth for the REST password/port.
     let ini = tokio_ini_snapshot(&ctx.paths.palworld_settings_path());
@@ -321,5 +351,36 @@ mod docker_args_tests {
         let args = plain(&run_args(&s));
         let restart = args.iter().position(|a| a == "--restart").unwrap();
         assert_eq!(args[restart + 1], "no");
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+
+    #[test]
+    fn root_panel_maps_to_the_conventional_pair() {
+        assert_eq!(sanitize_uid_gid(0, 0), (1000, 1000));
+        assert_eq!(sanitize_uid_gid(1000, 1000), (1000, 1000));
+        assert_eq!(sanitize_uid_gid(1002, 1003), (1002, 1003));
+    }
+
+    #[test]
+    fn first_start_installs_even_when_update_mode_is_keep() {
+        use crate::palworld::container_env::UpdateMode;
+        assert_eq!(
+            effective_update_mode(None, UpdateMode::Keep),
+            UpdateMode::Update
+        );
+        // An explicit user request always passes through.
+        assert_eq!(
+            effective_update_mode(None, UpdateMode::Beta),
+            UpdateMode::Beta
+        );
+        // Installed builds keep their requested mode.
+        assert_eq!(
+            effective_update_mode(Some("2394010"), UpdateMode::Keep),
+            UpdateMode::Keep
+        );
     }
 }

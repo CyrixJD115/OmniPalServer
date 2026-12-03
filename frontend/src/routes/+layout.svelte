@@ -195,7 +195,12 @@
     if (data.type === 'hello' && data.resumed === false) {
       consoleLines.clear();
     } else if (data.type === 'status') {
-      serverStatus.update(status => ({ ...status, status: data.status as typeof status.status }));
+      // A new object per frame would emit on every message and invalidate
+      // everything reading this store; only real transitions update it.
+      const next = data.status as typeof $serverStatus.status;
+      if (next !== $serverStatus.status) {
+        serverStatus.update(status => ({ ...status, status: next }));
+      }
     } else if (data.type === 'error_stats') {
       errorStats.set(data.errors as never);
     } else if (data.type === 'gap') {

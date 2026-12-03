@@ -63,7 +63,7 @@
   function navClass(href: string): string {
     const active = currentPath === href;
     const base = 'flex items-center gap-3 px-3 py-2.5 text-sm font-medium uppercase tracking-wider transition-all duration-150 border-l-2 rounded-r-md';
-    if (active) return `${base} bg-pal-500/15 border-pal-400 text-pal-300`;
+    if (active) return `${base} nav-active`;
     return `${base} border-transparent text-deep-300 hover:bg-deep-700/60 hover:border-deep-500 hover:text-deep-100`;
   }
 

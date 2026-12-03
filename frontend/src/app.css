@@ -288,6 +288,12 @@
     min-height: 100vh;
   }
 
+  /* Keyboard navigation gets a visible accent ring (inputs style their own). */
+  :focus-visible {
+    outline: 2px solid rgb(var(--pal-400) / 0.7);
+    outline-offset: 2px;
+  }
+
   ::selection {
     @apply bg-pal-500/30;
   }
@@ -368,6 +374,7 @@
 
   .card {
     @apply rounded-lg p-5;
+    position: relative;
     background: rgb(var(--deep-800) / 0.88);
     border: 1px solid rgb(var(--deep-600) / 0.55);
     box-shadow:
@@ -375,11 +382,49 @@
       0 6px 18px rgb(0 0 0 / 0.35);
     backdrop-blur: 2px;
   }
+  /* Palworld HUD signature: thin accent brackets on opposite corners. */
+  .card::before,
+  .card::after {
+    content: '';
+    position: absolute;
+    width: 12px;
+    height: 12px;
+    pointer-events: none;
+    border: 0 solid rgb(var(--pal-400) / 0.4);
+    transition: border-color 200ms ease;
+  }
+  .card::before {
+    top: -1px;
+    left: -1px;
+    border-top-width: 2px;
+    border-left-width: 2px;
+    border-top-left-radius: 9px;
+  }
+  .card::after {
+    bottom: -1px;
+    right: -1px;
+    border-bottom-width: 2px;
+    border-right-width: 2px;
+    border-bottom-right-radius: 9px;
+  }
+  .card:hover::before,
+  .card:hover::after {
+    border-color: rgb(var(--pal-400) / 0.85);
+  }
 
   .card-header {
     @apply mb-3 flex items-center gap-2 border-b-2 pb-2 text-sm font-bold uppercase tracking-wider;
     color: rgb(var(--color-strong));
     border-color: rgb(var(--deep-600) / 0.4);
+  }
+  .card-header::before {
+    content: '';
+    display: inline-block;
+    width: 4px;
+    height: 0.9em;
+    border-radius: 2px;
+    background: linear-gradient(180deg, rgb(var(--pal-400)), rgb(var(--pal-600)));
+    box-shadow: 0 0 8px rgb(var(--pal-500) / 0.45);
   }
 
   /* Buttons: soft Palworld HUD style — a gentle top sheen and a colored
@@ -394,6 +439,16 @@
       inset 0 1px 0 rgb(255 255 255 / 0.25),
       0 3px 8px rgb(0 0 0 / 0.35);
   }
+  .btn::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(115deg, transparent 32%, rgb(255 255 255 / 0.22) 50%, transparent 68%);
+    transform: translateX(-130%);
+    transition: transform 500ms ease;
+    pointer-events: none;
+  }
+  .btn:hover:not(:disabled)::after { transform: translateX(130%); }
   .btn:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
   .btn:active:not(:disabled) {
     transform: translateY(0);
@@ -563,9 +618,37 @@
     border-radius: 1px;
   }
 
-  /* Brand gem: the Omnipal mark glows in the active accent color. */
+  /* Brand gem: the Omnipal mark glows in the active accent color and
+     bobs gently — alive, not blinking. */
   .brand-gem {
     filter: drop-shadow(0 0 22px rgb(var(--pal-500) / 0.35));
+    animation: gem-float 6s ease-in-out infinite;
+  }
+  @keyframes gem-float {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-6px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .brand-gem { animation: none; }
+  }
+
+  /* Active sidebar entry: glowing accent rail, like a selected menu row. */
+  .nav-active {
+    position: relative;
+    background: rgb(var(--pal-500) / 0.12);
+    border-color: rgb(var(--pal-400) / 0.55);
+    color: rgb(var(--pal-300));
+  }
+  .nav-active::before {
+    content: '';
+    position: absolute;
+    left: -1px;
+    top: 18%;
+    bottom: 18%;
+    width: 3px;
+    border-radius: 2px;
+    background: rgb(var(--pal-400));
+    box-shadow: 0 0 10px rgb(var(--pal-400) / 0.55);
   }
 
   /* Dark scrim shared by every modal/popover backdrop. */
