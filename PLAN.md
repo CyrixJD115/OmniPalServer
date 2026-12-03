@@ -81,129 +81,89 @@ then restore the user's GPL-3.0 LICENSE), rename branch to `main`, fast-forward 
 ## DONE so far (with evidence)
 
 - Renamed everything omnibedrock→omnipal, obctl→opctl, OB_→OP_, `omb_`→`op_`,
-  CSS `--bedrock-*`→`--pal-*`, tailwind `bedrock-*`→`pal-*`,
-  `BEDROCK_SERVER_DIR`→`SERVER_DIR`(→being removed), crates
-  omnipal-{core,server,api} + opctl. Workspace compiled post-rename.
-- `git rm`'d: endstone/, bds.rs, broadcaster/, curseforge/, addons/,
-  addon_cache, compat/, systemd.rs, unit_helper.rs, server/unit.rs,
-  instances/{transport,migration}.rs, players/{files,tests}.rs,
-  backups/{live,tests}.rs, api/{addons,broadcaster,compat,packs,plugins,store,
-  upload}.rs, desktop.rs, tauri.conf.json, tests/, dev.py, launcher.py,
-  start.py, assets icon, deploy/{docker,nginx.conf,omnipal.service,
-  config.example.yaml}, frontend: lib/{addons,broadcaster,compat,store,
-  worldSync}, components/{addons,broadcaster,compat,store,plugins,
-  settings/Backend+CurseForge+VersionCompat,instances/MigrationPreflight},
-  routes/{addons,broadcaster,store,worlds}, types/{compat,migration}.ts,
-  stores/storeCache.ts, favicon.png, pixel fonts, frontend/Dockerfile.
-  (157 deletions staged.)
-- **Rewritten (new, compiling, tests green):**
-  - omnipal-core: paths.rs (InstancePaths, container paths), config/{model,cli,
-    file,load}.rs (Docker-only), files.rs (dropped .properties helpers; added
-    atomic_write_shared + tree). `cargo test -p omnipal-core` → 16 passed.
-  - omnipal-server/src/palworld/* (11 files; ~60 unit tests pass when built
-    standalone): ueini (tuple/INI parser), settings (full PalWorldSettings
-    schema in psp order + validate/seed/warnings), engine (Engine.ini defs),
-    flags (launch args), rest (docker-exec REST client), ue4ss (mods.txt
-    `Name : 1` grammar verified, zip classify/install), saves, whitelist
-    (+enforcer), bans ledger, version (ACF + steamcmd.net), container_env.
-  - omnipal-server: lib.rs, docker.rs (mounts/ensure_image/stats/exec-less),
-    server/{types,console,pipes,commands}.rs, instances/{types,mod,consts,
-    helpers,capabilities,ports,instance,builder}.rs (builder references
-    Backups API that must be written next — see below).
+  CSS `--bedrock-*`→`--pal-*`, tailwind `bedrock-*`→`pal-*`, crates
+  omnipal-{core,server,api} + opctl.
+- `git rm`'d all Bedrock-only modules and UI (endstone/bds/broadcaster/
+  curseforge/addons/compat/systemd/desktop/tauri/tests/python launchers/
+  pixel fonts/store & addons & broadcaster & worlds pages, etc.).
+- **omnipal-core rewritten** (Docker-only config, InstancePaths, files) — 16 tests.
+- **omnipal-server COMPLETE** (commits `8cbaa0d` + `c4fbd93`): palworld/
+  domain (11 modules), crate docker.rs, server/ supervisor (runtime, spawn,
+  server/docker run-spec, launch with ini seeding + managed pins, manager,
+  supervisor event loop), instances (types/manager with seeding + autostart,
+  ports, builder), players REST tracker, metrics (docker stats + REST fps),
+  backups (tar.gz create/verify/restore/trash/scheduler/hooks). **70 tests.**
+- **omnipal-api COMPLETE**: state, dispatch(+uploads), route table
+  (dispatch_authenticated), rest.rs (game REST proxy + version/update),
+  worldsettings.rs (typed ini editor), mods.rs, saves.rs, whitelist.rs,
+  players.rs (REST + ledger bans), backups.rs, instances.rs (palworld body),
+  explorer.rs (instance root + protected files), audit.rs, router.rs,
+  websocket.rs (console read-only + {announce}), server_proc.rs, openapi.json
+  (75 paths), docs.rs, auth (permissions MODS_*, curseforge removed), main.rs.
+  **9 tests.** Workspace `cargo build` + `clippy -D warnings` CLEAN.
 
 ## Remaining work, in order
 
-1. **server/ crate rest** (files listed under "Rewrite next").
-2. **players/** (REST-fed tracker), **metrics.rs** (docker-only), **backups/**
-   (tar.gz service; keep hooks.rs/schedule.rs/settings.rs mostly, adapt
-   worlds→instance save dir).
-3. **omnipal-api**: state.rs, dispatch*.rs (route table), server.rs, players.rs
-   (REST), properties.rs→worldsettings/engine, new mods.rs+saves.rs+
-   whitelist.rs handlers, websocket.rs (console read-only; drop broadcaster ws),
-   routes_list.rs, openapi.json, docs.rs, bundle/build ok; auth perms
-   (consts.rs: drop ADDONS/PLUGIN/STORE/BROADCASTER, add MODS_VIEW/MODS_MANAGE);
-   main.rs/server_proc.rs (drop desktop/unit-helper).
-4. **opctl**: CLI client (login/instances/status/start/stop/players/announce/
-   save/shutdown/kick/ban/unban/mods list-enable/whitelist/settings/backups/
-   rest <api> passthrough). Reads OP_URL/OP_TOKEN; also usable via
-   `docker exec omnipal opctl …`.
-5. **Docker deploy**: vendor psp (copy from /tmp/opencode/psp-palworld-server
-   or re-clone; keep commit fa0167a; add PSP_SOURCE.md + scripts/sync-psp.sh;
-   MUST keep psp's Dockerfile/scripts byte-identical), root Dockerfile
-   (ui→build→runtime; runtime installs docker CLI + supercronic NOT needed;
-   COPY deploy/palworld → /opt/psp-palworld-server; docker.sock expected),
-   docker-compose.yml (panel only; socket mount; volumes omnipal-data/
-   omnipal-logs/omnipal-cache; ports 17754; PUID/PGID env), .env.example,
-   .github workflow update, .gitignore (add instances? no—data dir external).
-6. **Frontend**: restyle (palworld theme default in theme.ts+app.css: navy
-   `--deep-*` ramp + yellow `--pal-*`; drop minecraft theme & pixel classes
-   mc-*→pal-* rename, drop Press Start 2P/VT323 from fonts.css+tailwind),
-   client.ts rewrite (drop store/broadcaster/compat/addons/plugins/backend;
-   add worldsettings/engine/mods/saves/whitelist/rest-actions), sidebar nav,
-   pages: world settings (typed, group cards), mods (UE4SS/logic/native 3-tab
-   + upload), saves (list + WorldOption warning), players (online from REST +
-   history + whitelist + bans), dashboard (drop broadcaster banners), settings
-   (supervisor + appearance + api keys + panel + instance palworld config),
-   instances modals (ports/palworld config), console (read-only + action bar).
-7. **README.md** full rewrite; delete PLAN.md when done.
-8. **Verification**: cargo fmt/clippy/test, npm check/build, `docker compose
-   config`, panel smoke run (`cargo run` with DATA_DIR=/tmp; login, create
-   instance, edit settings file), optional: start docker daemon
-   (`sudo systemctl start docker`) and build panel image. Do NOT build the
-   game image here (multi-GB download).
-9. Git: commit → rebase onto origin/main → rename to main → push (ff only).
+1. **opctl** (`backend/opctl/src/main.rs`): rewrite for the new API
+   (login/instances/status/start/stop/kill/restart/update/players/announce/
+   save/shutdown/kick/ban/unban/whitelist/worldsettings set/mods/saves/
+   backups/rest passthrough; OP_URL/OP_TOKEN; keep JSON pretty + `--json`).
+   Must compile (`cargo build -p opctl`).
+2. **Docker deploy**: vendor psp-palworld-server into `deploy/palworld/`
+   (copy from /tmp/opencode/psp-palworld-server — clone still exists, or
+   `git clone https://github.com/oMaN-Rod/psp-palworld-server` @ fa0167a;
+   keep Dockerfile+scripts BYTE-IDENTICAL; add `PSP_SOURCE.md` with the pin
+   and `scripts/sync-psp.sh`), root `Dockerfile` (ui→build→runtime stages:
+   rust+node build, runtime = debian slim + docker-cli + ca-certificates +
+   curl, COPY deploy/palworld → /opt/psp-palworld-server, EXPOSE 17754,
+   USER 1000, VOLUME /data, ENTRYPOINT ["omnipal"]), `docker-compose.yml`
+   (panel only: socket mount, named volumes omnipal-data/logs/cache, ports
+   17754:17754, PUID/PGID env), `.env.example`, `.dockerignore` update,
+   `.github/workflows/rust.yml` update (build image, no push), root
+   Cargo.toml `license` → `GPL-3.0-only`, README license → GPL-3.0.
+3. **Frontend** (biggest remaining chunk):
+   - restyle: theme.ts (default theme id 'palworld' navy/yellow; drop
+     'minecraft'), app.css (navy `--deep-*` ramp; keep --pal-* accent tokens;
+     replace pixel classes mc-* → pal-*, rounded corners, soft shadows),
+     tailwind.config.js (bedrock→pal key already renamed by sed — verify),
+     fonts.css (drop Press Start 2P + VT323), app.html pre-paint script
+     (omb→op keys already done; update theme list), Sidebar.svelte nav
+     (World Settings/Mods/Saves/Players/…), login page copy.
+   - client.ts: drop addon/store/broadcaster/backend/plugin APIs; add
+     getWorldSettings/saveWorldSetting/raw, getEngine/saveEngine, getMods/
+     enableMod/deleteMod/uploadMod, getSaves, getWhitelist/updateWhitelist/
+     addWhitelist/removeWhitelist, restAction(api, body), serverVersion,
+     bans list/ban/unban, instances create/update with palworld config.
+   - types/index.ts: Palworld types (ServerStatus{build_id,container,rest_ok},
+     Instance{port,query_port,palworld}, WorldSetting, Ue4ssMod, SaveWorld,
+     WhitelistDoc, BanEntry, PlayerRecord); drop addon/store/broadcaster/
+     backend/migration/compat types.
+   - pages: +page (dashboard: drop broadcaster banners), properties →
+     worldsettings (typed, grouped cards + warnings + raw editor) + engine
+     (route /properties keeps path or rename to /settings/world — simplest:
+     rewrite in place, add Engine tab), mods (3 tabs + upload), saves
+     (replaces /worlds), players (online + known + whitelist + bans modals),
+     console (read-only + announce bar), backups (drop world selectors),
+     instances (palworld config section in create/edit), settings (drop
+     BackendCard/CurseForgeCard; keep Access/ApiKeys/Appearance/Supervisor/
+     AppInfo), performance (fps chart instead of tps), login.
+   - stores: instances.ts, index.ts — remove backend/tps/broadcaster fields.
+   - components: delete leftovers referencing removed APIs
+     (settings/SupervisorCard ok; dashboard/AtAGlance rewrite for REST
+     players/fps; properties/PropertyRow → typed row).
+   - `npm run check` + `npm run build` must pass (frontend/build is embedded).
+4. **README.md** full rewrite (Docker-only quick start, ports table,
+   whitelist explanation, UE4SS/psp credits + license note, opctl usage,
+   GPL-3.0 section). Delete PLAN.md when done.
+5. **Verification**: `cargo fmt --check`, clippy, tests, `npm run check &&
+   npm run build`, `docker compose config` (needs compose plugin — or
+   validate YAML by hand), panel smoke run with DATA_DIR=/tmp/opanel
+   (login, instance create, worldsettings GET/PUT). Optional: start docker
+   daemon (`sudo systemctl start docker` works, passwordless sudo) and build
+   the panel image; DO NOT build the game image locally (multi-GB).
+6. **Git**: `git rebase -X theirs --onto origin/main --root master`
+   (resolve README add-add by taking replayed side, then `git checkout
+   origin/main -- LICENSE` to keep the user's GPL-3.0 LICENSE; verify
+   `git diff 47a80d2..HEAD` empty except LICENSE/README), rename master→
+   main, `git push -u origin main` (fast-forward only, no force).
 
-## Rewrite next (exact files, old bodies still present)
-
-- `server/mod.rs`, `server/runtime.rs`, `server/spawn.rs`, `server/docker.rs`,
-  `server/launch.rs`, `server/manager.rs`, `server/supervisor.rs`
-  (helpers.rs is done/generic; keep it).
-- `instances/manager.rs` (create/configure/remove; no deployment enum; docker
-  only; seed PalWorldSettings.ini via `WorldSettings::seed` + random
-  AdminPassword 16 chars; create dirs via InstancePaths::ensure_dirs).
-- `players.rs` + `players/tracker.rs` (reconcile from REST player list;
-  record name/userid/playerId/level/first-last seen/playtime; players.json).
-- `metrics.rs` (docker stats_all + per-instance disk; drop tps).
-- `backups.rs` module: mod.rs, service.rs (new: tar.gz via `tar`+`flate2`,
-  jobs/lock/events/trash/restore similar to old), archive.rs (create+verify+
-  restore of `server/`), types.rs (drop include_items/world-scoping → single
-  save per instance; keep hooks+schedule+settings mostly as-is, remove
-  save-hold validation), hooks.rs (keep), schedule.rs (keep, adapt call).
-- Delete leftover unused deps after: `hex`, `sha2`(api uses), `futures-util`
-  (server no), `tauri`, `walkdir`(still used). Prune workspace Cargo.toml.
-
-## API shape (design, to implement in api crate)
-
-- Keep: /auth/*, /roles*, /settings/panel, /settings/server (supervisor),
-  /audit, /server/status, /server/action, /server/rest (proxy RestClient:
-  info/players/metrics/settings/announce/save/shutdown/stop/kick/ban/unban),
-  /console/ws (read-only + `{"announce":…}` messages), /console/tail,
-  /performance/*, /backups/*, /files (explorer over the 4 instance mounts,
-  root param: server|mods|logicmods|nativemods), /instances*, /host, api-keys,
-  download-token, /build-id, /openapi.json, /api-docs, /health.
-- New: /worldsettings (+/raw, /{key}, warnings), /engine (+/raw,/{key}),
-  /mods (GET list all kinds, /enable /delete /upload multipart),
-  /saves (GET list + active), /whitelist (GET/PUT/POST add/remove/enabled),
-  /players/bans (GET/POST ban/unban).
-- Drop: /addons*, /store*, /broadcaster*, /worlds* (→/saves), /properties*
-  (→/worldsettings), /instances/{id}/plugins, command endpoint (→ /server/rest).
-- Permissions: remove ADDONS_VIEW/MANAGE, PLUGIN_MANAGE, STORE_VIEW/INSTALL,
-  BROADCASTER_VIEW/MANAGE, PLAYERS_OP (no op concept) → add MODS_VIEW,
-  MODS_MANAGE. PLAYERS_KICK/BAN stay; whitelist gated by PLAYERS_BAN.
-- Frontend types: ServerStatus{status,pid,uptime,build_id,crash_count,
-  auto_restart,limits}; Instance{port,query_port,palworld,resources,access,
-  autostart,status,…}; drop backend/tps/broadcaster/store/addon types.
-
-## Research digest
-
-→ `docs/PALWORLD_RESEARCH.md` (write next if not present — condensed from
-two subagent reports; corrections included: mods.txt `Name : 1` grammar,
-userId IS SteamID64, info/metrics/players field lists, `serverframetime`,
-RCON deprecated, no stdin, bans not listable, WorldOption.sav overrides ini,
-saves layout `SaveGames/0/<world-id>`, UE4SS 3.0.1 = psp pin, launch args).
-
-## Local hygiene (untracked, ignorable)
-
-`backend/data/`, `backend/logs/`, `bedrock_server/`, `.data/`, `__pycache__/`,
-`.venv` are stale local Bedrock-run leftovers (gitignored) — safe to delete,
-not required for the port. `frontend/vite.config.ts` is the copied example.
