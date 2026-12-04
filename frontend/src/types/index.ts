@@ -163,6 +163,8 @@ export interface Ue4ssMod {
   name: string;
   enabled: boolean;
   listed: boolean;
+  /** Listed in mods.txt but the folder is gone. */
+  orphan?: boolean;
   has_scripts: boolean;
   has_enabled_txt: boolean;
   size_bytes: number;

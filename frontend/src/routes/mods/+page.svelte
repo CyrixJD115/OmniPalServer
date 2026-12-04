@@ -19,6 +19,18 @@
   let logic = $state<LogicMod[]>([]);
   let native = $state<NativeMod[]>([]);
   let loading = $state(true);
+
+  /** Shipped with UE4SS 3.0.1; dimmed rows for these are stock defaults,
+   *  not user damage. */
+  const UE4SS_STOCK = [
+    'CheatManagerEnablerMod',
+    'SplitScreenMod',
+    'LineTraceMod',
+    'ActorDumperMod',
+    'jsbLuaProfilerMod',
+    'BPModLoaderMod',
+    'Keybinds',
+  ];
   let uploading = $state(false);
   let uploadProgress = $state(0);
   let fileInput = $state<HTMLInputElement | null>(null);
@@ -131,10 +143,16 @@
     <div class="card">
       {#each ue4ss?.mods ?? [] as m (m.name)}
         <div class="flex items-center gap-3 p-2 border-b border-deep-700/20 last:border-0 text-xs">
-          <span class="w-7 h-7 shrink-0 flex items-center justify-center rounded-sm {m.enabled ? 'bg-teal-500/20 text-teal-300' : 'bg-deep-700/50 text-deep-400'}"><Puzzle size={13} /></span>
+          <span class="w-7 h-7 shrink-0 flex items-center justify-center rounded-sm {m.orphan ? 'bg-yellow-500/20 text-yellow-300' : m.enabled ? 'bg-teal-500/20 text-teal-300' : 'bg-deep-700/50 text-deep-400'}"><Puzzle size={13} /></span>
           <span class="min-w-0 flex-1">
             <span class="block font-medium text-strong truncate">{m.name}</span>
-            <span class="text-[10px] text-deep-400">{formatBytes(m.size_bytes)}{#if !m.listed} · not in mods.txt (disabled){/if}{#if m.has_enabled_txt} · enabled.txt{/if}</span>
+            <span class="text-[10px] {m.orphan ? 'text-yellow-300' : 'text-deep-400'}">
+              {#if m.orphan}
+                in mods.txt but no folder — remove it from mods.txt to clear this row
+              {:else}
+                {formatBytes(m.size_bytes)}{#if !m.listed} · not in mods.txt (disabled){:else if UE4SS_STOCK.includes(m.name)} · UE4SS stock mod{/if}{#if m.has_enabled_txt} · enabled.txt{/if}
+              {/if}
+            </span>
           </span>
           {#if canManage}
             <button onclick={() => toggle(m)} class="btn-ghost p-1.5 {m.enabled ? 'text-yellow-300' : 'text-teal-300'}"

@@ -522,7 +522,9 @@ mod tests {
         );
         assert_eq!(
             host_path_from_mountinfo(btrfs, &with_slash("/data/instances/x/server")),
-            Some(with_slash("/var/lib/docker/volumes/vol/_data/instances/x/server"))
+            Some(with_slash(
+                "/var/lib/docker/volumes/vol/_data/instances/x/server"
+            ))
         );
     }
 

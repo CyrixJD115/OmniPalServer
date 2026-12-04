@@ -50,10 +50,25 @@ pub struct Ue4ssMod {
     pub modified: f64,
     /// Position in mods.txt (`None` when unlisted).
     pub order: Option<usize>,
+    /// Listed in mods.txt but the folder is gone — a ghost entry the UI
+    /// should surface as a warning, not a silent 0 B row.
+    pub orphan: bool,
+}
+
+/// Mods.txt names are matched to folders loosely: UE4SS is case-sensitive,
+/// but defensive matching keeps stray case differences from producing
+/// ghost rows.
+fn same_mod_name(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
 }
 
 /// Parse `mods.txt` → ordered (name, enabled) pairs, comments dropped.
 pub fn parse_mods_txt(text: &str) -> Vec<(String, bool)> {
+    // UE4SS 3.0.1's stock mods.txt ships with a UTF-8 BOM. U+FEFF survives
+    // whitespace stripping (it is a format character, not whitespace) and
+    // would poison the first mod's name — the panel showed a ghost entry and
+    // UE4SS itself silently skipped the mod at runtime.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut out = Vec::new();
     for raw in text.lines() {
         // UE4SS skips any line containing ';'.
@@ -94,10 +109,20 @@ pub fn render_mods_txt(entries: &[(String, bool)], comments: &[String]) -> Strin
 }
 
 /// Read mods.txt at `mods_dir`; a missing file yields an empty list.
+/// A BOM is stripped from the file on disk as well (one-time normalization):
+/// UE4SS's own parser misses the BOM'd first line, so leaving it would keep
+/// that mod disabled at runtime even though mods.txt says `: 1`.
 pub fn read_mods_txt(mods_dir: &Path) -> Vec<(String, bool)> {
-    std::fs::read_to_string(mods_dir.join("mods.txt"))
-        .map(|t| parse_mods_txt(&t))
-        .unwrap_or_default()
+    match std::fs::read_to_string(mods_dir.join("mods.txt")) {
+        Ok(t) => {
+            let normalized = t.strip_prefix('\u{feff}').unwrap_or(&t);
+            if normalized.len() != t.len() {
+                let _ = std::fs::write(mods_dir.join("mods.txt"), normalized);
+            }
+            parse_mods_txt(normalized)
+        }
+        Err(_) => Vec::new(),
+    }
 }
 
 /// The comment lines of mods.txt (kept so rewrites do not erase guidance
@@ -140,21 +165,26 @@ fn dir_size(dir: &Path) -> u64 {
 pub fn list_mods(mods_dir: &Path) -> Vec<Ue4ssMod> {
     let listed = read_mods_txt(mods_dir);
     let mut names: Vec<String> = listed.iter().map(|(n, _)| n.clone()).collect();
+    let mut folders: Vec<String> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(mods_dir) {
         for entry in entries.flatten() {
             if !entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 continue;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            if reserved(&name) || names.contains(&name) {
+            if reserved(&name) {
                 continue;
             }
-            names.push(name);
+            folders.push(name.clone());
+            if !names.iter().any(|n| same_mod_name(n, &name)) {
+                names.push(name.clone());
+            }
         }
     }
     let mut out = Vec::new();
     for name in names {
-        let listed_entry = listed.iter().position(|(n, _)| n == &name);
+        let listed_entry = listed.iter().position(|(n, _)| same_mod_name(n, &name));
+        let has_folder = folders.iter().any(|f| same_mod_name(f, &name));
         let enabled = listed_entry
             .and_then(|i| listed.get(i))
             .map(|(_, e)| *e)
@@ -175,6 +205,7 @@ pub fn list_mods(mods_dir: &Path) -> Vec<Ue4ssMod> {
             })
             .unwrap_or((false, false, 0, 0.0));
         out.push(Ue4ssMod {
+            orphan: listed_entry.is_some() && !has_folder,
             name,
             enabled,
             listed: listed_entry.is_some(),
@@ -495,6 +526,71 @@ pub fn install_archive(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn bom_is_stripped_and_normalized_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let mods = dir.path().join("Mods");
+        std::fs::create_dir_all(&mods).unwrap();
+        let bom = "\u{feff}";
+        std::fs::write(
+            mods.join("mods.txt"),
+            format!("{bom}CheatManagerEnablerMod : 1\nSplitScreenMod : 0\n"),
+        )
+        .unwrap();
+
+        let listed = read_mods_txt(&mods);
+        assert_eq!(listed[0], ("CheatManagerEnablerMod".to_owned(), true));
+        assert_eq!(listed[1], ("SplitScreenMod".to_owned(), false));
+
+        // F4 self-heal: the BOM is gone from the file itself, so UE4SS's
+        // own parser stops silently skipping the first mod.
+        let raw = std::fs::read_to_string(mods.join("mods.txt")).unwrap();
+        assert!(!raw.starts_with('\u{feff}'));
+        assert!(raw.starts_with("CheatManagerEnablerMod"));
+    }
+
+    #[test]
+    fn parse_tolerates_bom_and_spacing() {
+        let listed = parse_mods_txt("\u{feff}CheatManagerEnablerMod : 1\n  Keybinds   :  1 \n");
+        assert_eq!(
+            listed,
+            vec![
+                ("CheatManagerEnablerMod".to_owned(), true),
+                ("Keybinds".to_owned(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn orphans_and_case_are_matched_defensively() {
+        let dir = tempfile::tempdir().unwrap();
+        let mods = dir.path().join("Mods");
+        // Folder casing differs from mods.txt; a second listed mod has no
+        // folder at all (ghost entry).
+        std::fs::create_dir_all(mods.join("cheatmanagerenablermod")).unwrap();
+        std::fs::write(
+            mods.join("mods.txt"),
+            "CheatManagerEnablerMod : 1\nGhostMod : 1\nRealMod : 0\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(mods.join("RealMod")).unwrap();
+
+        let mods_list = list_mods(&mods);
+        let by_name = |n: &str| {
+            mods_list
+                .iter()
+                .find(|m| m.name.eq_ignore_ascii_case(n))
+                .unwrap()
+        };
+        let cheat = by_name("CheatManagerEnablerMod");
+        assert!(cheat.listed && !cheat.orphan, "case-insensitive match");
+        let ghost = by_name("GhostMod");
+        assert!(ghost.orphan, "listed but folder missing");
+        let real = by_name("RealMod");
+        assert!(real.listed && !real.orphan);
+    }
+
     use super::*;
 
     #[test]
