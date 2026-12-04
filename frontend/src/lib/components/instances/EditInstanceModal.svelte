@@ -103,9 +103,8 @@
         </div>
       </div>
 
-      {#if instance.id !== 'default'}
-        <div>
-          <p class="text-[10px] uppercase tracking-wider text-deep-400 mb-1">Shared access</p>
+      <div>
+        <p class="text-[10px] uppercase tracking-wider text-deep-400 mb-1">Shared access</p>
           <div class="space-y-1 mb-2">
             {#each editForm.access as entry (entry.user)}
               <div class="flex items-center justify-between gap-2 p-1.5 pal-slot text-xs min-w-0">
@@ -151,8 +150,7 @@
           </div>
           <p class="text-[10px] text-deep-400 mt-1">You cannot grant a capability you do not hold on this instance yourself.</p>
         </div>
-      {/if}
-    </div>
+      </div>
     <div class="modal-footer">
       <button onclick={onclose} class="btn-ghost text-xs px-3 py-1.5">Cancel</button>
       <button onclick={onsave} class="btn-primary text-xs px-4 py-1.5">Save</button>

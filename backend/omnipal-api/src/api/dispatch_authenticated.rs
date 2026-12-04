@@ -5,7 +5,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use omnipal_core::error::{ApiError, Result};
-use omnipal_server::instances::{DEFAULT_INSTANCE, Instance};
+use omnipal_server::instances::Instance;
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 
@@ -413,7 +413,7 @@ pub(super) async fn dispatch_authenticated(
             let mut list = Vec::new();
             for instance in s.instances.list().await {
                 let record = instance.record();
-                if record.id != DEFAULT_INSTANCE && !s.auth.can_access_instance(u, &record).await {
+                if !s.auth.can_access_instance(u, &record).await {
                     continue;
                 }
                 let mut item = instance.summary();

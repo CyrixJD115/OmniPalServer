@@ -7,9 +7,8 @@ use omnipal_core::{
     files::atomic_write,
 };
 use omnipal_server::{
-    instances::{DEFAULT_INSTANCE, Instance, InstanceManager},
+    instances::{Instance, InstanceManager},
     metrics::Metrics,
-    server::ServerManager,
 };
 use serde_json::{Value, json};
 use std::{collections::VecDeque, sync::Arc};
@@ -21,10 +20,6 @@ pub struct AppState {
     pub config: Arc<Config>,
     /// Every managed instance, including the migrated legacy `default`.
     pub instances: Arc<InstanceManager>,
-    /// Handles to the default instance's services; kept for the single-server
-    /// code paths and tests. Instance-scoped requests resolve through
-    /// `resolve_instance` instead.
-    pub server: ServerManager,
     pub auth: Auth,
     pub metrics: Metrics,
     pub shutdown: CancellationToken,
@@ -62,16 +57,9 @@ impl AppState {
             login_enabled = auth.login_enabled(),
             "authentication ready"
         );
-        // Every instance lives under <data>/instances/<id>; the registry
-        // creates the `default` instance on first boot.
-        let instances = Arc::new(
-            InstanceManager::new(config.clone(), auth.first_owner_username().await).await?,
-        );
-        let default = instances
-            .get(DEFAULT_INSTANCE)
-            .await
-            .ok_or_else(|| anyhow::anyhow!("default instance missing after init"))?;
-        let server = default.server.clone();
+        // No instance is seeded: the registry starts empty and the operator
+        // creates exactly the servers they need.
+        let instances = Arc::new(InstanceManager::new(config.clone()).await?);
         tracing::info!(
             elapsed_ms = started.elapsed().as_millis() as u64,
             docker = ?instances.capabilities().docker,
@@ -81,11 +69,9 @@ impl AppState {
         let metrics = Metrics::start(instances.clone(), config.clone(), shutdown.clone());
         // Every instance runs its own backup scheduler against its own settings.
         for instance in instances.list().await {
-            if instance.record().id != DEFAULT_INSTANCE {
-                instance
-                    .backups
-                    .start_scheduler(instance.operations.clone());
-            }
+            instance
+                .backups
+                .start_scheduler(instance.operations.clone());
         }
         let audit = match tokio::fs::read_to_string(config.logs_dir.join("audit.jsonl")).await {
             Ok(s) => s
@@ -98,7 +84,6 @@ impl AppState {
         let state = Self {
             config,
             instances,
-            server,
             auth,
             metrics,
             shutdown,
@@ -106,7 +91,6 @@ impl AppState {
             edits: Arc::new(Mutex::new(())),
             audit_entries: Arc::new(Mutex::new(audit)),
         };
-        default.backups.start_scheduler(default.operations.clone());
         tracing::info!(
             elapsed_ms = started.elapsed().as_millis() as u64,
             "all services initialized"
@@ -119,30 +103,44 @@ impl AppState {
             .require_instance(u, permission, &svc.record())
             .await
     }
+    /// Instance-scoped resolution: an explicit id (404 when missing or
+    /// inaccessible), or the first instance when no id was given. An empty
+    /// registry is a hard 404 — instance endpoints have nothing to act on.
     pub async fn resolve_instance(&self, id: Option<&str>, user: &User) -> Result<Arc<Instance>> {
-        let id = id.unwrap_or(DEFAULT_INSTANCE);
-        let instance = self
-            .instances
-            .get(id)
-            .await
-            .ok_or_else(|| ApiError::missing(format!("Instance '{id}' not found")))?;
+        let instance = match id {
+            Some(id) => self
+                .instances
+                .get(id)
+                .await
+                .ok_or_else(|| ApiError::missing(format!("Instance '{id}' not found")))?,
+            None => self.instances.first().await.ok_or_else(|| {
+                ApiError::missing("No instance exists yet — create one on the Instances page")
+            })?,
+        };
         let record = instance.record();
-        // The migrated default instance keeps the legacy panel's model: every
-        // authenticated user reaches it and role permissions gate each
-        // endpoint. Instances created afterwards are reachable by their owner,
-        // users with an access entry, the panel owner, and holders of the
-        // global INSTANCES_VIEW_ALL capability.
-        if record.id != DEFAULT_INSTANCE && !self.auth.can_access_instance(user, &record).await {
-            // Do not reveal whether the instance exists.
-            return Err(ApiError::missing(format!("Instance '{id}' not found")));
+        // Every instance plays by the same rules: owner, access entries,
+        // the panel-owner sentinel, or the global INSTANCES_VIEW_ALL
+        // capability. Unknown ids do not reveal whether they exist.
+        if !self.auth.can_access_instance(user, &record).await {
+            return Err(ApiError::missing(format!(
+                "Instance '{}' not found",
+                record.id
+            )));
         }
         Ok(instance)
     }
-    /// Latest metrics sample for one instance in the legacy single-server shape.
-    pub fn instance_metrics(&self, id: &str) -> Value {
-        if id == DEFAULT_INSTANCE {
-            return self.metrics.latest.borrow().clone();
+    /// Panel-level resolution for the dispatcher's signature: the first
+    /// instance when one exists, otherwise a throwaway handle the panel
+    /// endpoints never dereference. Never fails, so panel pages (auth,
+    /// roles, audit, the instance registry) work on an empty registry.
+    pub async fn resolve_panel(&self, _user: &User) -> Result<Arc<Instance>> {
+        match self.instances.first().await {
+            Some(instance) => Ok(instance),
+            None => Ok(self.instances.panel_fallback().await?),
         }
+    }
+    /// Latest metrics sample for one instance.
+    pub fn instance_metrics(&self, id: &str) -> Value {
         self.metrics.all.borrow()["instances"]
             .get(id)
             .cloned()

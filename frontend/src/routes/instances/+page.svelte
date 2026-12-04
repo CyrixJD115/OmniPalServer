@@ -263,7 +263,7 @@
     try {
       const res = await api.deleteInstance(deleting.id, deleteKeepData);
       addToast(res.message ?? 'Instance deleted', 'success');
-      if ($activeInstanceId === deleting.id) switchInstance('default');
+      if ($activeInstanceId === deleting.id) switchInstance('');
       deleting = null;
       deleteKeepData = false;
       await refreshInstances();
@@ -322,7 +322,7 @@
                     acting={acting}
                     canAct={$userPermissions.includes('SERVER_MANAGE') && canControl(i)}
                     canEdit={canEdit(i)}
-                    canDelete={(isPanelOwner() || i.owner === $currentUser?.username) && i.id !== 'default'}
+                    canDelete={isPanelOwner() || i.owner === $currentUser?.username}
                     roleCatalog={roleCatalog}
                     onact={(action) => act(i, action)}
                     onopen={() => open(i)}

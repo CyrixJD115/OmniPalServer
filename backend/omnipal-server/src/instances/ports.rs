@@ -6,7 +6,6 @@
 //! panel records only the game port per instance and derives a query port
 //! that does not collide with any other instance.
 
-use omnipal_core::config::Config;
 use omnipal_core::paths::InstancePaths;
 use std::net::SocketAddr;
 
@@ -73,23 +72,6 @@ pub async fn ensure_instance_port(paths: &InstancePaths, port: u16) {
         }
         Err(e) => tracing::warn!(%e, path = %path.display(), "reading PalWorldSettings.ini failed"),
     }
-}
-
-/// The game port of the legacy/first instance from its ini, else the
-/// Palworld default (used when no registry exists yet).
-pub async fn legacy_port(config: &Config) -> u16 {
-    let paths = InstancePaths::new(&config.data_dir, "default");
-    let path = paths.palworld_settings_path();
-    if let Ok(text) = tokio::fs::read_to_string(&path).await {
-        let doc = crate::palworld::settings::WorldSettings::parse(&text);
-        if let Some(v) = doc
-            .get("PublicPort")
-            .and_then(|v| v.trim().parse::<u16>().ok())
-        {
-            return v;
-        }
-    }
-    DEFAULT_GAME_PORT
 }
 
 #[cfg(test)]

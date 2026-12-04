@@ -2,12 +2,11 @@
 //! `instances.yaml`, and performs create/configure/remove under a single
 //! write lock (quota, id, and port checks all run inside that lock).
 
-use super::builder::{build_instance, default_record, launch_context};
+use super::builder::{build_instance, create_record, launch_context};
 use super::capabilities::DeployCapabilities;
 use super::capabilities::probe_capabilities;
-use super::consts::DEFAULT_INSTANCE;
 use super::helpers::container_name;
-use super::ports::{ensure_instance_port, legacy_port, port_bindable, ports_overlap};
+use super::ports::{ensure_instance_port, port_bindable, ports_overlap};
 use super::types::InstanceRecord;
 use crate::palworld::{engine::EngineIni, settings::WorldSettings};
 use crate::server::Status;
@@ -127,10 +126,13 @@ pub struct InstanceManager {
     config: Arc<Config>,
     instances: AsyncRwLock<BTreeMap<String, Arc<super::instance::Instance>>>,
     capabilities: DeployCapabilities,
+    /// A throwaway handle for panel-level routes on an empty registry (see
+    /// [`InstanceManager::panel_fallback`]). Built at most once per boot.
+    panel_fallback: AsyncRwLock<Option<Arc<super::instance::Instance>>>,
 }
 
 impl InstanceManager {
-    pub async fn new(config: Arc<Config>, default_owner: String) -> anyhow::Result<Self> {
+    pub async fn new(config: Arc<Config>) -> anyhow::Result<Self> {
         let capabilities = probe_capabilities().await;
         if capabilities.docker.is_none() {
             tracing::warn!(
@@ -139,7 +141,6 @@ impl InstanceManager {
             );
         }
         let registry = config.data_dir.join("instances.yaml");
-        let first_boot = !registry.exists();
         let mut records: BTreeMap<String, InstanceRecord> =
             match tokio::fs::read_to_string(&registry).await {
                 Ok(text) => serde_yaml::from_str(&text)
@@ -155,14 +156,10 @@ impl InstanceManager {
                 changed = true;
             }
         }
-        // Seed the placeholder instance only on the very first boot: an
-        // operator who deleted it (it squats 8211/27015) must not get it
-        // resurrected under them on every restart.
-        if first_boot && !records.contains_key(DEFAULT_INSTANCE) {
-            let port = legacy_port(&config).await;
-            records.insert(DEFAULT_INSTANCE.into(), default_record(default_owner, port));
-            changed = true;
-        }
+        // No instance is ever seeded: the registry starts empty and the
+        // operator creates exactly the servers they need. Pre-existing
+        // installs keep whatever they have — every record (including the
+        // legacy `default`) is now an ordinary, deletable instance.
         // Seed files before services come up (the supervisor reads the ini).
         for record in records.values() {
             seed_instance_files(record, &record.paths(&config.data_dir)).await?;
@@ -175,6 +172,7 @@ impl InstanceManager {
             config,
             instances: AsyncRwLock::new(instances),
             capabilities,
+            panel_fallback: AsyncRwLock::new(None),
         };
         if changed {
             manager.save().await?;
@@ -275,8 +273,38 @@ impl InstanceManager {
         self.instances.read().await.get(id).cloned()
     }
 
+    /// The first registered instance (id order), when any exists.
+    pub async fn first(&self) -> Option<Arc<super::instance::Instance>> {
+        self.instances.read().await.values().next().cloned()
+    }
+
     pub async fn list(&self) -> Vec<Arc<super::instance::Instance>> {
         self.instances.read().await.values().cloned().collect()
+    }
+
+    /// A throwaway instance handle for panel-level routes on an EMPTY
+    /// registry: the dispatcher's signature wants an instance, but panel
+    /// endpoints (auth, roles, audit, the instance registry itself…) never
+    /// touch it. The fallback is never persisted, never listed, and never
+    /// resolvable by id, so the registry stays genuinely empty until the
+    /// operator creates their first server. Its dirs do land on disk when
+    /// the handle is built (`instances/panel-fallback/`) — a harmless
+    /// remnant next to the real instances that follow.
+    pub async fn panel_fallback(&self) -> anyhow::Result<Arc<super::instance::Instance>> {
+        let mut cached = self.panel_fallback.write().await;
+        if let Some(instance) = cached.as_ref() {
+            return Ok(instance.clone());
+        }
+        let record = create_record(
+            "panel-fallback".into(),
+            "Panel".into(),
+            String::new(),
+            0,
+            Default::default(),
+        );
+        let instance = build_instance(&self.config, record).await?;
+        *cached = Some(instance.clone());
+        Ok(instance)
     }
 
     /// Check that no LIVE instance claims `game`/`query` and the OS can bind
@@ -480,12 +508,9 @@ impl InstanceManager {
     }
 
     /// Stop and remove an instance. `delete_data` also removes its server
-    /// files, backups, logs, and the game-files volume; the primary
-    /// `default` instance is permanent.
+    /// files, backups, logs, and the game-files volume. Every instance is
+    /// deletable — including the last one, which leaves the registry empty.
     pub async fn remove(&self, id: &str, delete_data: bool) -> anyhow::Result<()> {
-        if id == DEFAULT_INSTANCE {
-            bail!("the default instance cannot be deleted");
-        }
         let instance = self
             .get(id)
             .await

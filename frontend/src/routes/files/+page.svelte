@@ -6,7 +6,6 @@
   import { FolderTree, Info } from '@lucide/svelte';
 
   const canWrite = $derived($userPermissions.includes('FILES_WRITE'));
-
   // The explorer roots at the instance directory; these are the folders
   // that mean something to the game container (the rest is panel state).
   const layout: Array<{ dir: string; mounts: string; note: string }> = [
@@ -58,9 +57,16 @@
     </div>
   </details>
 
-  <FileExplorer
-    instanceId={$activeInstanceId ?? 'default'}
-    {canWrite}
-    serverRunning={$isServerRunning}
-  />
+  {#if !$activeInstanceId}
+    <div class="card text-center py-10 text-deep-400 text-xs">
+      <FolderTree size={24} class="mx-auto mb-3 opacity-50" />
+      No instances yet — create one on the Instances page, then browse its files here.
+    </div>
+  {:else}
+    <FileExplorer
+      instanceId={$activeInstanceId}
+      {canWrite}
+      serverRunning={$isServerRunning}
+    />
+  {/if}
 </div>

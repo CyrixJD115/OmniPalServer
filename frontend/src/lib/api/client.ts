@@ -189,7 +189,7 @@ export const api = {
    * loud — an implicitly scoped start/stop once landed on the wrong
    * instance when the instances grid used it. */
   activeAction: (action: 'start' | 'stop' | 'kill' | 'restart' | 'update') =>
-    request<ServerActionResponse>(`/instances/${encodeURIComponent(getInstance() || 'default')}/action`, {
+    request<ServerActionResponse>(`/instances/${encodeURIComponent(getInstance() || '')}/action`, {
       method: 'POST',
       body: JSON.stringify({ action }),
     }),
@@ -375,7 +375,7 @@ export const api = {
     }),
   downloadBackup: async (filename: string) => {
     const dt = await getDownloadToken();
-    const url = `${API_BASE}/backups/${encodeURIComponent(filename)}/download?dt=${encodeURIComponent(dt)}&instance=${encodeURIComponent(activeInstance || 'default')}`;
+    const url = `${API_BASE}/backups/${encodeURIComponent(filename)}/download?dt=${encodeURIComponent(dt)}&instance=${encodeURIComponent(activeInstance || '')}`;
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;

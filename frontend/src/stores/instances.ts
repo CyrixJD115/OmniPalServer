@@ -7,12 +7,13 @@ import type { Instance, HostInfo } from '$types/index';
 
 export const instances = writable<Instance[]>([]);
 export const hostInfo = writable<HostInfo | null>(null);
-export const activeInstanceId = persisted<string>('omnipal.active-instance', 'default');
+export const activeInstanceId = persisted<string>('omnipal.active-instance', '');
 
-/** The instance every page currently operates on. */
+/** The instance every page currently operates on; null when the registry is
+ *  empty (the panel shows create-first empty states). */
 export const activeInstance = derived(
   [instances, activeInstanceId],
-  ([list, id]) => list.find((i) => i.id === id) ?? list.find((i) => i.id === 'default') ?? list[0] ?? null,
+  ([list, id]) => list.find((i) => i.id === id) ?? list[0] ?? null,
 );
 
 /** Store emissions invalidate every consumer, so identical data must not

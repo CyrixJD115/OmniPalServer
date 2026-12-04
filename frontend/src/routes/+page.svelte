@@ -61,7 +61,7 @@
       </h1>
       <div class="accent-divider mt-2 w-48"></div>
     </div>
-    {#if $userPermissions.includes('SERVER_MANAGE')}
+    {#if $activeInstance && $userPermissions.includes('SERVER_MANAGE')}
       <div class="flex gap-2">
         <button onclick={() => act('start')} disabled={$isServerRunning || acting !== null}
                 class="btn-success flex items-center gap-2 text-xs">
@@ -79,6 +79,16 @@
     {/if}
   </div>
 
+  {#if !$activeInstance}
+    <div class="card text-center py-12 text-deep-400 text-xs">
+      <Puzzle size={26} class="mx-auto mb-3 opacity-50" />
+      <p class="text-sm text-strong font-semibold mb-1">No instances yet</p>
+      <p>
+        This panel manages one or more Palworld servers you create.
+        <a href="/instances" class="text-pal-400 hover:text-pal-300 underline">Create your first instance</a> to get started.
+      </p>
+    </div>
+  {:else}
   <!-- Status Cards -->
   <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
     <div class="card">
@@ -127,7 +137,8 @@
     </div>
   </div>
 
-  <AtAGlance instanceId={$activeInstance?.id || 'default'} />
+  <AtAGlance instanceId={$activeInstance.id} />
+  {/if}
 
   <!-- Quick Actions -->
   <div class="card">

@@ -10,6 +10,7 @@ use axum::{
 use omnipal_core::error::{ApiError, Result};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::audit::{audit_action, skip_generic_audit};
 use super::dispatch_authenticated::dispatch_authenticated;
@@ -236,15 +237,21 @@ pub(super) async fn dispatch(
     // Panel-level endpoints resolve the always-present default instead, so a
     // stale X-Instance header can no longer break auth, identity, or the
     // instance list itself.
-    let svc = if instance_scoped(&segments) {
+    // Instance-scoped routes need a real instance: explicit id, or the
+    // first one; an empty registry is a clean 404 before dispatch.
+    // Panel-level routes never touch the handle: the first instance when
+    // one exists, otherwise a throwaway (resolve_panel never fails), so
+    // auth/roles/audit/the instance registry keep working with zero
+    // instances.
+    let svc: Arc<omnipal_server::instances::Instance> = if instance_scoped(&segments) {
         state
             .resolve_instance(instance_id.as_deref(), &user)
             .await?
     } else {
-        state.resolve_instance(None, &user).await?
+        state.resolve_panel(&user).await?
     };
-    let result =
-        dispatch_authenticated(&state, &svc, &user, &method, &segments, &query, &body).await?;
+    let result = dispatch_authenticated(&state, &svc, &user, &method, &segments, &query, &body)
+        .await?;
     // Never include passwords, JWTs, or full edited documents in the audit trail.
     if method != Method::GET && result.status().is_success() && !skip_generic_audit(&segments) {
         let (action, detail, category) = audit_action(&segments, &method, &body);

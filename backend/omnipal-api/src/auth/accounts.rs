@@ -23,16 +23,6 @@ impl Auth {
             .get(username)
             .map(|u| u.quotas.clone())
     }
-    /// The bootstrap owner for the default instance's record.
-    pub async fn first_owner_username(&self) -> String {
-        let store = self.store.lock().await;
-        store
-            .users
-            .values()
-            .find(|u| is_owner_in_store(&store, u))
-            .map(|u| u.username.clone())
-            .unwrap_or_else(|| "Admin".into())
-    }
     pub async fn users(&self) -> Value {
         json!(
             self.store

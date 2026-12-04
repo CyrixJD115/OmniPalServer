@@ -101,7 +101,7 @@
 <div class="space-y-4">
   <div class="flex flex-wrap items-end justify-between gap-3">
     <div>
-      <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Console{#if $activeInstance && $activeInstance.id !== 'default'} <span class="text-deep-400 text-sm">· {$activeInstance.name}</span>{/if}</h1>
+      <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Console{#if $activeInstance} <span class="text-deep-400 text-sm">· {$activeInstance.name}</span>{/if}</h1>
       <div class="accent-divider mt-2 w-32"></div>
     </div>
     <div class="flex flex-wrap items-center justify-end gap-3 text-xs">

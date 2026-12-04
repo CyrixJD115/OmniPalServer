@@ -35,8 +35,6 @@ struct GameStats {
 
 #[derive(Clone)]
 pub struct Metrics {
-    /// Default instance in the single-server shape (performance page).
-    pub latest: watch::Receiver<Value>,
     /// Host capacity plus per-instance usage: {"host": {...}, "instances": {...}}.
     pub all: watch::Receiver<Value>,
     /// Recent samples per instance (running periods only), oldest first.
@@ -81,17 +79,12 @@ fn host_shape(system: &System) -> Value {
     })
 }
 
-fn stopped_metrics() -> Value {
-    json!({"timestamp":now(),"status":"stopped","cpu_percent":0.0,"memory_mb":0.0,"memory_percent":0.0,"fps":null,"players":null})
-}
-
 impl Metrics {
     pub fn start(
         manager: Arc<InstanceManager>,
         _config: Arc<Config>,
         shutdown: CancellationToken,
     ) -> Self {
-        let (latest_tx, latest) = watch::channel(stopped_metrics());
         let (all_tx, all) = watch::channel(json!({
             "timestamp": now(),
             "host": host_shape(&System::new()),
@@ -243,12 +236,6 @@ impl Metrics {
                     Ok((s, data)) => {
                         system = s;
                         record_history(&recorder, &data);
-                        if let Some(default) = data["instances"]
-                            .get(crate::instances::DEFAULT_INSTANCE)
-                            .cloned()
-                        {
-                            latest_tx.send_replace(default);
-                        }
                         all_tx.send_replace(data);
                     }
                     Err(e) => {
@@ -264,11 +251,7 @@ impl Metrics {
                 }
             }
         });
-        Self {
-            latest,
-            all,
-            history,
-        }
+        Self { all, history }
     }
 
     /// Samples for one instance newer than `since` (unix seconds).

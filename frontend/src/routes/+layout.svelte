@@ -185,7 +185,7 @@
       serverStatus.set(status);
     } catch { /* instance might not be reachable yet */ }
     // The WebSocket manager appends a fresh short-lived download token.
-    const instance = $activeInstanceId || 'default';
+    const instance = $activeInstanceId || '';
     const query = `instance=${encodeURIComponent(instance)}`;
     if ($userPermissions.includes('CONSOLE_VIEW')) unsubs.push(wsManager.connect(`/api/v1/console/ws?${query}`, onConsoleMessage));
     if ($userPermissions.includes('SERVER_VIEW')) unsubs.push(wsManager.connect(`/api/v1/performance/ws?${query}`, onMetricsMessage));

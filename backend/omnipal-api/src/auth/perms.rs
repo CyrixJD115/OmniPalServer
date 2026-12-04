@@ -70,18 +70,14 @@ impl Auth {
         }
         Ok(())
     }
-    /// Instance-scoped permission gate. The migrated default instance keeps
-    /// the legacy model (global role permissions only); other instances accept
-    /// the union of global and access-entry role permissions.
+    /// Instance-scoped permission gate: the union of global and
+    /// access-entry role permissions, identical for every instance.
     pub async fn require_instance(
         &self,
         user: &User,
         permission: &str,
         record: &omnipal_server::instances::InstanceRecord,
     ) -> Result<()> {
-        if record.id == omnipal_server::instances::DEFAULT_INSTANCE {
-            return self.require(user, permission).await;
-        }
         if !self
             .instance_permissions(user, record)
             .await
@@ -94,9 +90,9 @@ impl Auth {
         }
         Ok(())
     }
-    /// Whether the user may see a non-default instance at all: they own it,
-    /// they hold the panel owner sentinel, they have an access entry on it, or
-    /// they hold the global INSTANCES_VIEW_ALL capability.
+    /// Whether the user may see an instance at all: they own it, they hold
+    /// the panel owner sentinel, they have an access entry on it, or they
+    /// hold the global INSTANCES_VIEW_ALL capability.
     pub async fn can_access_instance(
         &self,
         user: &User,

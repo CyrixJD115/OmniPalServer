@@ -9,9 +9,11 @@
 
 /** The id the client should operate on given the persisted selection and the
  * instances the server actually has: keep the selection when it still exists,
- * otherwise prefer 'default', then the first listed instance, then 'default'
- * when nothing is known at all (empty or unloadable list). */
+ * otherwise the first listed instance, then '' when nothing is known at all
+ * (empty or unloadable list) — the panel operates on no instance and shows
+ * its create-first empty states. A persisted 'default' from pre-empty-registry
+ * builds falls out naturally: it is simply a selection that no longer exists. */
 export function fallbackInstanceId(persisted: string, list: Array<{ id: string }>): string {
   if (list.some((i) => i.id === persisted)) return persisted;
-  return list.find((i) => i.id === 'default')?.id ?? list[0]?.id ?? 'default';
+  return list[0]?.id ?? '';
 }

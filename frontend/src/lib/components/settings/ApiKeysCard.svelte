@@ -30,7 +30,7 @@
   const username = $derived(($currentUser?.username as string | undefined) ?? 'Admin');
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:17754';
   const baseUrl = `${origin}/api/v1`;
-  const instanceId = $derived($activeInstance?.id ?? 'default');
+  const instanceId = $derived($activeInstance?.id ?? '');
 
   function curlExample(key: string): string {
     return `curl -s ${baseUrl}/server/status \\\n  -H "X-API-User: ${username}" \\\n  -H "X-API-Key: ${key}" \\\n  -H "X-Instance: ${instanceId}"`;

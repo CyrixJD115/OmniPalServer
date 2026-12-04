@@ -2,7 +2,6 @@
 //! and `build_instance`, which wires up every per-instance service (server
 //! manager, REST client, players tracker, whitelist enforcer, backups).
 
-use super::consts::DEFAULT_INSTANCE;
 use super::helpers::container_name;
 use super::instance::Instance;
 use super::types::InstanceRecord;
@@ -133,8 +132,7 @@ fn load_bans_path(state_dir: &std::path::Path) -> std::path::PathBuf {
     state_dir.join("bans.yaml")
 }
 
-/// The default instance keeps the DEFAULT_INSTANCE id; create_record is the
-/// one place that assembles a fresh record so callers cannot forget fields.
+/// Assemble a fresh record so callers cannot forget fields.
 pub fn create_record(
     id: String,
     name: String,
@@ -154,15 +152,4 @@ pub fn create_record(
         access: vec![],
         autostart: false,
     }
-}
-
-/// The id the first instance gets when the registry is created.
-pub fn default_record(owner: String, game_port: u16) -> InstanceRecord {
-    create_record(
-        DEFAULT_INSTANCE.to_owned(),
-        "Default Server".into(),
-        owner,
-        game_port,
-        super::types::PalworldInstanceConfig::default(),
-    )
 }

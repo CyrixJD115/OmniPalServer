@@ -12,32 +12,30 @@ import assert from 'node:assert/strict';
 import { fallbackInstanceId } from './instanceScope.ts';
 
 test('keeps the persisted selection while it still exists', () => {
-  const list = [{ id: 'default' }, { id: 'game-night' }];
+  const list = [{ id: 'alpha' }, { id: 'game-night' }];
   assert.equal(fallbackInstanceId('game-night', list), 'game-night');
-  assert.equal(fallbackInstanceId('default', list), 'default');
+  assert.equal(fallbackInstanceId('alpha', list), 'alpha');
 });
 
-test('falls back to default when the persisted instance is gone', () => {
+test('falls back to the first instance when the persisted one is gone', () => {
   // The renamed/deleted-instance case: the browser kept 'old-server'.
-  const list = [{ id: 'default' }, { id: 'other' }];
-  assert.equal(fallbackInstanceId('old-server', list), 'default');
+  const list = [{ id: 'alpha' }, { id: 'other' }];
+  assert.equal(fallbackInstanceId('old-server', list), 'alpha');
 });
 
-test('falls back to the first entry when no default exists', () => {
-  const list = [{ id: 'alpha' }, { id: 'beta' }];
-  assert.equal(fallbackInstanceId('missing', list), 'alpha');
+test('a stale persisted default is just a missing selection now', () => {
+  // Pre-empty-registry builds persisted 'default'; it carries no privilege.
+  const list = [{ id: 'first' }, { id: 'other' }];
+  assert.equal(fallbackInstanceId('default', list), 'first');
+  // But a REAL instance actually named 'default' still works like any other.
+  assert.equal(fallbackInstanceId('default', [{ id: 'default' }]), 'default');
 });
 
-test('falls back to default when the list cannot be loaded', () => {
-  assert.equal(fallbackInstanceId('stale-scope', []), 'default');
+test('an empty registry scopes to none', () => {
+  assert.equal(fallbackInstanceId('stale-scope', []), '');
 });
 
 test('treats an empty persisted selection like a missing one', () => {
-  assert.equal(fallbackInstanceId('', [{ id: 'default' }]), 'default');
   assert.equal(fallbackInstanceId('', [{ id: 'alpha' }]), 'alpha');
-});
-
-test('prefers default over the first entry', () => {
-  const list = [{ id: 'first' }, { id: 'default' }];
-  assert.equal(fallbackInstanceId('gone', list), 'default');
+  assert.equal(fallbackInstanceId('', []), '');
 });

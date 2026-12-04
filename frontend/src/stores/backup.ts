@@ -10,9 +10,9 @@ export const latestBackupEvent = writable<BackupEvent | null>(null);
 
 function getBackupWsUrl(): string {
   // The WebSocket manager appends the short-lived download token; the
-  // instance scope must be explicit here or the stream follows the default
+  // instance scope must be explicit here or the stream follows another
   // instance after a switch.
-  const instance = getInstance() || 'default';
+  const instance = getInstance() || '';
   return `/api/v1/backups/ws?instance=${encodeURIComponent(instance)}`;
 }
 
