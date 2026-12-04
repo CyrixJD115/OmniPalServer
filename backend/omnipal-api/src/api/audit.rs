@@ -12,7 +12,10 @@ pub(super) fn skip_generic_audit(p: &[&str]) -> bool {
     matches!(
         p,
         ["auth", "download-token"]
-            | ["backups", _, _, "verify"]
+            // The route is `backups/<file>/verify`: three segments. A
+            // fourth wildcard never matched, so every view-level verify was
+            // recorded as a mutation.
+            | ["backups", _, "verify"]
             | ["players", "action"]
             | ["players", "bans", ..]
             | ["whitelist", ..]
@@ -86,7 +89,23 @@ pub(super) fn audit_action(
         ),
         ["backups", "settings"] => ("backup.settings_update".into(), detail, "backup"),
         ["backups", "scheduler"] => ("backup.scheduler_update".into(), detail, "backup"),
-        ["backups", _, _, "restore"] => ("backup.restore".into(), detail, "backup"),
+        ["backups", "native", "export"] => (
+            "backup.export".into(),
+            optional_string(b, "id", "").into(),
+            "backup",
+        ),
+        ["backups", "native", "restore"] => (
+            "backup.restore".into(),
+            optional_string(b, "id", "").into(),
+            "backup",
+        ),
+        // Archive routes are three segments (`backups/<file>/restore`); the
+        // older four-segment pattern never matched and restores were logged
+        // as a generic POST.
+        ["backups", "restore", filename] => {
+            ("backup.trash_restore".into(), (*filename).into(), "backup")
+        }
+        ["backups", _, "restore"] => ("backup.restore".into(), detail, "backup"),
         ["backups", ..] => (
             format!("backup.{}", method.as_str().to_lowercase()),
             detail,
@@ -144,9 +163,40 @@ mod skip_tests {
     #[test]
     fn read_only_and_self_audited_posts_are_skipped() {
         assert!(skip_generic_audit(&["auth", "download-token"]));
-        assert!(skip_generic_audit(&["backups", "w", "f.tar.gz", "verify"]));
+        // The real route: a view-level verify must not read as a mutation.
+        assert!(skip_generic_audit(&["backups", "f.tar.gz", "verify"]));
+        assert!(!skip_generic_audit(&["backups", "native", "restore"]));
         assert!(skip_generic_audit(&["roles", "admin"]));
         assert!(!skip_generic_audit(&["server", "action"]));
         assert!(!skip_generic_audit(&["backups", "create"]));
+    }
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::audit_action;
+    use axum::http::Method;
+    use serde_json::json;
+
+    #[test]
+    fn native_routes_are_audited_against_their_snapshot() {
+        let body = json!({"id": "0/AAAA/backup/world/Dated_1"});
+        let (action, detail, category) =
+            audit_action(&["backups", "native", "export"], &Method::POST, &body);
+        assert_eq!(action, "backup.export");
+        assert_eq!(detail, "0/AAAA/backup/world/Dated_1");
+        assert_eq!(category, "backup");
+        let (action, detail, _) =
+            audit_action(&["backups", "native", "restore"], &Method::POST, &body);
+        assert_eq!(action, "backup.restore");
+        assert_eq!(detail, "0/AAAA/backup/world/Dated_1");
+        // An archive restore still records the file it came from.
+        let (action, detail, _) = audit_action(
+            &["backups", "manual_backup_x.tar.gz", "restore"],
+            &Method::POST,
+            &json!({"start_after": true}),
+        );
+        assert_eq!(action, "backup.restore");
+        assert_eq!(detail, "backups/manual_backup_x.tar.gz/restore");
     }
 }

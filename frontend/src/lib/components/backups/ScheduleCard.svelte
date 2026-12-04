@@ -23,6 +23,9 @@
         skip_if_idle: c.skip_if_idle ?? false,
         verify: c.verify ?? true,
         save_first: c.save_first ?? true,
+        include_configs: c.include_configs ?? true,
+        include_whitelist_bans: c.include_whitelist_bans ?? true,
+        include_mods: c.include_mods ?? false,
         compression: c.compression === 'store' ? 'store' : 'deflate',
       };
       dirty = false;
@@ -95,6 +98,17 @@
             <option value="deflate">Compressed</option><option value="store">Stored</option>
           </select></label>
       </div>
+      <div class="text-xs text-deep-300">
+        <span class="block text-deep-400 uppercase tracking-wider mb-1.5 text-[10px]">Include in each scheduled export</span>
+        <div class="flex flex-wrap gap-x-5 gap-y-2">
+          <label class="flex items-center gap-2 cursor-pointer" title="PalWorldSettings.ini, Engine.ini, GameUserSettings.ini">
+            <input type="checkbox" bind:checked={cfg.include_configs} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Server settings</label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" bind:checked={cfg.include_whitelist_bans} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Whitelist and bans</label>
+          <label class="flex items-center gap-2 cursor-pointer" title="UE4SS, logic and native mods; can be large">
+            <input type="checkbox" bind:checked={cfg.include_mods} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Mods</label>
+        </div>
+      </div>
       {#if canEdit}
         <div class="flex items-center gap-3">
           <button onclick={save} disabled={saving || !dirty} class="btn-primary text-xs py-1.5 px-4 flex items-center gap-1.5 disabled:opacity-40"><Save size={12} /> Save schedule</button>
@@ -112,8 +126,9 @@
         {#if cfg.status?.last_result}<div><span class="text-deep-400 block">Last result</span><span class={cfg.status.last_result.startsWith('failed') ? 'text-red-300' : 'text-deep-200'}>{cfg.status.last_result}</span></div>{/if}
       </div>
       <p class="text-[11px] text-deep-400 leading-relaxed">
-        The schedule continues from the last run, so restarting the panel or editing settings does not postpone it.
-        Scheduled archives beyond "keep newest" or older than "max age" go to the trash; manual backups are never removed automatically.
+        The schedule makes a compressed export of the save tree, so you keep copies for longer than the game's own backups last (about 7 days).
+        It continues from the last run, so restarting the panel or editing settings does not postpone it.
+        Scheduled exports beyond "keep newest" or older than "max age" go to the trash; manual and safety archives are never removed automatically.
       </p>
     </div>
   </div>

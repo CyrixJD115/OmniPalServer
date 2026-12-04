@@ -27,7 +27,9 @@ daemon.
   (synced by the game image with `WINEDLLOVERRIDES`); archive uploads are auto-classified.
 - **Saves**: world browser with sizes, parsed character names/levels (via
   [uesave-rs](https://github.com/oMaN-Rod/uesave-rs)) and the `WorldOption.sav` override warning.
-- **Backups**: `tar.gz` of `Pal/Saved` (config + all worlds), trash/retention/scheduler, restore
+- **Backups**: Palworld's own rolling backups, listed and restorable in place; compressed
+  exports of them or of the live world (settings, whitelist/bans and mods tickable) on
+  demand or on a schedule, with trash and retention
   with pre-restore copies, verification, optional pre/post hooks and in-game announcements.
 - Console with persistent history and reconnect cursors (Palworld ignores stdin, so the console is
   read-only; in-game announcements replace chat commands).
@@ -88,7 +90,7 @@ not need to be reachable from anything but the container itself.
     ├── logicmods/            # == /palworld/Pal/Content/Paks/LogicMods (.pak mods)
     ├── nativemods/           # == /palworld/nativemods (native/proxy DLL mods)
     ├── steamapps/            # == /palworld/steamapps (appmanifest read for build ids)
-    ├── backups/              # panel-made tar.gz archives
+    ├── backups/              # compressed archives the panel makes
     ├── server_settings.yaml  # supervisor settings (auto-restart, grace periods)
     ├── backup_settings.yaml  # backup schedule + hooks
     ├── whitelist.yaml        # whitelist entries + kick message
@@ -127,6 +129,9 @@ docker exec omnipal opctl announce "Restart in 5 minutes"
 docker exec omnipal opctl whitelist on
 docker exec omnipal opctl settings set ServerName "My Server"
 docker exec omnipal opctl backups create --tag nightly
+docker exec omnipal opctl backups native            # Palworld's own rolling backups
+docker exec omnipal opctl backups export "0/<world-id>/backup/world/Dated_2026.12.04-09.00.00"
+docker exec omnipal opctl backups restore-native "0/<world-id>/backup/world/Dated_2026.12.04-09.00.00"
 docker exec omnipal opctl rest info        # raw game REST API passthrough
 ```
 

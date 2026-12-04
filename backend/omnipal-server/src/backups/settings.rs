@@ -8,7 +8,8 @@ use super::types::Hooks;
 pub(super) fn defaults() -> Value {
     json!({
         "manual": {"verify": true, "prefix": "manual_backup", "export_folder": "", "compression": "deflate", "dry_run": false, "save_first": true},
-        "auto": {"enabled": false, "interval_minutes": 60, "keep_count": 10, "keep_days": 0, "trash_days": 7, "skip_if_idle": false, "verify": true, "export_folder": "", "compression": "deflate", "save_first": true},
+        "auto": {"enabled": false, "interval_minutes": 60, "keep_count": 10, "keep_days": 0, "trash_days": 7, "skip_if_idle": false, "verify": true, "export_folder": "", "compression": "deflate", "save_first": true,
+                 "include_configs": true, "include_whitelist_bans": true, "include_mods": false},
         "pre_post": {"before": [], "after": []}
     })
 }
@@ -41,6 +42,12 @@ pub(super) fn validate_settings(value: &Value) -> Result<()> {
     for section in ["auto", "manual"] {
         if !["deflate", "store"].contains(&value[section]["compression"].as_str().unwrap_or("")) {
             return Err(ApiError::bad("Invalid compression"));
+        }
+    }
+    // Optional archive sections; missing keys fall back to the defaults.
+    for key in ["include_configs", "include_whitelist_bans", "include_mods"] {
+        if !value["auto"][key].is_null() && !value["auto"][key].is_boolean() {
+            return Err(ApiError::bad(format!("auto.{key} must be true or false")));
         }
     }
     Ok(())

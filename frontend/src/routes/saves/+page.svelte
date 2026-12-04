@@ -120,7 +120,7 @@
             </div>
             <div class="text-right">
               {#if w.backup_bytes}
-                <p class="text-[10px] text-deep-400">game rolling backups: {formatBytes(w.backup_bytes)}</p>
+                <p class="text-[10px] text-deep-400"><a href="/backups" class="underline hover:text-deep-200">Palworld’s own backups</a>: {formatBytes(w.backup_bytes)}</p>
               {/if}
               {#if w.has_world_option}
                 <p class="text-[10px] text-yellow-300 flex items-center gap-1 justify-end mt-1">

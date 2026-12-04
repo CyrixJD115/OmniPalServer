@@ -2,7 +2,7 @@
   /** Backup archives with their metadata (live/offline, files, verification). */
   import type { Backup } from '$types/index';
   import { formatBytes } from '$lib/utils';
-  import { Download, RotateCcw, Trash2, ShieldCheck, ShieldAlert, ShieldQuestion, Loader2, Zap, Clock } from '@lucide/svelte';
+  import { Download, RotateCcw, Trash2, ShieldCheck, ShieldAlert, ShieldQuestion, Loader2, Zap, Clock, LifeBuoy } from '@lucide/svelte';
 
   let { backups, canRestore, canDelete, verifying, ondownload, onrestore, ondelete, onverify }: {
     backups: Backup[];
@@ -25,6 +25,8 @@
     if (mins < 60 * 24) return `${Math.round(mins / 60)} h ago`;
     return d.toLocaleDateString();
   }
+  const KIND_LABEL: Record<Backup['kind'], string> = { auto: 'scheduled', manual: 'manual', safety: 'safety copy' };
+  const KIND_BADGE: Record<Backup['kind'], string> = { auto: 'badge-info', manual: 'badge-running', safety: 'badge-warn' };
 </script>
 
 <div class="overflow-x-auto">
@@ -43,12 +45,17 @@
         {@const m = b.meta}
         <tr class="border-b border-deep-700/20 hover:bg-deep-800/30">
           <td class="py-2 px-3 min-w-0">
-            <p class="flex items-center gap-1.5">
+            <p class="flex items-center gap-1.5 min-w-0">
               {#if b.kind === 'auto'}<Clock size={11} class="text-pal-300 shrink-0" />{/if}
-              <span class="text-strong font-medium">{b.filename}</span>
-              <span class="{b.kind === 'auto' ? 'badge-info' : 'badge-running'} !text-[8px] !py-0 !px-1">{b.kind}</span>
+              {#if b.kind === 'safety'}<LifeBuoy size={11} class="text-amber-300 shrink-0" />{/if}
+              <span class="text-strong font-medium truncate">{b.filename}</span>
+              <span class="{KIND_BADGE[b.kind]} !text-[8px] !py-0 !px-1 shrink-0">{KIND_LABEL[b.kind]}</span>
             </p>
-            <p class="font-mono text-[10px] text-deep-400 truncate max-w-[22rem]" title={b.filename}>{b.filename}</p>
+            {#if m?.source === 'native'}
+              <p class="text-[10px] text-pal-300 truncate max-w-[22rem]" title={m.native_name ?? m.native ?? ''}>
+                exported from Palworld backup {m.native_name?.split('/').pop() ?? ''}
+              </p>
+            {/if}
           </td>
           <td class="py-2 px-3 hidden md:table-cell">
             {#if m}
@@ -63,6 +70,9 @@
                 {#if m.live}<span class="flex items-center gap-1 text-yellow-300" title="Taken while the server was running (REST save first)"><Zap size={10} />live</span>{/if}
                 <span>{m.files.toLocaleString()} files</span>
                 <span>{duration(m.duration_ms)}</span>
+                {#if m.includes?.length}
+                  <span class="text-deep-400" title={m.includes.join(', ')}>+ {m.includes.filter((i) => i !== 'configs').join(', ') || 'settings'}</span>
+                {/if}
                 {#if m.build_id}<span class="font-mono text-deep-400">build {m.build_id}</span>{/if}
               </span>
             {:else}
@@ -83,7 +93,7 @@
           </td>
         </tr>
       {:else}
-        <tr><td colspan="5" class="text-center py-10 text-deep-400">No backups yet</td></tr>
+        <tr><td colspan="5" class="text-center py-10 text-deep-400">No archives yet. Use “Back up now”, or export one of Palworld's backups.</td></tr>
       {/each}
     </tbody>
   </table>

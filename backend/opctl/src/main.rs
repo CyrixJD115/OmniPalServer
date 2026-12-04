@@ -18,6 +18,9 @@
 //!     opctl saves                            # save worlds + active world
 //!     opctl saves import ./world.zip         # import a zipped save (GUID auto-detected)
 //!     opctl backup | backups list | backups restore <file>
+//!     opctl backups native                   # Palworld's own rolling backups
+//!     opctl backups export <id>              # …as a portable archive
+//!     opctl backups restore-native <id>      # …copied back over the world
 //!     opctl rest players                     # raw game REST API passthrough
 //!     opctl routes                           # discovery aid
 //!
@@ -255,16 +258,33 @@ enum ModsCmd {
 
 #[derive(Subcommand, Clone)]
 enum BackupCmd {
-    /// List archives.
+    /// List panel-made archives.
     List,
-    /// Create a backup now.
+    /// List Palworld's own rolling backups (the game keeps ~30, ~7 days).
+    Native,
+    /// Create a backup now (REST save, then archive the live save tree).
     Create {
         #[arg(long, default_value = "manual")]
         tag: String,
     },
-    /// Restore an archive over Pal/Saved (stops the server).
+    /// Export one of Palworld's own backups as a portable archive.
+    Export {
+        /// Snapshot id from `backups native` (e.g. 0/<world>/backup/world/Dated_…).
+        id: String,
+        #[arg(long, default_value = "native")]
+        tag: String,
+    },
+    /// Restore an archive over the save tree (stops the server).
     Restore {
         filename: String,
+        /// Start the server afterwards.
+        #[arg(long, default_value_t = true)]
+        start_after: bool,
+    },
+    /// Copy one of Palworld's own backups back over its world (stops the server).
+    RestoreNative {
+        /// Snapshot id from `backups native`.
+        id: String,
         /// Start the server afterwards.
         #[arg(long, default_value_t = true)]
         start_after: bool,
@@ -893,6 +913,54 @@ async fn runtime(
                         &format!("/backups/{filename}/restore"),
                         instance,
                         json!({"start_after": start_after}),
+                    )
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+            BackupCmd::Native => {
+                let body = client.get_scoped("/backups/native", instance).await?;
+                if json_mode {
+                    println!("{}", serde_json::to_string_pretty(&body)?);
+                    return Ok(());
+                }
+                let on = body["enabled"].as_bool().unwrap_or(true);
+                println!(
+                    "Palworld backups: {} ({}), world {}",
+                    body["total"].as_u64().unwrap_or(0),
+                    if on { "enabled" } else { "DISABLED" },
+                    body["active_world"].as_str().unwrap_or("?")
+                );
+                for backup in body["backups"].as_array().cloned().unwrap_or_default() {
+                    println!(
+                        "{}  {} MB  {}  {}{}",
+                        backup["id"].as_str().unwrap_or("?"),
+                        backup["bytes"].as_u64().unwrap_or(0) / (1024 * 1024),
+                        backup["created"].as_str().unwrap_or("?"),
+                        backup["kind"].as_str().unwrap_or("?"),
+                        if backup["active"].as_bool().unwrap_or(false) {
+                            "  [active world]"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+            }
+            BackupCmd::Export { id, tag } => {
+                let body = client
+                    .post_scoped(
+                        "/backups/native/export",
+                        instance,
+                        json!({"id": id, "tag": tag}),
+                    )
+                    .await?;
+                done(&body, json_mode, &scope)?;
+            }
+            BackupCmd::RestoreNative { id, start_after } => {
+                let body = client
+                    .post_scoped(
+                        "/backups/native/restore",
+                        instance,
+                        json!({"id": id, "start_after": start_after}),
                     )
                     .await?;
                 done(&body, json_mode, &scope)?;

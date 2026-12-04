@@ -1,4 +1,5 @@
-//! Backup endpoints: listing, create/restore/delete, downloads, settings,
+//! Backup endpoints: the game's own snapshots (list / export / restore),
+//! panel archives (list / create / restore / delete / download), settings,
 //! scheduler, and hook testing. One save tree per instance (no world param).
 use axum::{
     body::Body,
@@ -8,16 +9,30 @@ use axum::{
 use omnipal_core::error::{ApiError, Result};
 use omnipal_core::files::safe_path;
 use omnipal_server::{
-    backups::{BackupRequest, Hook, Hooks},
+    backups::{BackupRequest, Hook, Hooks, NativeExportRequest, RestoreOptions},
     instances::Instance,
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path as FsPath, sync::Arc};
 use tokio_util::io::ReaderStream;
 
-use super::helpers::{data_response, success};
+use super::helpers::{data_response, success, value_string};
 use super::state::AppState;
 use crate::auth::User;
+
+/// Take the per-instance operation lock a long-running backup job needs, or
+/// explain that something else is already running.
+fn operation_lock(svc: &Arc<Instance>) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+    svc.operations.clone().try_lock_owned().map_err(|_| {
+        ApiError::conflict("A server operation or backup is already running on this instance")
+    })
+}
+
+fn restore_options(b: &Value) -> Result<RestoreOptions> {
+    serde_json::from_value(b.clone()).map_err(|_| {
+        ApiError::bad("Invalid restore request: check start_after and the restore flags")
+    })
+}
 
 pub(super) async fn backups(
     s: &AppState,
@@ -57,11 +72,7 @@ pub(super) async fn backups(
                 tracing::debug!(%e, "invalid backup request body");
                 ApiError::bad("Invalid backup request: check tag, compression and flags")
             })?;
-            let lock = svc.operations.clone().try_lock_owned().map_err(|_| {
-                ApiError::conflict(
-                    "A server operation or backup is already running on this instance",
-                )
-            })?;
+            let lock = operation_lock(svc)?;
             let service = svc.backups.clone();
             tokio::spawn(async move {
                 let _lock = lock;
@@ -69,6 +80,44 @@ pub(super) async fn backups(
             })
             .await
             .map_err(anyhow::Error::from)??
+        }
+        // ---- The game's own snapshots ----
+        ["backups", "native"] if read => {
+            s.require_for(u, "BACKUPS_VIEW", svc).await?;
+            svc.backups.native_list().await?
+        }
+        ["backups", "native", "export"] if create => {
+            s.require_for(u, "BACKUPS_CREATE", svc).await?;
+            let r: NativeExportRequest = serde_json::from_value(b.clone()).map_err(|e| {
+                tracing::debug!(%e, "invalid native export body");
+                ApiError::bad("Invalid export request: check id, compression and flags")
+            })?;
+            let lock = operation_lock(svc)?;
+            let service = svc.backups.clone();
+            tokio::spawn(async move {
+                let _lock = lock;
+                service.export_native(r).await
+            })
+            .await
+            .map_err(anyhow::Error::from)??
+        }
+        ["backups", "native", "restore"] if create => {
+            s.require_for(u, "BACKUPS_RESTORE", svc).await?;
+            let opts = restore_options(b)?;
+            let id = value_string(b, "id")?.to_owned();
+            let lock = operation_lock(svc)?;
+            let service = svc.backups.clone();
+            tokio::spawn(async move {
+                let _lock = lock;
+                service.restore_native(&id, opts).await
+            })
+            .await
+            .map_err(anyhow::Error::from)??;
+            success(if opts.start_after {
+                "Palworld backup restored and the server is starting."
+            } else {
+                "Palworld backup restored. The server was stopped; start it when ready."
+            })
         }
         ["backups", "restore", filename] if create => {
             s.require_for(u, "BACKUPS_RESTORE", svc).await?;
@@ -82,15 +131,11 @@ pub(super) async fn backups(
         }
         ["backups", filename, "restore"] if create => {
             s.require_for(u, "BACKUPS_RESTORE", svc).await?;
-            let lock = svc.operations.clone().try_lock_owned().map_err(|_| {
-                ApiError::conflict(
-                    "A server operation or backup is already running on this instance",
-                )
-            })?;
+            let opts = restore_options(b)?;
+            let lock = operation_lock(svc)?;
             let service = svc.backups.clone();
             let filename = filename.to_string();
-            let start_after = b["start_after"].as_bool().unwrap_or(false);
-            let message = if start_after {
+            let message = if opts.start_after {
                 format!("Save restored from '{filename}' and the server is starting.")
             } else {
                 format!(
@@ -99,7 +144,7 @@ pub(super) async fn backups(
             };
             tokio::spawn(async move {
                 let _lock = lock;
-                service.restore(&filename, start_after).await
+                service.restore(&filename, opts).await
             })
             .await
             .map_err(anyhow::Error::from)??;

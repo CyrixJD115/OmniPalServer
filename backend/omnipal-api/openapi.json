@@ -520,8 +520,41 @@
     },
     "/backups/": {
       "get": {
-        "summary": "List archives",
+        "summary": "List panel-made archives (manual, scheduled, pre-restore safety copies)",
         "x-permission": "BACKUPS_VIEW"
+      }
+    },
+    "/backups/native": {
+      "get": {
+        "summary": "List Palworld's own rolling backups (bIsUseBackupSaveData), newest first",
+        "x-permission": "BACKUPS_VIEW"
+      }
+    },
+    "/backups/native/export": {
+      "post": {
+        "summary": "Turn one of Palworld's own backups into a portable archive",
+        "x-permission": "BACKUPS_CREATE",
+        "x-body": [
+          "id",
+          "tag?",
+          "prefix?",
+          "export_folder?",
+          "compression?",
+          "verify?",
+          "include_configs?",
+          "include_whitelist_bans?",
+          "include_mods?"
+        ]
+      }
+    },
+    "/backups/native/restore": {
+      "post": {
+        "summary": "Copy one of Palworld's own backups back over its world (stops the server; archives the current save first)",
+        "x-permission": "BACKUPS_RESTORE",
+        "x-body": [
+          "id",
+          "start_after?"
+        ]
       }
     },
     "/backups/trash": {
@@ -536,7 +569,7 @@
     },
     "/backups/create": {
       "post": {
-        "summary": "Create a tar.gz of Pal/Saved",
+        "summary": "Archive the live save tree (REST save first when running)",
         "x-permission": "BACKUPS_CREATE",
         "x-body": [
           "tag?",
@@ -545,7 +578,10 @@
           "dry_run?",
           "verify?",
           "save_first?",
-          "export_folder?"
+          "export_folder?",
+          "include_configs?",
+          "include_whitelist_bans?",
+          "include_mods?"
         ]
       }
     },
@@ -563,10 +599,12 @@
     },
     "/backups/{filename}/restore": {
       "post": {
-        "summary": "Restore an archive over Pal/Saved (stops the server)",
+        "summary": "Restore an archive over the save tree (stops the server; archives the current save first)",
         "x-permission": "BACKUPS_RESTORE",
         "x-body": [
-          "start_after?"
+          "start_after?",
+          "restore_panel?",
+          "restore_mods?"
         ]
       }
     },

@@ -15,7 +15,7 @@
     { dir: 'logicmods/', mounts: '/palworld/Pal/Content/Paks/LogicMods', note: 'UE4SS Blueprint mods (.pak)' },
     { dir: 'nativemods/', mounts: '/palworld/nativemods', note: 'native / proxy-DLL mods, synced into Win64 on boot' },
     { dir: 'steamapps/', mounts: '/palworld/steamapps', note: 'Steam install manifest (build id)' },
-    { dir: 'backups/', mounts: '—', note: 'panel-made tar.gz archives (.trash, .pre-restore)' },
+    { dir: 'backups/', mounts: '—', note: 'compressed archives the panel makes (.trash, .pre-restore)' },
   ];
 </script>
 

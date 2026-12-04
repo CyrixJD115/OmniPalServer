@@ -142,7 +142,11 @@ pub(super) async fn supervise(
         }
         // Recomputed each iteration so the select sees a fresh Copy deadline
         // and the async block captures nothing long-lived.
-        let idle_deadline = if running.is_none() { Some(idle_recheck_at) } else { None };
+        let idle_deadline = if running.is_none() {
+            Some(idle_recheck_at)
+        } else {
+            None
+        };
         let wake = tokio::select! {
             biased;
             _ = shutdown.cancelled() => Wake::Shutdown,
@@ -521,7 +525,8 @@ pub(super) async fn supervise(
                         let pid = r.pid;
                         console
                             .publish(
-                                "[LOCAL] Container appeared; reattaching console and monitoring.".into(),
+                                "[LOCAL] Container appeared; reattaching console and monitoring."
+                                    .into(),
                                 "panel",
                                 false,
                             )

@@ -13,7 +13,15 @@
 
   let players = $state<{ count: number; names: string[] } | null>(null);
   let restOk = $state(true);
-  let backup = $state<{ at: string | null; verified: boolean | null; next: string | null; enabled: boolean } | null>(null);
+  let backup = $state<{
+    /** Newest of either source, and which one it is. */
+    at: string | null;
+    label: 'Palworld' | 'archive';
+    verified: boolean | null;
+    nativeCount: number;
+    next: string | null;
+    enabled: boolean;
+  } | null>(null);
   let version = $state<{ installed: string | null; latest: string | null; update_available: boolean } | null>(null);
 
   const can = (p: string) => $userPermissions.includes(p);
@@ -43,13 +51,22 @@
         .catch(() => { if (mine === epoch) restOk = false; });
     }
     if (can('BACKUPS_VIEW')) {
-      Promise.all([api.listBackups(), api.getSchedulerConfig().catch(() => null)])
-        .then(([list, sched]) => {
+      // Two sources: the game's own rolling backups and panel archives.
+      Promise.all([
+        api.listBackups(),
+        api.listNativeBackups().catch(() => null),
+        api.getSchedulerConfig().catch(() => null),
+      ])
+        .then(([list, native, sched]) => {
           if (mine !== epoch) return;
           const newest = list.backups[0];
+          const newestNative = native?.backups[0] ?? null;
+          const fromGame = !!newestNative && (!newest || newestNative.created > newest.modified);
           backup = {
-            at: newest?.modified ?? null,
-            verified: newest?.meta?.verified ?? null,
+            at: fromGame ? newestNative.created : newest?.modified ?? null,
+            label: fromGame ? 'Palworld' : 'archive',
+            verified: fromGame ? null : newest?.meta?.verified ?? null,
+            nativeCount: native?.total ?? 0,
             next: sched?.enabled ? sched.status?.next_run ?? null : null,
             enabled: !!sched?.enabled,
           };
@@ -116,11 +133,14 @@
       {#if backup?.at}
         <p class="text-sm font-semibold text-strong">{ago(backup.at)}</p>
         <p class="text-[10px] text-deep-400 flex items-center gap-1 mt-0.5">
+          <span class="uppercase tracking-wider">{backup.label}</span>
           {#if backup.verified === true}<CheckCircle2 size={10} class="text-teal-400" /> verified
           {:else if backup.verified === false}<XCircle size={10} class="text-red-400" /> failed check
           {/if}
           {#if backup.enabled && backup.next}
             <span class="ml-auto">next {until(backup.next)}</span>
+          {:else if backup.nativeCount}
+            <span class="ml-auto">{backup.nativeCount} kept by the game</span>
           {/if}
         </p>
       {:else}

@@ -65,15 +65,79 @@ export interface BackupMeta {
   verified: boolean | null;
   verified_at?: string;
   build_id: string | null;
+  /** Optional sections the archive carries: `configs`, `whitelist_bans`, `mods`. */
+  includes?: string[];
+  /** Where the contents came from. */
+  source?: 'live' | 'scheduled' | 'native' | 'pre-restore';
+  /** `<account>/<world>` for an export of a Palworld backup. */
+  world?: string;
+  /** The Palworld snapshot an export was made from. */
+  native?: string;
+  native_name?: string;
+  native_created?: string;
 }
+
+export type BackupKind = 'auto' | 'manual' | 'safety';
 
 export interface Backup {
   filename: string;
   size_bytes: number;
   modified: string;
-  kind: 'auto' | 'manual';
+  kind: BackupKind;
   meta: BackupMeta | null;
 }
+
+/** One of Palworld's own rolling backups, as the game left it on disk. */
+export interface NativeBackup {
+  /** `<account>/<world>/backup/<…>`; the only handle the native routes take. */
+  id: string;
+  account: string;
+  world: string;
+  /** Folder or file name inside `backup/`. */
+  name: string;
+  /** `world` holds the whole world; `level_only` is a bare Level.sav copy. */
+  kind: 'world' | 'level_only';
+  created: string;
+  bytes: number;
+  files: number;
+  /** Belongs to the world the server loads. */
+  active: boolean;
+}
+
+export interface NativeWorld {
+  id: string;
+  name: string;
+  active: boolean;
+  count: number;
+  bytes: number;
+}
+
+export interface NativeBackups {
+  /** Whether the game's rolling backups are switched on (bIsUseBackupSaveData). */
+  enabled: boolean;
+  active_world: string | null;
+  total: number;
+  worlds: NativeWorld[];
+  backups: NativeBackup[];
+}
+
+/** Tickable archive sections. Defaults: configs and whitelist/bans on, mods off. */
+export interface ExportInclude {
+  include_configs: boolean;
+  include_whitelist_bans: boolean;
+  include_mods: boolean;
+}
+
+export const DEFAULT_EXPORT_INCLUDE: ExportInclude = {
+  include_configs: true,
+  include_whitelist_bans: true,
+  include_mods: false,
+};
+
+/** What the restore dialog may be confirming. */
+export type RestoreTarget =
+  | { kind: 'archive'; backup: Backup }
+  | { kind: 'native'; backup: NativeBackup };
 
 /** One online player, as the game REST API reports it. */
 export interface Player {
@@ -322,6 +386,9 @@ export interface SchedulerConfig {
   verify?: boolean;
   compression?: 'deflate' | 'store';
   save_first?: boolean;
+  include_configs?: boolean;
+  include_whitelist_bans?: boolean;
+  include_mods?: boolean;
   status?: { last_run: string | null; next_run: string | null; last_result: string | null; deferred: boolean };
 }
 

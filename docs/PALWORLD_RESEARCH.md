@@ -28,6 +28,14 @@ ban-list checks). Facts only; cite the original pages if in doubt.
   **`WorldOption.sav` OVERRIDES PalWorldSettings.ini when present.**
   `.sav` = GVAS, zlib (`PlZ`) or Oodle (`PlM`) — do not hand-parse beyond
   sizes/best-effort names (palworld-save-tools exists for deep reads).
+- The game's own backups (`bIsUseBackupSaveData`, server-management setting,
+  "Enable world backups. Enabling this increases disk load"): it creates a
+  `backup` folder in the save data directory and prunes it itself — 5 per
+  30 sec, 6 per 10 min, 12 per hour, 7 per day (oldest ≈ 7 days). The docs do
+  not publish the on-disk layout; dated folders holding a full world copy
+  (`backup/world/Dated_YYYY.MM.DD-HH.MM.SS/`) are what the panel's tolerant
+  scanner expects, plus the older loose `Level.sav` copies. The panel never
+  writes there: it lists, restores in place, or exports.
 - Bans: **no listable file/API** — keep our own ledger. `BanListURL` is the
   upstream download list (default now `https://b.palworldgame.com/api/banlist.txt`).
 
@@ -57,6 +65,9 @@ ban-list checks). Facts only; cite the original pages if in doubt.
 - `settings` = flat JSON of the ini keys (66 documented, ~117 on 1.0).
 - No documented rate limiting. RCON deprecated (removal announced) — do not
   build on it. `shutdown`/`stop` do NOT auto-save: always `save` first.
+- **No backup command.** The official command list has `/Save` only and the
+  REST API has no `backup` endpoint (docs v1.0.4), so "Back up now" is the
+  panel's own: `save`, then copy the tree.
 - Console: **Palworld ignores stdin** (verified in multiple projects);
   Pterodactyl bridges stdin→RCON. So: no FIFO/attach commands.
 

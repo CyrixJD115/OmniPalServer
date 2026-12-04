@@ -1,4 +1,4 @@
-import type { ServerStatus, ServerActionResponse, Backup, Player, WorldSettingEntry, EngineEntry, Ue4ssMod, LogicMod, NativeMod, SaveWorld, WhitelistDoc, BanEntry, PlayerRecord, Instance, HostInfo, ExplorerListing, ApiKeyRecord, BackupSettings, SchedulerConfig, CommandEntry } from '$types/index';
+import type { ServerStatus, ServerActionResponse, Backup, NativeBackups, ExportInclude, Player, WorldSettingEntry, EngineEntry, Ue4ssMod, LogicMod, NativeMod, SaveWorld, WhitelistDoc, BanEntry, PlayerRecord, Instance, HostInfo, ExplorerListing, ApiKeyRecord, BackupSettings, SchedulerConfig, CommandEntry } from '$types/index';
 
 const API_BASE = '/api/v1';
 let authToken = '';
@@ -342,7 +342,21 @@ export const api = {
 
   // Backups
   listBackups: () => request<{ backups: Backup[]; total: number }>('/backups'),
-  createBackup: (data: { tag?: string; prefix?: string; compression?: 'deflate' | 'store'; dry_run?: boolean; verify?: boolean; save_first?: boolean; export_folder?: string } = {}) =>
+  /** Palworld's own rolling backups, straight from the world's backup/ folder. */
+  listNativeBackups: () => request<NativeBackups>('/backups/native'),
+  /** Turn one of Palworld's backups into a portable archive. */
+  exportNativeBackup: (id: string, opts: { tag?: string; compression?: 'deflate' | 'store'; verify?: boolean; export_folder?: string } & Partial<ExportInclude> = {}) =>
+    request<{ success: boolean; filename?: string | null; message: string }>('/backups/native/export', {
+      method: 'POST',
+      body: JSON.stringify({ id, ...opts }),
+    }),
+  /** Copy one of Palworld's backups back over its world (stops the server). */
+  restoreNativeBackup: (id: string, startAfter = false) =>
+    request<{ success: boolean; message: string }>('/backups/native/restore', {
+      method: 'POST',
+      body: JSON.stringify({ id, start_after: startAfter }),
+    }),
+  createBackup: (data: { tag?: string; prefix?: string; compression?: 'deflate' | 'store'; dry_run?: boolean; verify?: boolean; save_first?: boolean; export_folder?: string } & Partial<ExportInclude> = {}) =>
     request<{ success: boolean; filename?: string | null; message: string }>('/backups/create', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -352,10 +366,12 @@ export const api = {
   restoreFromTrash: (filename: string) =>
     request<{ success: boolean }>(`/backups/restore/${encodeURIComponent(filename)}`, { method: 'POST' }),
   listTrash: () => request<Backup[]>('/backups/trash'),
-  restoreBackup: (filename: string, startAfter = false) =>
+  /** Restore an archive. `extras` decides whether the whitelist/bans and
+   *  mod trees it may carry come back too (both default to true). */
+  restoreBackup: (filename: string, startAfter = false, extras: { restore_panel?: boolean; restore_mods?: boolean } = {}) =>
     request<{ success: boolean; message: string }>(`/backups/${encodeURIComponent(filename)}/restore`, {
       method: 'POST',
-      body: JSON.stringify({ start_after: startAfter }),
+      body: JSON.stringify({ start_after: startAfter, ...extras }),
     }),
   downloadBackup: async (filename: string) => {
     const dt = await getDownloadToken();
