@@ -1,7 +1,10 @@
 //! The supervisor event loop: exclusively owns the single running instance,
 //! services control actions (start/stop/kill/restart/update/adopt/settings/
-//! shutdown), reacts to container exits, and schedules the docker recheck
-//! timer. Also persists the console lock state.
+//! shutdown), reacts to container exits, schedules the docker recheck timer
+//! after a crash, and quietly re-probes while detached so a container that
+//! appears late (restart-policy backoff, manual `docker start`) is adopted
+//! instead of leaving the panel reporting a dead instance forever. Also
+//! persists the console lock state.
 //!
 //! Supervision split: the container's restart policy owns revival; the panel
 //! re-attaches and reports. The panel NEVER restarts a container itself
@@ -117,6 +120,13 @@ pub(super) async fn supervise(
     // Next automatic RECHECK: attach only when the daemon revived the
     // container; never create or start anything.
     let mut recheck_at: Option<tokio::time::Instant> = None;
+    // Quiet idle probe while nothing is attached: the daemon's restart
+    // policy revives with exponential backoff (often long after the single
+    // post-crash recheck) and a manual `docker start` lands whenever it
+    // lands. Without this the panel would report a running game as stopped
+    // forever — the "non-running servers never refresh" bug.
+    const IDLE_RECHECK: Duration = Duration::from_secs(15);
+    let mut idle_recheck_at = tokio::time::Instant::now() + IDLE_RECHECK;
     // One-shot update request consumed by the next launch.
     let mut pending_update: UpdateMode = UpdateMode::Keep;
     lock_state(&paths.state_dir, false).await;
@@ -126,14 +136,20 @@ pub(super) async fn supervise(
             /// Human-readable description of how the container ended.
             Exit(String),
             Recheck,
+            /// Periodic detached probe (see IDLE_RECHECK).
+            Idle,
             Shutdown,
         }
+        // Recomputed each iteration so the select sees a fresh Copy deadline
+        // and the async block captures nothing long-lived.
+        let idle_deadline = if running.is_none() { Some(idle_recheck_at) } else { None };
         let wake = tokio::select! {
             biased;
             _ = shutdown.cancelled() => Wake::Shutdown,
             c = controls.recv() => Wake::Control(c),
             exit = async { match running.as_mut() { Some(r) => wait_running(r).await, None => std::future::pending().await } } => Wake::Exit(exit),
             _ = async { match recheck_at { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Recheck,
+            _ = async { match idle_deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Idle,
         };
         match wake {
             Wake::Shutdown | Wake::Control(None) => {
@@ -445,6 +461,11 @@ pub(super) async fn supervise(
             }
             Wake::Recheck => {
                 recheck_at = None;
+                // An idle probe may have attached first; never double-attach
+                // (each attach spawns its own logs reader + docker monitor).
+                if running.is_some() {
+                    continue;
+                }
                 state.send_modify(|s| s.status = Status::Starting);
                 console.reset_stats();
                 let ctx = launch_tx.borrow().clone();
@@ -484,6 +505,48 @@ pub(super) async fn supervise(
                         });
                         tracing::debug!(%e, "container not revived by restart policy");
                     }
+                }
+            }
+            Wake::Idle => {
+                idle_recheck_at = tokio::time::Instant::now() + IDLE_RECHECK;
+                // Quiet probe: attach only when the container is genuinely
+                // up; touch no state when it is not, so a deliberately
+                // stopped instance never flaps. Never starts anything.
+                if running.is_some() {
+                    continue;
+                }
+                let ctx = launch_tx.borrow().clone();
+                match attach_running_container(&config, &console, &ctx).await {
+                    Ok(r) => {
+                        let pid = r.pid;
+                        console
+                            .publish(
+                                "[LOCAL] Container appeared; reattaching console and monitoring.".into(),
+                                "panel",
+                                false,
+                            )
+                            .await;
+                        state.send_modify(|s| {
+                            s.status = Status::Starting;
+                            s.pid = Some(pid);
+                            s.started_at = Some(Instant::now());
+                        });
+                        running = Some(r);
+                        // The pending crash recheck is now moot: this probe
+                        // attached first, and a second attach would duplicate
+                        // the console plumbing.
+                        recheck_at = None;
+                        lock_state(&paths.state_dir, true).await;
+                        spawn_readiness_probe(
+                            state.clone(),
+                            crate::palworld::rest::RestClient::new(&container_name(
+                                &ctx.instance_id,
+                            )),
+                            console.clone(),
+                            shutdown.clone(),
+                        );
+                    }
+                    Err(_) => { /* genuinely down; stay stopped */ }
                 }
             }
         }
