@@ -402,29 +402,38 @@ export const api = {
   listFolders: (base?: string) =>
     request<{ base: string; dirs: Array<{ name: string; path: string }> }>(`/backups/folders${base ? `?base=${encodeURIComponent(base)}` : ''}`),
 
-  // Instance file explorer (instance id in the path)
-  listExplorer: (instanceId: string, path = '') =>
-    request<ExplorerListing>(
-      `/instances/${encodeURIComponent(instanceId)}/files${path ? `?path=${encodeURIComponent(path)}` : ''}`,
-    ),
-  readExplorerFile: async (instanceId: string, path: string) => {
+  // Instance file explorer (instance id in the path). `root` selects the
+  // tree: '' = the panel-owned instance dir, 'game' = the game volume
+  // (omnipal-<id>-game, /palworld in the container — UE4SS core,
+  // PalDefender, Win64-level files).
+  listExplorer: (instanceId: string, path = '', root = '') => {
+    const usp = new URLSearchParams();
+    if (path) usp.set('path', path);
+    if (root) usp.set('root', root);
+    const qs = usp.toString();
+    return request<ExplorerListing>(
+      `/instances/${encodeURIComponent(instanceId)}/files${qs ? `?${qs}` : ''}`,
+    );
+  },
+  readExplorerFile: async (instanceId: string, path: string, root = '') => {
     const res = await fetch(
-      `${API_BASE}/instances/${encodeURIComponent(instanceId)}/files/raw?path=${encodeURIComponent(path)}`,
+      `${API_BASE}/instances/${encodeURIComponent(instanceId)}/files/raw?path=${encodeURIComponent(path)}${root ? `&root=${encodeURIComponent(root)}` : ''}`,
       { headers: rawHeaders() },
     );
     if (!res.ok) throw new Error(`API Error ${res.status}: ${await res.text()}`);
     return res.text();
   },
-  writeExplorerFile: (instanceId: string, path: string, content: string) =>
+  writeExplorerFile: (instanceId: string, path: string, content: string, root = '') =>
     request<{ success: boolean; message: string; restart_required?: boolean }>(
-      `/instances/${encodeURIComponent(instanceId)}/files/raw?path=${encodeURIComponent(path)}`,
+      `/instances/${encodeURIComponent(instanceId)}/files/raw?path=${encodeURIComponent(path)}${root ? `&root=${encodeURIComponent(root)}` : ''}`,
       { method: 'PUT', body: JSON.stringify({ content }) },
     ),
-  uploadExplorerFile: (instanceId: string, dir: string, file: File, overwrite = false) => {
+  uploadExplorerFile: (instanceId: string, dir: string, file: File, overwrite = false, root = '') => {
     const id = encodeURIComponent(instanceId);
     const usp = new URLSearchParams();
     if (dir) usp.set('path', dir);
     if (overwrite) usp.set('overwrite', 'true');
+    if (root) usp.set('root', root);
     const form = new FormData();
     form.append('file', file);
     return fetch(`${API_BASE}/instances/${id}/files/upload?${usp.toString()}`, {
@@ -437,24 +446,24 @@ export const api = {
       return body as { success: boolean; message: string; filename: string; restart_required?: boolean };
     });
   },
-  mkdirExplorer: (instanceId: string, path: string) =>
+  mkdirExplorer: (instanceId: string, path: string, root = '') =>
     request<{ success: boolean; message: string }>(
-      `/instances/${encodeURIComponent(instanceId)}/files/mkdir?path=${encodeURIComponent(path)}`,
+      `/instances/${encodeURIComponent(instanceId)}/files/mkdir?path=${encodeURIComponent(path)}${root ? `&root=${encodeURIComponent(root)}` : ''}`,
       { method: 'POST' },
     ),
-  renameExplorer: (instanceId: string, from: string, to: string) =>
+  renameExplorer: (instanceId: string, from: string, to: string, root = '') =>
     request<{ success: boolean; message: string; restart_required?: boolean }>(
-      `/instances/${encodeURIComponent(instanceId)}/files/rename`,
+      `/instances/${encodeURIComponent(instanceId)}/files/rename${root ? `?root=${encodeURIComponent(root)}` : ''}`,
       { method: 'POST', body: JSON.stringify({ from, to }) },
     ),
-  deleteExplorer: (instanceId: string, path: string, recursive = false) =>
+  deleteExplorer: (instanceId: string, path: string, recursive = false, root = '') =>
     request<{ success: boolean; message: string; restart_required?: boolean }>(
-      `/instances/${encodeURIComponent(instanceId)}/files?path=${encodeURIComponent(path)}${recursive ? '&recursive=true&confirm=true' : ''}`,
+      `/instances/${encodeURIComponent(instanceId)}/files?path=${encodeURIComponent(path)}${recursive ? '&recursive=true&confirm=true' : ''}${root ? `&root=${encodeURIComponent(root)}` : ''}`,
       { method: 'DELETE' },
     ),
-  downloadExplorerFile: async (instanceId: string, path: string) => {
+  downloadExplorerFile: async (instanceId: string, path: string, root = '') => {
     const res = await fetch(
-      `${API_BASE}/instances/${encodeURIComponent(instanceId)}/files/raw?path=${encodeURIComponent(path)}`,
+      `${API_BASE}/instances/${encodeURIComponent(instanceId)}/files/raw?path=${encodeURIComponent(path)}${root ? `&root=${encodeURIComponent(root)}` : ''}`,
       { headers: rawHeaders() },
     );
     if (!res.ok) throw new Error(`API Error ${res.status}`);

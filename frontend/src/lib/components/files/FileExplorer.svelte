@@ -33,6 +33,20 @@
   let restartNeeded = $state(false);
   let uploading = $state(false);
 
+  // Which tree is browsed: '' = the panel-owned instance directory,
+  // 'game' = the game volume (omnipal-<id>-game, mounted at /palworld in
+  // the container — UE4SS core, PalDefender, Win64-level files).
+  let root = $state<'' | 'game'>('');
+  function switchRoot(next: '' | 'game') {
+    if (root === next) return;
+    const mine = ++epoch;
+    root = next;
+    path = '';
+    pathInput = '';
+    closeEditor();
+    void load(mine, '');
+  }
+
   // Inline editor state. `pretty` holds the parsed view (null → raw only);
   // `viewMode` switches between the rendered document and the raw editor.
   let editPath = $state('');
@@ -56,7 +70,11 @@
   let editorEl = $state<HTMLTextAreaElement | null>(null);
   let gutterEl = $state<HTMLDivElement | null>(null);
 
-  const crumbs = $derived(breadcrumbs(path));
+  const crumbs = $derived.by(() => {
+    const c = breadcrumbs(path);
+    if (root === 'game' && c.length > 0) c[0] = { name: 'game volume', path: '' };
+    return c;
+  });
 
   // Folder filter + sort (folders always first).
   let filter = $state('');
@@ -119,7 +137,7 @@
     const dest = target ?? path;
     loading = true;
     try {
-      const result = await api.listExplorer(instanceId, dest);
+      const result = await api.listExplorer(instanceId, dest, root);
       if (mine !== epoch) return;
       if (dest !== path) filter = '';
       listing = result;
@@ -131,7 +149,7 @@
       if (dest !== '') {
         // The directory may have vanished (deleted elsewhere); fall back up.
         const parent = parentPath(dest);
-        const result = await api.listExplorer(instanceId, parent).catch(() => null);
+        const result = await api.listExplorer(instanceId, parent, root).catch(() => null);
         if (result && mine === epoch) {
           listing = result;
           path = parent;
@@ -170,7 +188,7 @@
     if (target !== editPath && !confirmDiscard()) return;
     void (async () => {
       try {
-        const text = await api.readExplorerFile(instanceId, target);
+        const text = await api.readExplorerFile(instanceId, target, root);
         if (text.includes('\0')) {
           addToast(`${entry.name} looks binary — use download instead`, 'info');
           return;
@@ -199,7 +217,7 @@
     // Packs and server files with broken JSON fail to load; say so first.
     if (jsonProblem && !window.confirm(`This JSON has a syntax error (${jsonProblem}). Save anyway?`)) return;
     try {
-      const res = await api.writeExplorerFile(instanceId, editPath, editContent);
+      const res = await api.writeExplorerFile(instanceId, editPath, editContent, root);
       addToast(res.message, 'success');
       editDirty = false;
       // Re-parse so the pretty view reflects the saved content.
@@ -238,7 +256,7 @@
     try {
       for (const file of Array.from(files)) {
         try {
-          const res = await api.uploadExplorerFile(instanceId, path, file);
+          const res = await api.uploadExplorerFile(instanceId, path, file, false, root);
           addToast(res.message, 'success');
           if (res.restart_required) restartNeeded = true;
         } catch (e: any) {
@@ -267,7 +285,7 @@
     if (!entry) return;
     const target = joinPath(path, entry.name);
     try {
-      const res = await api.deleteExplorer(instanceId, target, confirmRecursive);
+      const res = await api.deleteExplorer(instanceId, target, confirmRecursive, root);
       addToast(res.message, 'success');
       if (res.restart_required) restartNeeded = true;
       if (editPath === target || editPath.startsWith(`${target}/`)) closeEditor();
@@ -310,12 +328,12 @@
       if (modalMode === 'mkdir') {
         const name = normalizePath(modalName);
         if (!name) throw new Error("Folder name cannot contain '..'");
-        const res = await api.mkdirExplorer(instanceId, joinPath(path, name));
+        const res = await api.mkdirExplorer(instanceId, joinPath(path, name), root);
         addToast(res.message, 'success');
       } else {
         const name = normalizePath(modalName);
         if (!name) throw new Error("Name cannot contain '..'");
-        const res = await api.renameExplorer(instanceId, modalTarget, joinPath(path, name));
+        const res = await api.renameExplorer(instanceId, modalTarget, joinPath(path, name), root);
         addToast(res.message, 'success');
         if (res.restart_required) restartNeeded = true;
         if (editPath === modalTarget) editPath = joinPath(path, name);
@@ -344,8 +362,24 @@
 <svelte:window onkeydown={onEditorKeydown} />
 
 <div class="space-y-3">
-  <!-- toolbar: breadcrumbs / path jump / actions -->
+  <!-- toolbar: root switch / breadcrumbs / path jump / actions -->
   <div class="flex flex-wrap items-center gap-2">
+    <div class="flex border-2 border-deep-600/40 overflow-hidden shrink-0" role="tablist" aria-label="File tree">
+      <button
+        role="tab"
+        aria-selected={root === ''}
+        onclick={() => switchRoot('')}
+        class={"px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors " + (root === '' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
+        title="The panel-owned instance directory: Pal/Saved, UE4SS Lua mods, LogicMods, nativemods, steamapps, backups"
+      >Panel files</button>
+      <button
+        role="tab"
+        aria-selected={root === 'game'}
+        onclick={() => switchRoot('game')}
+        class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors border-l-2 border-deep-600/40 " + (root === 'game' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
+        title="The game volume (omnipal-<id>-game, /palworld in the container): UE4SS core, PalDefender, d3d9.dll, engine binaries — everything at the Win64 level"
+      >Game volume</button>
+    </div>
     <div class="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto">
       {#each crumbs as crumb, i}
         {#if i > 0}<span class="text-deep-500 text-xs">/</span>{/if}
@@ -399,6 +433,11 @@
 
   <!-- status line: live indicator + caps + restart banner -->
   <div class="flex flex-wrap items-center gap-3 text-[10px] uppercase tracking-wider text-deep-400">
+    {#if root === 'game'}
+      <span class="text-deep-300 normal-case tracking-normal">
+        Game volume root (/palworld in the container) — UE4SS core, PalDefender and other Win64-level files live under <span class="font-mono text-pal-300">Pal/Binaries/Win64</span>. Works while the server is stopped too.
+      </span>
+    {/if}
     {#if serverRunning}
       <span class="flex items-center gap-1.5 text-teal-400">
         <span class="status-dot running"></span> Server running — files are live
@@ -468,7 +507,7 @@
                   <div class="flex items-center justify-end gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
                     {#if !entry.is_dir}
                       <button
-                        onclick={() => void api.downloadExplorerFile(instanceId, joinPath(path, entry.name)).catch((e: any) => addToast(`Download failed: ${e.message}`, 'error'))}
+                        onclick={() => void api.downloadExplorerFile(instanceId, joinPath(path, entry.name), root).catch((e: any) => addToast(`Download failed: ${e.message}`, 'error'))}
                         class="btn-ghost p-1"
                         title="Download"
                       ><Download size={12} /></button>

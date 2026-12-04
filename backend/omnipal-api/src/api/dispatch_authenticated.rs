@@ -480,12 +480,12 @@ pub(super) async fn dispatch_authenticated(
         ["instances", id, "files"] if read => {
             let instance = s.resolve_instance(Some(id), u).await?;
             s.require_for(u, "FILES_VIEW", &instance).await?;
-            explorer::list(&instance, q).await?
+            explorer::list(s, &instance, q).await?
         }
         ["instances", id, "files", "raw"] if read => {
             let instance = s.resolve_instance(Some(id), u).await?;
             s.require_for(u, "FILES_VIEW", &instance).await?;
-            return explorer::raw_download(&instance, q).await;
+            return explorer::raw_download(s, &instance, q).await;
         }
         ["instances", id, "files", "raw"] if write => {
             let instance = s.resolve_instance(Some(id), u).await?;
@@ -505,7 +505,7 @@ pub(super) async fn dispatch_authenticated(
         ["instances", id, "files", "rename"] if create => {
             let instance = s.resolve_instance(Some(id), u).await?;
             s.require_for(u, "FILES_WRITE", &instance).await?;
-            explorer::rename(s, &instance, b).await?
+            explorer::rename(s, &instance, q, b).await?
         }
         ["instances", id, "files"] if delete => {
             let instance = s.resolve_instance(Some(id), u).await?;

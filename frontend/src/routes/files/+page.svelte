@@ -16,6 +16,7 @@
     { dir: 'nativemods/', mounts: '/palworld/nativemods', note: 'native / proxy-DLL mods, synced into Win64 on boot' },
     { dir: 'steamapps/', mounts: '/palworld/steamapps', note: 'Steam install manifest (build id)' },
     { dir: 'backups/', mounts: '—', note: 'compressed archives the panel makes (.trash, .pre-restore)' },
+    { dir: 'Game volume', mounts: '/palworld (whole game volume)', note: 'switch the explorer to “Game volume”: UE4SS core (UE4SS.dll, UE4SS-settings.ini), PalDefender/, d3d9.dll — everything at the Win64 level and above' },
   ];
 </script>
 
@@ -51,7 +52,7 @@
         </tbody>
       </table>
       <p class="text-[10px] text-deep-500 mt-2">
-        Edits under server/, mods/, logicmods/ and nativemods/ need a server restart to take effect.
+        Edits under server/, mods/, logicmods/, nativemods/ and the game volume need a server restart to take effect.
         Panel state (server_settings.yaml, whitelist.yaml, players.json, bans.yaml) is edited through its own pages, not here.
       </p>
     </div>
