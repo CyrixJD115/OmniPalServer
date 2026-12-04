@@ -49,7 +49,7 @@
   async function act(action: string) {
     acting = action;
     try {
-      const res = await api.serverAction(action as 'start' | 'stop' | 'kill' | 'restart' | 'update');
+      const res = await api.activeAction(action as 'start' | 'stop' | 'kill' | 'restart' | 'update');
       addToast(res.message, res.success ? 'success' : 'error');
       // No refetch-and-set here: the console websocket pushes status
       // transitions (type "status"), which the layout folds into the store.

@@ -174,7 +174,8 @@ export const api = {
     ),
   getHost: () => request<HostInfo>('/host'),
   /** Lifecycle action on one specific instance (id in the path, not the
-   * active-instance scope), e.g. from the instances grid. */
+   * active-instance scope). The ONLY form allowed wherever more than one
+   * instance is on screen (the instances grid). */
   instanceAction: (id: string, action: 'start' | 'stop' | 'kill' | 'restart' | 'update') =>
     request<ServerActionResponse>(`/instances/${encodeURIComponent(id)}/action`, {
       method: 'POST',
@@ -183,8 +184,15 @@ export const api = {
 
   // Server runtime
   getServerStatus: () => request<ServerStatus>('/server/status'),
-  serverAction: (action: 'start' | 'stop' | 'kill' | 'restart' | 'update') =>
-    request<ServerActionResponse>('/server/action', { method: 'POST', body: JSON.stringify({ action }) }),
+  /** Lifecycle action on the instance the panel is VIEWING. Reserved for
+   * single-instance pages (dashboard, console); the name is deliberately
+   * loud — an implicitly scoped start/stop once landed on the wrong
+   * instance when the instances grid used it. */
+  activeAction: (action: 'start' | 'stop' | 'kill' | 'restart' | 'update') =>
+    request<ServerActionResponse>(`/instances/${encodeURIComponent(getInstance() || 'default')}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
   serverVersion: () => request<{ installed: { build_id: string | null; manifest_id: string | null }; latest: { ok: boolean; build_id?: string | null; manifest_id?: string | null; error?: string }; update_available: boolean; ue4ss_version: string; image: string }>('/server/version'),
   serverUpdate: () => request<ServerActionResponse>('/server/update', { method: 'POST', body: '{}' }),
 
