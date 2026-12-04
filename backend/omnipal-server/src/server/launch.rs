@@ -33,6 +33,30 @@ pub fn generated_admin_password() -> String {
     format!("{}{}", &a[..16], &b[..16])
 }
 
+/// A public IP worth advertising: trimmed and non-empty.
+fn advertised_ip(raw: &Option<String>) -> Option<&str> {
+    raw.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// Addresses the internet cannot reach: RFC1918, loopback, link-local, the
+/// carrier-grade NAT block Tailscale addresses live in (100.64.0.0/10), and
+/// IPv6 unique-local / link-local.
+pub(crate) fn is_private(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+        }
+        std::net::IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 /// Make sure `PalWorldSettings.ini` exists and carries the panel-managed
 /// keys. Seeds a fresh file from psp's defaults when missing. Returns the
 /// (possibly rewritten) document and whether it was written.
@@ -92,6 +116,64 @@ pub(super) async fn prepare_world_settings(
                 format!(
                     "[LOCAL] Pinned PublicPort={} to match the instance's game port.",
                     ctx.game_port
+                ),
+                "panel",
+                false,
+            )
+            .await;
+    }
+    // Community listing (`-publiclobby`) advertises the instance through
+    // `PublicIP`/`PublicPort`. The port is the game port unless the
+    // instance pins another (a NAT remap in front of it); the IP is
+    // auto-detected by the game unless the instance pins one.
+    if let Some(port) = ctx
+        .palworld
+        .flags
+        .public_port
+        .filter(|p| *p != ctx.game_port)
+    {
+        doc.set_int("PublicPort", port as i64)?;
+        changed = true;
+        console
+            .publish(
+                format!("[LOCAL] PublicPort={port} pinned by the instance's launch flags (community listing)."),
+                "panel",
+                false,
+            )
+            .await;
+    }
+    if let Some(ip) = advertised_ip(&ctx.palworld.flags.public_ip)
+        && doc
+            .typed("PublicIP")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .as_deref()
+            != Some(ip)
+    {
+        doc.set_str("PublicIP", ip)?;
+        changed = true;
+        console
+            .publish(
+                format!("[LOCAL] PublicIP={ip} pinned by the instance's launch flags (community listing)."),
+                "panel",
+                false,
+            )
+            .await;
+    }
+    // A listing nobody can join is worse than none: say so at boot.
+    if ctx.palworld.flags.community
+        && let Some(ip) = ctx
+            .docker
+            .bind_ip
+            .as_deref()
+            .and_then(|ip| ip.parse::<std::net::IpAddr>().ok())
+        && is_private(ip)
+    {
+        console
+            .publish(
+                format!(
+                    "[LOCAL] Community listing is on but the game ports are bound to {ip}, which \
+                     is not reachable from the internet. The server will be listed, but joins \
+                     will time out. Clear the bind IP (or use the public address) to fix it."
                 ),
                 "panel",
                 false,
@@ -218,6 +300,36 @@ mod tests {
         assert_ne!(a, b);
     }
 
+    #[test]
+    fn private_addresses_are_recognised() {
+        for ip in [
+            "10.0.0.1",
+            "192.168.1.5",
+            "172.16.0.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "100.74.133.65", // Tailscale
+            "::1",
+            "fd00::1",
+            "fe80::1",
+        ] {
+            assert!(is_private(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "0.0.0.0",
+            "8.8.8.8",
+            "100.63.255.255",
+            "100.128.0.1",
+            "203.0.113.5",
+            "2001:4860:4860::8888",
+        ] {
+            assert!(!is_private(ip.parse().unwrap()), "{ip}");
+        }
+        assert_eq!(advertised_ip(&Some(" 1.2.3.4 ".into())), Some("1.2.3.4"));
+        assert_eq!(advertised_ip(&Some("   ".into())), None);
+        assert_eq!(advertised_ip(&None), None);
+    }
+
     #[tokio::test]
     async fn prepare_seeds_and_pins_the_ini() {
         let dir = tempfile::tempdir().unwrap();
@@ -264,6 +376,31 @@ mod tests {
             std::fs::read_to_string(ctx.paths.palworld_settings_path())
                 .unwrap()
                 .contains("PublicPort=8400")
+        );
+        // Community launch flags are honoured: an advertised port remap and
+        // a pinned public IP land in the ini.
+        ctx.palworld.flags.public_port = Some(16000);
+        ctx.palworld.flags.public_ip = Some(" 203.0.113.5 ".into());
+        let doc = prepare_world_settings(&ctx, &console).await.unwrap();
+        assert_eq!(doc.get("PublicPort"), Some("16000"));
+        assert_eq!(
+            doc.typed("PublicIP"),
+            Some(serde_json::json!("203.0.113.5"))
+        );
+        // Without the flag the IP is the operator's to set (left alone).
+        ctx.palworld.flags.public_ip = None;
+        let mut edited = doc.clone();
+        edited.set_str("PublicIP", "198.51.100.7").unwrap();
+        atomic_write_shared(
+            &ctx.paths.palworld_settings_path(),
+            edited.to_ini_text().as_bytes(),
+        )
+        .await
+        .unwrap();
+        let doc = prepare_world_settings(&ctx, &console).await.unwrap();
+        assert_eq!(
+            doc.typed("PublicIP"),
+            Some(serde_json::json!("198.51.100.7"))
         );
         // Engine.ini is seeded once with psp's defaults.
         prepare_engine_ini(&ctx).await.unwrap();

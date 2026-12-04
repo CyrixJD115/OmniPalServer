@@ -680,14 +680,14 @@ pub static DEFS: &[Def] = &[
         1.0,
         65535.0,
         Group::Server,
-        "Advertised game port (managed by the panel).",
+        "Port advertised to the community list. Managed by the panel: the instance's game port, or its public_port launch flag.",
     ),
     d(
         "PublicIP",
         ValueKind::Str,
         "\"\"",
         Group::Server,
-        "Advertised public IP (empty = auto-detect).",
+        "IP advertised to the community list (empty = the game detects it). Pinned when the instance sets a public_ip launch flag.",
     ),
     d(
         "Region",
@@ -1363,6 +1363,28 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = "[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(Difficulty=None,DayTimeSpeedRate=1.000000,ServerName=\"My, Server\",CrossplayPlatforms=(Steam,Xbox,PS5,Mac),RESTAPIEnabled=True,RESTAPIPort=8212)\n";
+
+    #[test]
+    fn unknown_keys_survive_a_rewrite() {
+        // A key the panel does not know (added by hand or through the raw
+        // editor) must come back out exactly as it went in: the boot-time
+        // pin step re-renders the file and must not strip it.
+        let text = SAMPLE.replace(
+            "RESTAPIPort=8212)",
+            "RESTAPIPort=8212,bIsUseCommunity=True)",
+        );
+        let mut doc = WorldSettings::parse(&text);
+        doc.set_bool("bUseAuth", true).unwrap();
+        doc.set_int("PublicPort", 15919).unwrap();
+        let out = doc.to_ini_text();
+        assert!(out.contains("bIsUseCommunity=True"), "{out}");
+        assert_eq!(
+            WorldSettings::parse(&out).get("bIsUseCommunity"),
+            Some("True")
+        );
+        // Still unknown to the schema: editable only as raw text.
+        assert!(doc.set_bool("bIsUseCommunity", false).is_err());
+    }
 
     #[test]
     fn parse_keeps_order_and_quotes() {

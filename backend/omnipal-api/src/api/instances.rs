@@ -83,53 +83,68 @@ pub(super) fn instances_text(list: &[Value]) -> String {
     body
 }
 
-/// The optional per-instance Docker options from a request body.
-async fn docker_from_body(s: &AppState, b: &Value) -> Result<Option<DockerConfig>> {
-    match b.get("docker") {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => {
-            let bind_ip = v["bind_ip"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(String::from);
-            if let Some(ip) = &bind_ip
-                && ip.parse::<std::net::IpAddr>().is_err()
-            {
-                return Err(ApiError::bad(
-                    "'docker.bind_ip' must be an IP address (e.g. 100.64.0.5 or 127.0.0.1)",
-                ));
-            }
-            let config = DockerConfig {
-                image: v["image"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(String::from),
-                extra_mounts: v["extra_mounts"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|m| m.as_str().map(str::trim))
-                            .filter(|m| !m.is_empty())
-                            .map(String::from)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                bind_ip,
-            };
-            if !config.extra_mounts.is_empty() && !s.config.docker_allow_host_mounts {
-                return Err(ApiError::forbidden(
-                    "Docker bind mounts are disabled on this host; set \
-                     DOCKER_ALLOW_HOST_MOUNTS=true to allow them",
-                ));
-            }
-            config
-                .validate()
-                .map_err(|e| ApiError::bad(e.to_string()))?;
-            Ok(Some(config))
-        }
+/// Apply a request body's `docker` object on top of the current options.
+///
+/// The body is a patch: a field it leaves out keeps its current value, an
+/// explicit `null` (or an empty string) clears it, and `"docker": null`
+/// drops the whole section. Replacing wholesale let any edit that carried a
+/// partial `docker` object — or a stale form — silently reset the bind IP,
+/// republishing the game ports on every interface.
+fn merge_docker(v: &Value, current: Option<&DockerConfig>) -> Result<DockerConfig> {
+    let mut config = current.cloned().unwrap_or_default();
+    fn text(x: &Value) -> Option<String> {
+        x.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
     }
+    match v.get("image") {
+        None => {}
+        Some(Value::Null) => config.image = None,
+        Some(x) => config.image = text(x),
+    }
+    match v.get("bind_ip") {
+        None => {}
+        Some(Value::Null) => config.bind_ip = None,
+        Some(x) => config.bind_ip = text(x),
+    }
+    if let Some(ip) = &config.bind_ip
+        && ip.parse::<std::net::IpAddr>().is_err()
+    {
+        return Err(ApiError::bad(
+            "'docker.bind_ip' must be an IP address (e.g. 100.64.0.5 or 127.0.0.1)",
+        ));
+    }
+    if let Some(a) = v.get("extra_mounts").and_then(Value::as_array) {
+        config.extra_mounts = a.iter().filter_map(text).collect();
+    }
+    Ok(config)
+}
+
+/// The per-instance Docker options after a request body, with the
+/// host-mount gate applied.
+async fn docker_from_body(
+    s: &AppState,
+    b: &Value,
+    current: Option<&DockerConfig>,
+) -> Result<Option<DockerConfig>> {
+    let v = match b.get("docker") {
+        // Absent keeps everything; an explicit null drops the section.
+        None => return Ok(current.cloned()),
+        Some(Value::Null) => return Ok(None),
+        Some(v) => v,
+    };
+    let config = merge_docker(v, current)?;
+    if !config.extra_mounts.is_empty() && !s.config.docker_allow_host_mounts {
+        return Err(ApiError::forbidden(
+            "Docker bind mounts are disabled on this host; set \
+             DOCKER_ALLOW_HOST_MOUNTS=true to allow them",
+        ));
+    }
+    config
+        .validate()
+        .map_err(|e| ApiError::bad(e.to_string()))?;
+    Ok(Some(config))
 }
 
 /// Build the Palworld config from a request body, keeping defaults for
@@ -281,7 +296,7 @@ pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result
         owner: u.username.clone(),
         created_at: chrono::Utc::now().to_rfc3339(),
         port,
-        docker: docker_from_body(s, b).await?,
+        docker: docker_from_body(s, b, None).await?,
         resources,
         palworld,
         access: vec![],
@@ -367,7 +382,8 @@ pub(super) async fn update_instance(
         next.port = port;
     }
     if b.get("docker").is_some() {
-        next.docker = docker_from_body(s, b).await?;
+        let docker = docker_from_body(s, b, next.docker.as_ref()).await?;
+        next.docker = docker;
     }
     if b.get("palworld").is_some() {
         next.palworld = palworld_from_body(&next.palworld, b)?;
@@ -481,4 +497,53 @@ pub(super) async fn update_instance(
     let mut item = instance.summary();
     item["usage"] = usage_json(&s.instance_metrics(&target_id));
     Ok(item)
+}
+
+#[cfg(test)]
+mod docker_merge_tests {
+    use super::merge_docker;
+    use super::DockerConfig;
+    use serde_json::json;
+
+    fn pinned() -> DockerConfig {
+        DockerConfig {
+            image: Some("omnipal-palworld:custom".into()),
+            extra_mounts: vec!["/a:/a".into()],
+            bind_ip: Some("100.74.133.65".into()),
+        }
+    }
+
+    #[test]
+    fn fields_absent_from_the_body_keep_their_value() {
+        // An edit that only changes the image must not republish the ports.
+        let next = merge_docker(&json!({"image": "other:1"}), Some(&pinned())).unwrap();
+        assert_eq!(next.bind_ip.as_deref(), Some("100.74.133.65"));
+        assert_eq!(next.image.as_deref(), Some("other:1"));
+        assert_eq!(next.extra_mounts, vec!["/a:/a".to_string()]);
+        // An empty object changes nothing at all.
+        assert_eq!(merge_docker(&json!({}), Some(&pinned())).unwrap(), pinned());
+    }
+
+    #[test]
+    fn explicit_null_or_empty_clears_a_field() {
+        let next = merge_docker(&json!({"bind_ip": null}), Some(&pinned())).unwrap();
+        assert_eq!(next.bind_ip, None);
+        assert_eq!(
+            next.image.as_deref(),
+            Some("omnipal-palworld:custom"),
+            "only the cleared field changes"
+        );
+        let next = merge_docker(&json!({"bind_ip": "   "}), Some(&pinned())).unwrap();
+        assert_eq!(next.bind_ip, None);
+        let next = merge_docker(&json!({"extra_mounts": []}), Some(&pinned())).unwrap();
+        assert!(next.extra_mounts.is_empty());
+    }
+
+    #[test]
+    fn values_are_trimmed_and_validated() {
+        let next = merge_docker(&json!({"bind_ip": " 127.0.0.1 "}), None).unwrap();
+        assert_eq!(next.bind_ip.as_deref(), Some("127.0.0.1"));
+        assert_eq!(next.image, None, "nothing to inherit on create");
+        assert!(merge_docker(&json!({"bind_ip": "not-an-ip"}), None).is_err());
+    }
 }

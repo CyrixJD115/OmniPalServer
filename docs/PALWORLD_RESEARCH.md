@@ -71,6 +71,25 @@ ban-list checks). Facts only; cite the original pages if in doubt.
 - Console: **Palworld ignores stdin** (verified in multiple projects);
   Pterodactyl bridges stdin→RCON. So: no FIFO/attach commands.
 
+## Community server listing
+- Official mechanism (docs v1.0.4, "Configure the server"): the
+  `-publiclobby` launch argument, with optional `-publicip=` / `-publicport=`.
+  The ini's `PublicIP` / `PublicPort` ("(Community server) Explicitly
+  specify…") are the ini-side equivalents. The panel pins `PublicPort` to the
+  instance's game port (or its `public_port` launch flag) and `PublicIP` when
+  the instance sets `public_ip`.
+- There is **no ini switch for the listing itself**: `bIsUseCommunity` is in
+  neither the official parameter list nor the game's settings template. The
+  panel passes `COMMUNITY=true` (psp's `start.sh` then adds `-publiclobby`)
+  when the instance's "Community server listing" box is ticked. Check the
+  container console's `Launching:` line for the argument.
+- Ports bound to a private address (RFC1918, loopback, CGNAT/Tailscale) list
+  the server but make joins time out; the panel warns at boot and in the UI.
+  A dynamic public IP breaks the listing whenever the ISP rotates it.
+- Still unapplied by the vendored psp `start.sh`: `worker_threads` and
+  `extra_args` (it builds its own argument list from `PORT`, `QUERY_PORT`,
+  `COMMUNITY` and `MULTITHREADING` only).
+
 ## UE4SS
 - psp pins **3.0.1** (`UE4SS_v3.0.1.zip` from UE4SS-RE releases). Its zip
   extracts `UE4SS.dll`, `dwmapi.dll` proxy, `UE4SS-settings.ini`, `Mods/`

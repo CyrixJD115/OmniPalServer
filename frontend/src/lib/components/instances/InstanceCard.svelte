@@ -7,11 +7,12 @@
    */
   import {
     RotateCw, Square, Play, Terminal, Settings2, Trash2,
-    Cpu, MemoryStick, ShieldAlert, ShieldCheck, Users2, HardDrive
+    Cpu, MemoryStick, ShieldAlert, ShieldCheck, Users2, HardDrive, Globe
   } from '@lucide/svelte';
   import type { Instance, RoleInfo } from '$types/index';
   import { statusBadge, fmtMb, fmtUptime, memBar } from '$lib/instances/format';
   import { roleInfo } from '$lib/instances/access';
+  import { communityExposureWarning } from '$lib/instances/community';
 
   let {
     instance, active, acting, canAct, canEdit, canDelete, roleCatalog,
@@ -29,6 +30,10 @@
     onedit: () => void;
     ondelete: () => void;
   } = $props();
+
+  const listed = $derived(instance.palworld?.flags?.community ?? false);
+  /** Set when the server is listed but bound to an address the internet cannot reach. */
+  const exposure = $derived(communityExposureWarning(listed, instance.docker?.bind_ip ?? ''));
 </script>
 
 <div class="card flex flex-col gap-3">
@@ -39,6 +44,12 @@
         <h3 class="text-sm font-bold text-strong truncate">{instance.name}</h3>
         {#if active}
           <span class="px-1.5 py-0.5 border border-pal-500/40 bg-pal-500/10 text-pal-300 text-[10px] uppercase tracking-wider">active</span>
+        {/if}
+        {#if listed}
+          <span class="px-1.5 py-0.5 border border-teal-500/40 bg-teal-500/10 text-teal-300 text-[10px] uppercase tracking-wider flex items-center gap-1 shrink-0"
+                title="Registered on Palworld's in-game community server list">
+            <Globe size={9} /> community
+          </span>
         {/if}
       </div>
       <p class="text-[10px] uppercase tracking-wider text-deep-400 mt-1">
@@ -89,6 +100,13 @@
       Shared with
       {#each instance.access as a, ai}{#if ai > 0},{/if}
         {a.user} ({a.roles.map((r) => roleInfo(roleCatalog, r)?.display_name ?? r).join('/')}){/each}
+    </p>
+  {/if}
+
+  {#if exposure}
+    <p class="text-[10px] text-amber-300 flex items-start gap-1" title="Edit the instance: clear the bind IP, or use the public address">
+      <ShieldAlert size={10} class="shrink-0 mt-0.5" />
+      <span>{exposure}</span>
     </p>
   {/if}
 

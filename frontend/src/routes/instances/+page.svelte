@@ -134,13 +134,11 @@
     creating = false;
   }
 
-  function openEdit(i: Instance) {
-    editing = i;
-    // The grant form is page-level state shared across edits: start each
-    // instance's session clean so a previous selection never leaks in.
-    accessUser = '';
-    accessRoles = new Set(['viewer']);
-    editForm = {
+  /** The instance as it was when the editor opened, to diff against. */
+  let editOriginal = $state<Instance | null>(null);
+
+  function formOf(i: Instance): EditInstanceForm {
+    return {
       name: i.name,
       port: i.port,
       queryPort: i.query_port,
@@ -155,6 +153,21 @@
       enableUe4ss: i.palworld?.enable_ue4ss ?? true,
       access: [...i.access],
     };
+  }
+
+  async function openEdit(i: Instance) {
+    // The list can be one poll old, or older after a background tab (polling
+    // pauses while hidden). Edit a fresh copy so nothing set elsewhere — the
+    // bind IP above all — is silently undone by a stale form.
+    let current = i;
+    try { current = await api.getInstanceDetail(i.id); } catch { /* edit the listed copy */ }
+    editing = current;
+    editOriginal = current;
+    // The grant form is page-level state shared across edits: start each
+    // instance's session clean so a previous selection never leaks in.
+    accessUser = '';
+    accessRoles = new Set(['viewer']);
+    editForm = formOf(current);
   }
 
   function addAccess() {
@@ -177,29 +190,64 @@
     );
   }
 
+  /**
+   * Save only what the user actually changed. The update endpoint patches
+   * per top-level key, so leaving the rest out keeps whatever is current on
+   * the server — an edit to the name can no longer revert the bind IP, the
+   * ports, or an access entry set from elsewhere since the form opened.
+   */
   async function saveEdit() {
-    if (!editing) return;
-    const body: Record<string, unknown> = {
-      name: editForm.name.trim(),
-      access: editForm.access,
-      port: Number(editForm.port) || 0,
-      autostart: editForm.autostart,
-      docker: {
-        image: editForm.image.trim() || null,
-        bind_ip: editForm.bindIp.trim() || null,
-        extra_mounts: parseMounts(editForm.mounts),
-      },
-      palworld: {
-        query_port: Number(editForm.queryPort) || undefined,
-        flags: {
-          multithreading: editForm.multithreading,
-          community: editForm.community,
-        },
-        enable_ue4ss: editForm.enableUe4ss,
-      },
-    };
-    body.memory_mb = editForm.memory === '' ? null : Number(editForm.memory);
-    body.cpus = editForm.cpus === '' ? null : Number(editForm.cpus);
+    if (!editing || !editOriginal) return;
+    const o = editOriginal;
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    const body: Record<string, unknown> = {};
+
+    const name = editForm.name.trim();
+    if (name !== o.name) body.name = name;
+    const port = Number(editForm.port) || 0;
+    if (port !== o.port) body.port = port;
+    if (!same(editForm.access, o.access)) body.access = editForm.access;
+    if (editForm.autostart !== (o.autostart ?? false)) body.autostart = editForm.autostart;
+
+    // Docker options go out together, and only when one of them changed.
+    const image = editForm.image.trim() || null;
+    const bindIp = editForm.bindIp.trim() || null;
+    const mounts = parseMounts(editForm.mounts);
+    if (
+      image !== (o.docker?.image ?? null) ||
+      bindIp !== (o.docker?.bind_ip ?? null) ||
+      !same(mounts, o.docker?.extra_mounts ?? [])
+    ) {
+      body.docker = { image, bind_ip: bindIp, extra_mounts: mounts };
+    }
+
+    const queryPort = Number(editForm.queryPort) || 0;
+    const multithreading = editForm.multithreading;
+    const community = editForm.community;
+    const enableUe4ss = editForm.enableUe4ss;
+    if (
+      queryPort !== o.query_port ||
+      multithreading !== (o.palworld?.flags?.multithreading ?? true) ||
+      community !== (o.palworld?.flags?.community ?? false) ||
+      enableUe4ss !== (o.palworld?.enable_ue4ss ?? true)
+    ) {
+      body.palworld = {
+        query_port: queryPort || undefined,
+        flags: { multithreading, community },
+        enable_ue4ss: enableUe4ss,
+      };
+    }
+
+    const memory = editForm.memory === '' ? null : Number(editForm.memory);
+    if (memory !== (o.resources.memory_mb ?? null)) body.memory_mb = memory;
+    const cpus = editForm.cpus === '' ? null : Number(editForm.cpus);
+    if (cpus !== (o.resources.cpus ?? null)) body.cpus = cpus;
+
+    if (Object.keys(body).length === 0) {
+      addToast('Nothing to save: no changes', 'info');
+      editing = null;
+      return;
+    }
     try {
       await api.updateInstance(editing.id, body);
       addToast('Instance updated', 'success');

@@ -4,9 +4,10 @@
    * resource limits, bound to the page's create model. Submission and
    * dismissal are delegated to the page.
    */
-  import { ShieldAlert } from '@lucide/svelte';
+  import { ShieldAlert, Globe } from '@lucide/svelte';
   import type { HostInfo } from '$types/index';
   import type { CreateInstanceForm } from '$lib/instances/forms';
+  import { communityExposureWarning } from '$lib/instances/community';
 
   let { form = $bindable(), hostInfo, creating, oncreate, onclose }: {
     form: CreateInstanceForm;
@@ -15,6 +16,9 @@
     oncreate: () => void;
     onclose: () => void;
   } = $props();
+
+  /** Set when listing is on but the ports are bound to a private address. */
+  const exposure = $derived(communityExposureWarning(form.community, form.bindIp));
 </script>
 
 <div class="modal-overlay" role="dialog" aria-modal="true" tabindex="-1"
@@ -51,6 +55,17 @@
           <input type="checkbox" bind:checked={form.autostart} class="accent-pal-500" /> Start when the panel starts
         </label>
       </div>
+      {#if form.community}
+        <div class="p-2 border text-[11px] leading-relaxed {exposure ? 'border-amber-600/50 bg-amber-900/20 text-amber-200' : 'border-deep-600/40 bg-deep-900/40 text-deep-300'}">
+          <p class="flex items-start gap-2">
+            <Globe size={12} class="shrink-0 mt-0.5 {exposure ? 'text-amber-300' : 'text-pal-300'}" />
+            <span>Registers the server on Palworld's in-game community list. The game and query ports must be reachable from the internet (forward both, UDP).</span>
+          </p>
+          {#if exposure}
+            <p class="mt-1">{exposure} Leave <strong>Bind IP</strong> empty to publish on every interface.</p>
+          {/if}
+        </div>
+      {/if}
       <div>
         <label for="ci-image" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default)</label>
         <input id="ci-image" bind:value={form.image} placeholder="omnipal-palworld:psp-…" class="input w-full text-xs mt-1" />

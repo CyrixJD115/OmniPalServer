@@ -4,10 +4,11 @@
    * resource limits and the access list. Container/port/Palworld changes only
    * apply when the instance is stopped (enforced by the backend).
    */
-  import { Plus, X, ShieldAlert } from '@lucide/svelte';
+  import { Plus, X, ShieldAlert, Globe } from '@lucide/svelte';
   import type { AccessEntry, HostInfo, Instance } from '$types/index';
   import type { EditInstanceForm } from '$lib/instances/forms';
   import { parseMounts } from '$lib/instances/forms';
+  import { communityExposureWarning } from '$lib/instances/community';
 
   let { editForm = $bindable(), instance, hostInfo, roles, users = [], accessUser = $bindable(''), accessRoles = $bindable(new Set<string>(['viewer'])), onaddaccess, ontogglerole, onsave, onclose }: {
     editForm: EditInstanceForm;
@@ -23,6 +24,9 @@
     onsave: () => void;
     onclose: () => void;
   } = $props();
+
+  /** Set when listing is on but the ports are bound to a private address. */
+  const exposure = $derived(communityExposureWarning(editForm.community, editForm.bindIp));
 </script>
 
 <div class="modal-overlay" role="dialog" aria-modal="true" tabindex="-1"
@@ -59,6 +63,17 @@
           <input type="checkbox" bind:checked={editForm.autostart} class="accent-pal-500" /> Start when the panel starts
         </label>
       </div>
+      {#if editForm.community}
+        <div class="p-2 border text-[11px] leading-relaxed {exposure ? 'border-amber-600/50 bg-amber-900/20 text-amber-200' : 'border-deep-600/40 bg-deep-900/40 text-deep-300'}">
+          <p class="flex items-start gap-2">
+            <Globe size={12} class="shrink-0 mt-0.5 {exposure ? 'text-amber-300' : 'text-pal-300'}" />
+            <span>Registers the server on Palworld's in-game community list. The game and query ports must be reachable from the internet (forward both, UDP). Takes effect the next time the server starts.</span>
+          </p>
+          {#if exposure}
+            <p class="mt-1">{exposure} Leave <strong>Bind IP</strong> empty to publish on every interface.</p>
+          {/if}
+        </div>
+      {/if}
       <div>
         <label for="ei-image" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default)</label>
         <input id="ei-image" bind:value={editForm.image} class="input w-full text-xs mt-1" />
