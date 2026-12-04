@@ -2,14 +2,14 @@
   /** Per-instance supervisor: auto-restart, crash limit, stop/kill timeouts. */
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { activeInstance } from '$stores/instances';
+  import { activeInstanceId } from '$stores/instances';
   import { Save } from '@lucide/svelte';
 
   let { canEditSettings }: { canEditSettings: boolean } = $props();
   let serverSettings = $state<Record<string, unknown>>({});
 
   $effect(() => {
-    $activeInstance?.id;
+    $activeInstanceId;
     void (async () => {
       try { serverSettings = await api.getServerSettings(); } catch { /* silent */ }
     })();

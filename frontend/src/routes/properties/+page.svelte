@@ -7,7 +7,7 @@
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { userPermissions } from '$stores/auth';
-  import { activeInstance } from '$stores/instances';
+  import { activeInstanceId } from '$stores/instances';
   import type { WorldSettingEntry, EngineEntry } from '$types/index';
   import { FileCode, Save, RefreshCw, TriangleAlert, Lock, Loader2 } from '@lucide/svelte';
 
@@ -32,7 +32,7 @@
 
   let epoch = 0;
   $effect(() => {
-    $activeInstance?.id;
+    $activeInstanceId;
     const mine = ++epoch;
     loading = true;
     entries = [];

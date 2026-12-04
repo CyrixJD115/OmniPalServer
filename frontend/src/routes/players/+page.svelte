@@ -2,7 +2,7 @@
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { userPermissions } from '$stores/auth';
-  import { activeInstance } from '$stores/instances';
+  import { activeInstanceId } from '$stores/instances';
   import type { PlayerRecord, WhitelistDoc, WhitelistEntry, BanEntry, Player } from '$types/index';
   import PlayerTable from '$lib/components/players/PlayerTable.svelte';
   import PlayerActionDialog from '$lib/components/players/PlayerActionDialog.svelte';
@@ -60,7 +60,7 @@
 
   // Reload on instance switch; poll quietly while the server runs.
   $effect(() => {
-    $activeInstance?.id;
+    $activeInstanceId;
     history = [];
     void load();
     const t = setInterval(() => { if (running && !document.hidden) void load(true); }, 20_000);

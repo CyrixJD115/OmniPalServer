@@ -7,7 +7,7 @@
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { userPermissions } from '$stores/auth';
-  import { activeInstance } from '$stores/instances';
+  import { activeInstanceId } from '$stores/instances';
   import { serverStatus } from '$stores/index';
   import type { Ue4ssMod, LogicMod, NativeMod } from '$types/index';
   import { formatBytes } from '$lib/utils';
@@ -39,7 +39,7 @@
 
   let epoch = 0;
   $effect(() => {
-    $activeInstance?.id;
+    $activeInstanceId;
     const mine = ++epoch;
     loading = true;
     void load(mine);

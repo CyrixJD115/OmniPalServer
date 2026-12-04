@@ -8,7 +8,7 @@
   import { untrack } from 'svelte';
   import { api } from '$lib/api/client';
   import { metrics } from '$stores/index';
-  import { activeInstance, hostInfo } from '$stores/instances';
+  import { activeInstance, activeInstanceId, hostInfo } from '$stores/instances';
   import MetricChart from '$lib/components/performance/MetricChart.svelte';
   import { Cpu, HardDrive, Activity, ShieldCheck, ShieldAlert, Server, Gauge } from '@lucide/svelte';
 
@@ -20,7 +20,7 @@
 
   let epoch = 0;
   $effect(() => {
-    $activeInstance?.id;
+    $activeInstanceId;
     const mine = ++epoch;
     samples = [];
     loadingHistory = true;

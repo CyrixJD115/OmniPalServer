@@ -3,7 +3,7 @@
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { formatBytes } from '$lib/utils';
-  import { activeInstance } from '$stores/instances';
+  import { activeInstanceId } from '$stores/instances';
   import { userPermissions } from '$stores/auth';
   import { backupEvents, backupRunning, backupSettings, connectBackupWs, disconnectBackupWs } from '$stores/backup';
   import CommandEditor from '$lib/components/backups/CommandEditor.svelte';
@@ -45,7 +45,7 @@
   // Everything here is instance-scoped; the epoch drops stale responses.
   let epoch = 0;
   $effect(() => {
-    $activeInstance?.id;
+    $activeInstanceId;
     const mine = ++epoch;
     void loadAll(mine);
   });
@@ -236,7 +236,7 @@
         {#if native && !native.enabled}
           <div class="flex items-start gap-2 p-3 mb-3 border border-amber-600/50 bg-amber-900/20 text-amber-200 text-xs">
             <TriangleAlert size={14} class="shrink-0 mt-0.5" />
-            <span>Palworld's own backups are switched off for this server (<code class="font-mono">bIsUseBackupSaveData</code>). Turn them on in <a href="/worldsettings" class="underline text-strong">World Settings</a>; the game then keeps a rolling ~7 days of snapshots by itself.</span>
+            <span>Palworld's own backups are switched off for this server (<code class="font-mono">bIsUseBackupSaveData</code>). Turn them on in <a href="/properties" class="underline text-strong">World Settings</a>; the game then keeps a rolling ~7 days of snapshots by itself.</span>
           </div>
         {:else if native}
           <div class="flex items-start gap-2 p-3 mb-3 border border-deep-600/40 bg-deep-900/40 text-deep-300 text-xs leading-relaxed">
@@ -268,7 +268,7 @@
   {:else if tab === 'create'}
     <CreateBackupCard canCreate={can.create} oncreated={reloadAll} />
   {:else if tab === 'schedule'}
-    <ScheduleCard canEdit={can.settings} instanceId={$activeInstance?.id ?? 'default'} />
+    <ScheduleCard canEdit={can.settings} instanceId={$activeInstanceId} />
   {:else if tab === 'hooks'}
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
       <div class="card lg:col-span-2">

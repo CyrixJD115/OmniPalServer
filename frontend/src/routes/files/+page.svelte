@@ -1,7 +1,7 @@
 <script lang="ts">
   import FileExplorer from '$lib/components/files/FileExplorer.svelte';
   import { userPermissions } from '$stores/auth';
-  import { activeInstanceId, activeInstance } from '$stores/instances';
+  import { activeInstanceId } from '$stores/instances';
   import { isServerRunning } from '$stores/index';
   import { FolderTree, Info } from '@lucide/svelte';
 
