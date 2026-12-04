@@ -108,7 +108,9 @@
   async function act(i: Instance, action: string) {
     acting = `${i.id}:${action}`;
     try {
-      const res = await api.serverAction(action as never);
+      // Target the clicked card's instance explicitly; the scoped
+      // serverAction would hit whichever instance the panel is viewing.
+      const res = await api.instanceAction(i.id, action as never);
       addToast(res.message, res.success ? 'success' : 'error');
       setTimeout(() => void refreshInstances(), 1500);
     } catch (e) {

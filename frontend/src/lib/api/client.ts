@@ -173,6 +173,13 @@ export const api = {
       { method: 'DELETE' },
     ),
   getHost: () => request<HostInfo>('/host'),
+  /** Lifecycle action on one specific instance (id in the path, not the
+   * active-instance scope), e.g. from the instances grid. */
+  instanceAction: (id: string, action: 'start' | 'stop' | 'kill' | 'restart' | 'update') =>
+    request<ServerActionResponse>(`/instances/${encodeURIComponent(id)}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
 
   // Server runtime
   getServerStatus: () => request<ServerStatus>('/server/status'),
