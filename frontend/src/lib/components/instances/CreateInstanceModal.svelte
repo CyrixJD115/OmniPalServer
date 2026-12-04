@@ -17,10 +17,10 @@
   } = $props();
 </script>
 
-<div class="fixed inset-0 flex items-center justify-center z-50" style="background: rgb(var(--color-overlay) / 0.85); backdrop-filter: blur(4px);" role="dialog" aria-modal="true" tabindex="-1"
+<div class="modal-overlay" role="dialog" aria-modal="true" tabindex="-1"
      onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}
      onkeydown={(e) => { if (e.key === 'Escape') onclose(); }}>
-  <div class="card max-w-md w-full mx-4 max-h-[90vh] overflow-y-auto">
+  <div class="card modal-panel max-w-md">
     <h2 class="text-sm font-bold text-strong uppercase tracking-wider mb-4">New Palworld Server</h2>
     <div class="space-y-3">
       <div>
@@ -85,7 +85,7 @@
         </div>
       </div>
     </div>
-    <div class="flex justify-end gap-2 mt-4">
+    <div class="modal-footer">
       <button onclick={onclose} class="btn-ghost text-xs px-3 py-1.5">Cancel</button>
       <button onclick={oncreate} disabled={creating || !form.name.trim()}
               class="btn-primary text-xs px-4 py-1.5 disabled:opacity-40">

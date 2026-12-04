@@ -297,6 +297,7 @@
 {#if editing}
   <EditInstanceModal bind:editForm instance={editing} hostInfo={$hostInfo}
                      roles={roleCatalog as unknown as Array<Record<string, unknown>>}
+                     users={users}
                      accessUser={accessUser} accessRoles={accessRoles}
                      onaddaccess={addAccess} ontogglerole={toggleEntryRole}
                      onsave={saveEdit} onclose={() => (editing = null)} />

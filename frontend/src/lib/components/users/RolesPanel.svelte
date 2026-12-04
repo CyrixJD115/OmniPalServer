@@ -221,10 +221,10 @@
 </div>
 
 {#if editing}
-  <div class="fixed inset-0 flex items-center justify-center z-50 modal-backdrop" role="dialog" aria-modal="true" tabindex="-1"
+  <div class="modal-overlay" role="dialog" aria-modal="true" tabindex="-1"
        onclick={(e) => { if (e.target === e.currentTarget) editing = null; }}
        onkeydown={(e) => { if (e.key === 'Escape') editing = null; }}>
-    <div class="card max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+    <div class="card modal-panel max-w-2xl">
       <h2 class="text-sm font-bold text-strong uppercase tracking-wider mb-1">
         {editing.name ? `Edit @${editing.name}` : editing.duplicate_of ? `Duplicate @${editing.duplicate_of}` : 'New Role'}
       </h2>
@@ -322,7 +322,7 @@
             (quotas, owner-only actions) sit outside this list and cannot be bypassed by combinations.
           </p>
         </div>
-        <div class="flex justify-end gap-2 pt-1">
+        <div class="modal-footer">
           <button onclick={() => editing = null} class="btn-secondary text-xs">Cancel</button>
           <button onclick={save} disabled={busy} class="btn-primary text-xs flex items-center gap-1.5">
             <Save size={12} /> {busy ? 'Saving…' : 'Save Role'}
@@ -334,10 +334,10 @@
 {/if}
 
 {#if deleting}
-  <div class="fixed inset-0 flex items-center justify-center z-50 modal-backdrop" role="dialog" aria-modal="true" tabindex="-1"
+  <div class="modal-overlay" role="dialog" aria-modal="true" tabindex="-1"
        onclick={(e) => { if (e.target === e.currentTarget) deleting = null; }}
        onkeydown={(e) => { if (e.key === 'Escape') deleting = null; }}>
-    <div class="card max-w-sm w-full mx-4">
+    <div class="card modal-panel max-w-sm">
       <h2 class="text-sm font-bold text-strong uppercase tracking-wider mb-2 flex items-center gap-2"><Shield size={14} /> Delete Role</h2>
       <p class="text-xs text-deep-300 mb-4">
         Delete <strong>@{deleting.name}</strong>? Users holding it keep every other role; instance

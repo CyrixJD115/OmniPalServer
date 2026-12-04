@@ -14,10 +14,10 @@
   } = $props();
 </script>
 
-<div class="fixed inset-0 flex items-center justify-center z-50" style="background: rgb(var(--color-overlay) / 0.85); backdrop-filter: blur(4px);" role="dialog" aria-modal="true" tabindex="-1"
+<div class="modal-overlay" role="dialog" aria-modal="true" tabindex="-1"
      onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}
      onkeydown={(e) => { if (e.key === 'Escape') onclose(); }}>
-  <div class="card max-w-sm w-full mx-4">
+  <div class="card modal-panel max-w-sm">
     <h2 class="text-sm font-bold text-strong uppercase tracking-wider mb-2">Delete {instance.name}?</h2>
     <p class="text-xs text-deep-300 mb-3">
       The instance is stopped and removed from the panel. This cannot be undone.

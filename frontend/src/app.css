@@ -657,6 +657,46 @@
     backdrop-filter: blur(4px);
   }
 
+  /* Canonical modal overlay: a padded, scrollable fixed layer. The panel
+     centers itself with margin:auto, which is overflow-safe — a panel taller
+     than the viewport scrolls from its top edge instead of being clipped the
+     way flex/grid centering clips it. The horizontal axis never scrolls:
+     oversized content must wrap or shrink, so popups never grow a second
+     (horizontal) scrollbar. */
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    padding: 1rem;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    background: rgb(var(--color-overlay) / 0.85);
+    backdrop-filter: blur(4px);
+  }
+  /* Content box inside .modal-overlay: full width up to its max-w-* utility,
+     able to shrink below content size so wide rows can't push it out. */
+  .modal-panel {
+    width: 100%;
+    min-width: 0;
+    margin: auto;
+  }
+  /* Footer pinned to the visible bottom of a long .modal-panel: stays put
+     while the overlay scrolls. */
+  .modal-footer {
+    position: sticky;
+    bottom: 0;
+    margin: 1rem -1.25rem -1.25rem;
+    padding: 0.75rem 1.25rem 1rem;
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    border-top: 1px solid rgb(var(--deep-600) / 0.4);
+    background: rgb(var(--deep-900));
+    border-radius: 0 0 0.5rem 0.5rem;
+  }
+
   .terminal-surface {
     background: rgb(var(--term-bg));
     border: 1px solid rgb(var(--deep-600) / 0.6);

@@ -9,11 +9,13 @@
   import type { EditInstanceForm } from '$lib/instances/forms';
   import { parseMounts } from '$lib/instances/forms';
 
-  let { editForm = $bindable(), instance, hostInfo, roles, accessUser = $bindable(''), accessRoles = $bindable(new Set<string>(['viewer'])), onaddaccess, ontogglerole, onsave, onclose }: {
+  let { editForm = $bindable(), instance, hostInfo, roles, users = [], accessUser = $bindable(''), accessRoles = $bindable(new Set<string>(['viewer'])), onaddaccess, ontogglerole, onsave, onclose }: {
     editForm: EditInstanceForm;
     instance: Instance;
     hostInfo: HostInfo | null;
     roles: Array<Record<string, unknown>>;
+    /** Panel usernames for the grant dropdown; empty falls back to free text. */
+    users?: string[];
     accessUser?: string;
     accessRoles?: Set<string>;
     onaddaccess: () => void;
@@ -23,10 +25,10 @@
   } = $props();
 </script>
 
-<div class="fixed inset-0 flex items-center justify-center z-50" style="background: rgb(var(--color-overlay) / 0.85); backdrop-filter: blur(4px);" role="dialog" aria-modal="true" tabindex="-1"
+<div class="modal-overlay" role="dialog" aria-modal="true" tabindex="-1"
      onclick={(e) => { if (e.target === e.currentTarget) onclose(); }}
      onkeydown={(e) => { if (e.key === 'Escape') onclose(); }}>
-  <div class="card max-w-lg w-full mx-4 max-h-[90vh] overflow-y-auto">
+  <div class="card modal-panel max-w-lg">
     <h2 class="text-sm font-bold text-strong uppercase tracking-wider mb-4">Edit {instance.name}</h2>
     <div class="space-y-3">
       <div>
@@ -88,12 +90,12 @@
 
       {#if instance.id !== 'default'}
         <div>
-          <p class="text-[10px] uppercase tracking-wider text-deep-400 mb-1">Access</p>
+          <p class="text-[10px] uppercase tracking-wider text-deep-400 mb-1">Shared access</p>
           <div class="space-y-1 mb-2">
             {#each editForm.access as entry (entry.user)}
-              <div class="flex items-center justify-between gap-2 p-1.5 pal-slot text-xs">
-                <span class="font-medium text-strong">{entry.user}</span>
-                <span class="flex flex-wrap gap-1">
+              <div class="flex items-center justify-between gap-2 p-1.5 pal-slot text-xs min-w-0">
+                <span class="font-medium text-strong truncate" title={entry.user}>{entry.user}</span>
+                <span class="flex flex-wrap gap-1 justify-end shrink-0">
                   {#each entry.roles as role (role)}
                     <button onclick={() => ontogglerole(entry, role)}
                             class="px-1.5 py-0.5 border text-[10px] uppercase {roles.some((r) => r.name === role) ? 'border-pal-400/60 text-pal-300' : 'border-deep-600/40 text-deep-400 opacity-60'}"
@@ -108,23 +110,35 @@
               </div>
             {/each}
           </div>
-          <div class="flex gap-2 items-center">
-            <input bind:value={accessUser} class="input flex-1 text-xs py-1.5" placeholder="username" />
-            <div class="flex gap-1">
-              {#each roles as role (role.name as string)}
-                <button onclick={() => { const next = new Set(accessRoles); if (next.has(role.name as string)) next.delete(role.name as string); else next.add(role.name as string); accessRoles = next; }}
-                        class="px-1.5 py-1 border text-[10px] uppercase {accessRoles.has(role.name as string) ? 'border-pal-400/60 text-pal-300' : 'border-deep-600/40 text-deep-400'}">
-                  {role.name}
-                </button>
-              {/each}
-            </div>
-            <button onclick={onaddaccess} class="btn-ghost p-1.5 text-teal-300" title="Grant access"><Plus size={13} /></button>
+          <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 items-center">
+            {#if users.length > 0}
+              <select bind:value={accessUser} class="input text-xs py-1.5 min-w-0" aria-label="User to grant access">
+                <option value="" disabled>Choose a user…</option>
+                {#each users as u (u)}
+                  <option value={u}>{u}</option>
+                {/each}
+              </select>
+            {:else}
+              <input bind:value={accessUser} class="input text-xs py-1.5 min-w-0" placeholder="username" />
+            {/if}
+            <button onclick={onaddaccess} disabled={!accessUser}
+                    class="btn-ghost text-xs px-3 py-1.5 text-teal-300 flex items-center justify-center gap-1.5 disabled:opacity-40">
+              <Plus size={12} /> Grant
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-1 mt-2">
+            {#each roles as role (role.name as string)}
+              <button onclick={() => { const next = new Set(accessRoles); if (next.has(role.name as string)) next.delete(role.name as string); else next.add(role.name as string); accessRoles = next; }}
+                      class="px-1.5 py-1 border text-[10px] uppercase {accessRoles.has(role.name as string) ? 'border-pal-400/60 text-pal-300 bg-pal-500/10' : 'border-deep-600/40 text-deep-400'}">
+                {role.name as string}
+              </button>
+            {/each}
           </div>
           <p class="text-[10px] text-deep-400 mt-1">You cannot grant a capability you do not hold on this instance yourself.</p>
         </div>
       {/if}
     </div>
-    <div class="flex justify-end gap-2 mt-4">
+    <div class="modal-footer">
       <button onclick={onclose} class="btn-ghost text-xs px-3 py-1.5">Cancel</button>
       <button onclick={onsave} class="btn-primary text-xs px-4 py-1.5">Save</button>
     </div>
