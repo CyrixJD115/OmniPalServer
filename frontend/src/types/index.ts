@@ -242,7 +242,7 @@ export interface Instance {
   /** Game (UDP) port; also pinned as PublicPort in PalWorldSettings.ini. */
   port: number;
   query_port: number;
-  docker?: { image?: string | null; extra_mounts?: string[] } | null;
+  docker?: { image?: string | null; extra_mounts?: string[]; bind_ip?: string | null } | null;
   resources: ResourcePolicy;
   palworld: PalworldConfig;
   access: Array<{ user: string; roles: string[] }>;

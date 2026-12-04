@@ -1,20 +1,25 @@
 <script lang="ts">
   /**
    * Save worlds under Pal/Saved/SaveGames/0/<world-id>/ with sizes, parsed
-   * character facts, and the WorldOption.sav override warning.
+   * character facts, and the WorldOption.sav override warning. Includes a
+   * zip import that auto-detects the world GUID.
    */
   import { api } from '$lib/api/client';
   import { userPermissions } from '$stores/auth';
   import { activeInstance } from '$stores/instances';
+  import { addToast } from '$stores/toast';
   import type { SaveWorld } from '$types/index';
   import { formatBytes } from '$lib/utils';
-  import { Globe, TriangleAlert, Users, RefreshCw } from '@lucide/svelte';
+  import { Globe, TriangleAlert, Users, RefreshCw, FileUp } from '@lucide/svelte';
 
   let worlds = $state<SaveWorld[]>([]);
   let active = $state<string | null>(null);
   let loading = $state(true);
+  let importing = $state(false);
+  let fileInput = $state<HTMLInputElement | undefined>(undefined);
 
   const canView = $derived($userPermissions.includes('SERVER_VIEW'));
+  const canImport = $derived($userPermissions.includes('FILES_WRITE'));
 
   let epoch = 0;
   $effect(() => {
@@ -34,6 +39,25 @@
     finally { if (mine === epoch) loading = false; }
   }
 
+  async function importSave() {
+    const file = fileInput?.files?.[0];
+    if (!file) return;
+    importing = true;
+    try {
+      const r = await api.importWorld(file);
+      addToast(
+        `Imported world ${r.guid} — ${r.world_files} file(s), Level.sav ${formatBytes(r.level_sav_bytes)}${r.installed_config ? ', config installed' : ''}`,
+        'success',
+      );
+      if (fileInput) fileInput.value = '';
+      await load(epoch);
+    } catch (e) {
+      addToast(`Import failed: ${(e as Error).message}`, 'error');
+    } finally {
+      importing = false;
+    }
+  }
+
   function when(unix: number): string {
     return new Date(unix * 1000).toLocaleString();
   }
@@ -48,8 +72,29 @@
         Pal/Saved/SaveGames · active world: {active ?? 'server default'}
       </p>
     </div>
-    <button onclick={() => load(epoch)} class="btn-ghost p-2" title="Refresh"><RefreshCw size={14} /></button>
+    <div class="flex items-center gap-2">
+      {#if canImport}
+        <input
+          bind:this={fileInput}
+          type="file"
+          accept=".zip"
+          class="hidden"
+          onchange={importSave}
+        />
+        <button onclick={() => fileInput?.click()} disabled={importing} class="btn-secondary flex items-center gap-2 text-xs">
+          <FileUp size={14} /> {importing ? 'Importing…' : 'Import world zip'}
+        </button>
+      {/if}
+      <button onclick={() => load(epoch)} class="btn-ghost p-2" title="Refresh"><RefreshCw size={14} /></button>
+    </div>
   </div>
+
+  {#if canImport}
+    <p class="text-[10px] text-deep-500">
+      Import expects a zip containing SaveGames/0/&lt;GUID&gt;/… (Level.sav required); a
+      GameUserSettings.ini in the zip sets which GUID boots. Same-GUID files are replaced.
+    </p>
+  {/if}
 
   {#if loading}
     <div class="card h-40 flex items-center justify-center text-deep-400 text-xs"><Globe size={16} class="mr-2" /> Loading…</div>

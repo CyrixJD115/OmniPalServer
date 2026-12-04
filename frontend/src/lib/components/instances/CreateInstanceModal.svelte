@@ -54,6 +54,10 @@
       <div>
         <label for="ci-image" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default)</label>
         <input id="ci-image" bind:value={form.image} placeholder="omnipal-palworld:psp-…" class="input w-full text-xs mt-1" />
+        <label for="ci-bind-ip" class="block mt-3"><span class="text-[10px] uppercase tracking-wider text-deep-400">Bind IP (blank = all interfaces)</span>
+          <input id="ci-bind-ip" bind:value={form.bindIp} placeholder="100.64.0.5 / 127.0.0.1" class="input w-full text-xs mt-1" />
+          <span class="block text-[10px] text-deep-500 mt-1">Pin the published game ports to one interface (e.g. your tailscale IP) — Docker otherwise exposes them on every interface.</span>
+        </label>
         <p class="text-[10px] text-deep-400 mt-1">
           {#if hostInfo?.capabilities?.docker}
             Docker daemon {hostInfo.capabilities.docker} reachable — the game image is built from the vendored

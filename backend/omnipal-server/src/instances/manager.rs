@@ -7,10 +7,7 @@ use super::capabilities::DeployCapabilities;
 use super::capabilities::probe_capabilities;
 use super::consts::DEFAULT_INSTANCE;
 use super::helpers::container_name;
-use super::ports::{
-    DEFAULT_GAME_PORT, DEFAULT_QUERY_PORT, ensure_instance_port, legacy_port, port_bindable,
-    ports_overlap,
-};
+use super::ports::{ensure_instance_port, legacy_port, port_bindable, ports_overlap};
 use super::types::InstanceRecord;
 use crate::palworld::{engine::EngineIni, settings::WorldSettings};
 use crate::server::Status;
@@ -33,6 +30,62 @@ fn claims_overlap(a_game: u16, a_query: u16, b_game: u16, b_query: u16) -> bool 
     .any(|(x, y)| ports_overlap(*x, *y))
 }
 
+/// The other instance's port our pair actually runs into (for the error
+/// message): whichever of its two ports sits within one of ours.
+fn conflict_port(a_game: u16, a_query: u16, b_game: u16, b_query: u16) -> u16 {
+    let ours = [a_game, a_query];
+    for theirs in [b_game, b_query] {
+        if ours.iter().any(|x| ports_overlap(*x, theirs)) {
+            return theirs;
+        }
+    }
+    b_game
+}
+
+/// A port claim pair plus whether the instance currently holds host ports.
+/// Stopped/crashed containers hold nothing: their ports may be claimed by
+/// another instance (starting both later fails at `docker run` with
+/// Docker's own bind error — explicit and recoverable).
+#[derive(Clone, Copy)]
+struct PortClaims {
+    game: u16,
+    query: u16,
+    live: bool,
+}
+
+impl PortClaims {
+    fn overlap(&self, game: u16, query: u16) -> bool {
+        self.live && claims_overlap(game, query, self.game, self.query)
+    }
+}
+
+/// Does this instance's container hold host ports right now?
+fn is_live(instance: &super::instance::Instance) -> bool {
+    !matches!(
+        instance.server.snapshot().status,
+        Status::Stopped | Status::Crashed
+    )
+}
+
+/// (record, claims) snapshot of the current registry.
+fn claim_snapshot(
+    instances: &BTreeMap<String, Arc<super::instance::Instance>>,
+) -> Vec<(InstanceRecord, PortClaims)> {
+    instances
+        .values()
+        .map(|i| {
+            let record = i.record();
+            let live = is_live(i);
+            let claims = PortClaims {
+                game: record.port,
+                query: record.palworld.query_port,
+                live,
+            };
+            (record, claims)
+        })
+        .collect()
+}
+
 /// Seed the files a fresh instance needs: psp-default world settings with a
 /// generated REST admin password, psp-default Engine.ini, an empty whitelist.
 async fn seed_instance_files(record: &InstanceRecord, paths: &InstancePaths) -> anyhow::Result<()> {
@@ -50,6 +103,14 @@ async fn seed_instance_files(record: &InstanceRecord, paths: &InstancePaths) -> 
     let engine = paths.engine_ini_path();
     if !tokio::fs::try_exists(&engine).await.unwrap_or(false) {
         atomic_write_shared(&engine, EngineIni::defaults().to_text().as_bytes()).await?;
+    } else {
+        // Upgrade older seeds: instances created before the content-paths
+        // fix have an Engine.ini without [Core.System].
+        let text = tokio::fs::read_to_string(&engine).await.unwrap_or_default();
+        if !text.to_ascii_lowercase().contains("[core.system]") {
+            let doc = EngineIni::parse(&text);
+            atomic_write_shared(&engine, doc.to_text().as_bytes()).await?;
+        }
     }
     let whitelist = paths.whitelist_path.clone();
     if !tokio::fs::try_exists(&whitelist).await.unwrap_or(false) {
@@ -78,6 +139,7 @@ impl InstanceManager {
             );
         }
         let registry = config.data_dir.join("instances.yaml");
+        let first_boot = !registry.exists();
         let mut records: BTreeMap<String, InstanceRecord> =
             match tokio::fs::read_to_string(&registry).await {
                 Ok(text) => serde_yaml::from_str(&text)
@@ -93,7 +155,10 @@ impl InstanceManager {
                 changed = true;
             }
         }
-        if !records.contains_key(DEFAULT_INSTANCE) {
+        // Seed the placeholder instance only on the very first boot: an
+        // operator who deleted it (it squats 8211/27015) must not get it
+        // resurrected under them on every restart.
+        if first_boot && !records.contains_key(DEFAULT_INSTANCE) {
             let port = legacy_port(&config).await;
             records.insert(DEFAULT_INSTANCE.into(), default_record(default_owner, port));
             changed = true;
@@ -214,25 +279,27 @@ impl InstanceManager {
         self.instances.read().await.values().cloned().collect()
     }
 
-    /// Check that no other instance claims `game`/`query` and the OS can bind
-    /// the game port. Takes a record snapshot so callers can hold the manager
-    /// write lock.
+    /// Check that no LIVE instance claims `game`/`query` and the OS can bind
+    /// the game port. Takes (record, live) pairs so callers can hold the
+    /// manager write lock.
     async fn ensure_port_free(
         &self,
         game: u16,
         query: u16,
         ignore: Option<&str>,
-        records: &[InstanceRecord],
+        claims: &[(InstanceRecord, PortClaims)],
     ) -> anyhow::Result<()> {
-        for record in records {
-            if Some(record.id.as_str()) != ignore
-                && claims_overlap(game, query, record.port, record.palworld.query_port)
-            {
+        for (record, claims) in claims {
+            if Some(record.id.as_str()) != ignore && claims.overlap(game, query) {
+                let taken = conflict_port(game, query, claims.game, claims.query);
                 bail!(
-                    "ports {game}/{query} collide with instance '{}' ({}#{})",
+                    "port {taken} is already claimed by instance '{}' (game {}, query {}); \
+                     every instance publishes its game port and the port next to it, \
+                     so both of your ports ({game}, {query}) must stay at least two \
+                     away from any claimed port",
                     record.id,
-                    record.port,
-                    record.palworld.query_port
+                    claims.game,
+                    claims.query
                 );
             }
         }
@@ -245,25 +312,35 @@ impl InstanceManager {
         Ok(())
     }
 
-    /// Auto-allocate the lowest free game port at or above 8211 that does
-    /// not collide with any instance's game/query ports.
+    /// Auto-allocate the lowest free game port at or above 8211. Ports are
+    /// first chosen clear of every instance's pair (even stopped ones, so a
+    /// later start of that instance keeps working); when the host is that
+    /// full, stopped instances' ports become eligible.
     async fn next_port(&self) -> u16 {
-        let taken: Vec<(u16, u16)> = self
+        let claims: Vec<PortClaims> = self
             .instances
             .read()
             .await
             .values()
             .map(|i| {
                 let r = i.record();
-                (r.port, r.palworld.query_port)
+                PortClaims {
+                    game: r.port,
+                    query: r.palworld.query_port,
+                    live: is_live(i),
+                }
             })
             .collect();
-        for port in 8211u16..=65500 {
-            let free = taken
-                .iter()
-                .all(|(g, q)| !claims_overlap(port, port + 1, *g, *q));
-            if free && port_bindable(port).await {
-                return port;
+        for strict in [true, false] {
+            for port in 8211u16..=65500 {
+                let free = claims.iter().all(|c| {
+                    !c.overlap(port, port + 1)
+                        && (!strict
+                            || (!ports_overlap(port, c.game) && !ports_overlap(port, c.query)))
+                });
+                if free && port_bindable(port).await {
+                    return port;
+                }
             }
         }
         8211
@@ -287,13 +364,10 @@ impl InstanceManager {
         if record.port == 0 {
             record.port = self.next_port().await;
         }
-        if record.palworld.query_port == 0
-            || (record.palworld.query_port == DEFAULT_QUERY_PORT
-                && record.port != DEFAULT_GAME_PORT)
-        {
-            // Unset, or the stock pair carried over onto a moved game port:
-            // derive the query port so a non-default game port never collides
-            // with another instance's 27015.
+        // Only an unset query port is derived. A port the caller actually
+        // asked for is kept verbatim: if it conflicts, the create fails with
+        // an explicit error instead of silently rewriting the request.
+        if record.palworld.query_port == 0 {
             record.palworld.query_port = super::ports::query_port_for(record.port);
         }
         let mut instances = self.instances.write().await;
@@ -302,8 +376,14 @@ impl InstanceManager {
         if instances.contains_key(&record.id) {
             bail!("instance id '{}' already exists", record.id);
         }
-        let snapshot: Vec<InstanceRecord> = instances.values().map(|i| i.record()).collect();
-        quota_check(&snapshot)?;
+        let snapshot = claim_snapshot(&instances);
+        quota_check(
+            snapshot
+                .iter()
+                .map(|(r, _)| r.clone())
+                .collect::<Vec<_>>()
+                .as_slice(),
+        )?;
         self.ensure_port_free(record.port, record.palworld.query_port, None, &snapshot)
             .await?;
         let paths = record.paths(&self.config.data_dir);
@@ -369,7 +449,22 @@ impl InstanceManager {
             quota_check(&projected)?;
             if next.port != current.port || next.palworld.query_port != current.palworld.query_port
             {
-                self.ensure_port_free(next.port, next.palworld.query_port, Some(id), &projected)
+                // The edited instance is stopped (enforced above), so its old
+                // pair is not live; compare against the others as they are.
+                let claims: Vec<(InstanceRecord, PortClaims)> = instances
+                    .values()
+                    .filter(|i| i.record().id != next.id)
+                    .map(|i| {
+                        let record = i.record();
+                        let claims = PortClaims {
+                            game: record.port,
+                            query: record.palworld.query_port,
+                            live: is_live(i),
+                        };
+                        (record, claims)
+                    })
+                    .collect();
+                self.ensure_port_free(next.port, next.palworld.query_port, None, &claims)
                     .await?;
             }
             *instance.record.write().expect("instance record lock") = next.clone();

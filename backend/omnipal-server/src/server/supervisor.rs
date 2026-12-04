@@ -34,6 +34,74 @@ async fn lock_state(state_dir: &std::path::Path, locked: bool) {
     }
 }
 
+/** REST answering is the real "ready" signal: hold Starting while the
+ * container downloads/boots/loads the world and flip to Running the moment
+ * the game REST API answers (or after a generous timeout, with a warning). */
+fn spawn_readiness_probe(
+    state: watch::Sender<Snapshot>,
+    rest: crate::palworld::rest::RestClient,
+    console: Console,
+    shutdown: CancellationToken,
+) {
+    tokio::spawn(async move {
+        const TICK: Duration = Duration::from_secs(5);
+        const GIVE_UP_AFTER: Duration = Duration::from_secs(15 * 60);
+        let started = Instant::now();
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => return,
+                _ = tokio::time::sleep(TICK) => {}
+            }
+            // A stop/crash while probing owns the state machine; never touch it.
+            if state.borrow().status != Status::Starting {
+                return;
+            }
+            if rest.metrics().await.is_ok() {
+                state.send_modify(|s| s.status = Status::Running);
+                console
+                    .publish(
+                        "[LOCAL] World ready — the game REST API is answering.".into(),
+                        "panel",
+                        false,
+                    )
+                    .await;
+                return;
+            }
+            if started.elapsed() > GIVE_UP_AFTER {
+                state.send_modify(|s| s.status = Status::Running);
+                console
+                    .publish(
+                        "[LOCAL] REST API still not answering after 15 minutes — marking the server running anyway. It may still be loading, or REST may be broken.".into(),
+                        "panel",
+                        false,
+                    )
+                    .await;
+                return;
+            }
+        }
+    });
+}
+
+/** The blank-world guard: PalServer rewrites GameUserSettings.ini at boot,
+ * so re-check a minute after the container is up and shout when the world
+ * it is actually playing is not the one on disk. */
+fn spawn_world_guard(
+    paths: omnipal_core::paths::InstancePaths,
+    console: Console,
+    shutdown: CancellationToken,
+) {
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = shutdown.cancelled() => return,
+            _ = tokio::time::sleep(Duration::from_secs(75)) => {}
+        }
+        let check = crate::palworld::world::check(&paths.server).await;
+        if let Some(line) = crate::palworld::world::warning_line(&check) {
+            console.publish(line, "panel", false).await;
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn supervise(
     config: Arc<Config>,
@@ -108,15 +176,23 @@ pub(super) async fn supervise(
                         Ok(r) => {
                             let pid = r.pid;
                             state.send_modify(|s| {
-                                s.status = Status::Running;
+                                s.status = Status::Starting;
                                 s.pid = Some(pid);
                                 s.started_at = Some(Instant::now());
                                 s.crash_count = 0;
                             });
                             running = Some(r);
                             lock_state(&paths.state_dir, true).await;
+                            spawn_readiness_probe(
+                                state.clone(),
+                                crate::palworld::rest::RestClient::new(&container_name(
+                                    &ctx.instance_id,
+                                )),
+                                console.clone(),
+                                shutdown.clone(),
+                            );
                             Ok(format!(
-                                "Adopted running container {} (logs reader PID: {pid})",
+                                "Adopted running container {}",
                                 container_name(&ctx.instance_id)
                             ))
                         }
@@ -173,6 +249,23 @@ pub(super) async fn supervise(
                 if action == "update" {
                     pending_update = UpdateMode::Update;
                 }
+                // Stop, restart, and update all run the graceful ladder and
+                // can easily outlast an HTTP timeout: reply immediately and
+                // surface the outcome through the console and the status.
+                // Only the long-running actions reply early — and only they
+                // consume the sender (start's reply must survive to the end
+                // of this arm, or the API reports a dead supervisor).
+                let mut reply = Some(reply);
+                if matches!(action.as_str(), "stop" | "restart" | "update")
+                    && let Some(r) = reply.take()
+                {
+                    let msg = match action.as_str() {
+                        "restart" => "Restart in progress",
+                        "update" => "Update in progress",
+                        _ => "Stop started — graceful shutdown in progress",
+                    };
+                    let _ = r.send(Ok(msg.into()));
+                }
                 if action != "start" {
                     state.send_modify(|s| s.status = Status::Stopping);
                     if let Some(mut r) = running.take() {
@@ -206,18 +299,39 @@ pub(super) async fn supervise(
                         console.reset_stats();
                         let current = settings.borrow().clone();
                         let ctx = launch_tx.borrow().clone();
+                        // Blank-world guard, pre-boot: shout before the
+                        // container even starts when the configured GUID has
+                        // no real save behind it.
+                        if let Some(line) = crate::palworld::world::warning_line(
+                            &crate::palworld::world::check(&ctx.paths.server).await,
+                        ) {
+                            console.publish(line, "panel", false).await;
+                        }
                         let update = std::mem::replace(&mut pending_update, UpdateMode::Keep);
                         match launch(&config, &current, &ctx, &console, update).await {
                             Ok(r) => {
                                 let pid = r.pid;
                                 state.send_modify(|s| {
-                                    s.status = Status::Running;
+                                    s.status = Status::Starting;
                                     s.pid = Some(pid);
                                     s.started_at = Some(Instant::now());
                                 });
                                 running = Some(r);
                                 lock_state(&paths.state_dir, true).await;
-                                Ok(format!("Container started (logs reader PID: {pid})"))
+                                spawn_readiness_probe(
+                                    state.clone(),
+                                    crate::palworld::rest::RestClient::new(&container_name(
+                                        &ctx.instance_id,
+                                    )),
+                                    console.clone(),
+                                    shutdown.clone(),
+                                );
+                                spawn_world_guard(
+                                    ctx.paths.clone(),
+                                    console.clone(),
+                                    shutdown.clone(),
+                                );
+                                Ok("Container started".into())
                             }
                             Err(e) => {
                                 state.send_modify(|s| s.status = Status::Stopped);
@@ -235,7 +349,9 @@ pub(super) async fn supervise(
                         "Server stopped".into()
                     })
                 };
-                let _ = reply.send(result);
+                if let Some(reply) = reply.take() {
+                    let _ = reply.send(result);
+                }
             }
             Wake::Exit(exit) => {
                 if let Some(r) = running.take() {
@@ -257,12 +373,20 @@ pub(super) async fn supervise(
                         Ok(r) => {
                             let pid = r.pid;
                             state.send_modify(|s| {
-                                s.status = Status::Running;
+                                s.status = Status::Starting;
                                 s.pid = Some(pid);
                                 s.started_at = Some(Instant::now());
                             });
                             running = Some(r);
                             lock_state(&paths.state_dir, true).await;
+                            spawn_readiness_probe(
+                                state.clone(),
+                                crate::palworld::rest::RestClient::new(&container_name(
+                                    &ctx.instance_id,
+                                )),
+                                console.clone(),
+                                shutdown.clone(),
+                            );
                         }
                         Err(e) => {
                             state.send_modify(|s| s.status = Status::Crashed);
@@ -332,12 +456,20 @@ pub(super) async fn supervise(
                         // crash_count is deliberately NOT reset here: the
                         // restart budget counts across revivals.
                         state.send_modify(|s| {
-                            s.status = Status::Running;
+                            s.status = Status::Starting;
                             s.pid = Some(pid);
                             s.started_at = Some(Instant::now());
                         });
                         running = Some(r);
                         lock_state(&paths.state_dir, true).await;
+                        spawn_readiness_probe(
+                            state.clone(),
+                            crate::palworld::rest::RestClient::new(&container_name(
+                                &ctx.instance_id,
+                            )),
+                            console.clone(),
+                            shutdown.clone(),
+                        );
                     }
                     Err(e) => {
                         // The container is genuinely not running (the policy

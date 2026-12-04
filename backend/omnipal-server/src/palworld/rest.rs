@@ -88,13 +88,21 @@ pub struct ServerInfo {
 
 #[derive(Clone, Debug, Serialize, Default)]
 pub struct ServerMetrics {
+    /// Serialized with the game's own wire names so `/server/rest/metrics`
+    /// mirrors what the game's REST API returns (the panel previously
+    /// renamed them, leaving consumers reading `serverfps` with nulls).
+    #[serde(rename = "serverfps")]
     pub server_fps: Option<f64>,
+    #[serde(rename = "currentplayernum")]
     pub current_players: Option<u32>,
+    #[serde(rename = "maxplayernum")]
     pub max_players: Option<u32>,
     /// Milliseconds per frame (`serverframetime`).
+    #[serde(rename = "serverframetime")]
     pub frame_time_ms: Option<f64>,
     /// Seconds the server has been up.
     pub uptime: Option<u64>,
+    #[serde(rename = "basecampnum")]
     pub base_camps: Option<u32>,
     /// In-game days elapsed.
     pub days: Option<u32>,
@@ -195,8 +203,14 @@ impl RestClient {
 
     pub async fn metrics(&self) -> anyhow::Result<ServerMetrics> {
         let v = self.call_json("metrics").await?;
+        // The game's REST API occasionally reports metric values as strings;
+        // accept both shapes.
         let num = |keys: &[&str]| -> Option<f64> {
-            keys.iter().find_map(|k| v.get(*k).and_then(Value::as_f64))
+            keys.iter().find_map(|k| {
+                let v = v.get(*k)?;
+                v.as_f64()
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()))
+            })
         };
         Ok(ServerMetrics {
             server_fps: num(&["serverfps", "server_fps"]),
@@ -328,6 +342,27 @@ mod tests {
         };
         assert_eq!(xbox.steam_id64(), None);
         assert_eq!(xbox.ledger_key(), "gdk_2533274833415224");
+    }
+
+    #[test]
+    fn metrics_serialize_with_the_game_wire_names() {
+        let m = ServerMetrics {
+            server_fps: Some(57.0),
+            current_players: Some(10),
+            max_players: Some(32),
+            frame_time_ms: Some(16.76),
+            uptime: Some(3600),
+            base_camps: Some(2),
+            days: Some(4358),
+        };
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v["serverfps"], 57.0);
+        assert_eq!(v["currentplayernum"], 10);
+        assert_eq!(v["maxplayernum"], 32);
+        assert_eq!(v["serverframetime"], 16.76);
+        assert_eq!(v["basecampnum"], 2);
+        assert_eq!(v["days"], 4358);
+        assert_eq!(v["uptime"], 3600);
     }
 
     #[test]

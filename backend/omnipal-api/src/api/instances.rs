@@ -88,6 +88,18 @@ async fn docker_from_body(s: &AppState, b: &Value) -> Result<Option<DockerConfig
     match b.get("docker") {
         None | Some(Value::Null) => Ok(None),
         Some(v) => {
+            let bind_ip = v["bind_ip"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            if let Some(ip) = &bind_ip
+                && ip.parse::<std::net::IpAddr>().is_err()
+            {
+                return Err(ApiError::bad(
+                    "'docker.bind_ip' must be an IP address (e.g. 100.64.0.5 or 127.0.0.1)",
+                ));
+            }
             let config = DockerConfig {
                 image: v["image"]
                     .as_str()
@@ -104,6 +116,7 @@ async fn docker_from_body(s: &AppState, b: &Value) -> Result<Option<DockerConfig
                             .collect()
                     })
                     .unwrap_or_default(),
+                bind_ip,
             };
             if !config.extra_mounts.is_empty() && !s.config.docker_allow_host_mounts {
                 return Err(ApiError::forbidden(
@@ -252,7 +265,16 @@ pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result
             "could not derive a valid instance id from '{name}'"
         )));
     }
-    let palworld = palworld_from_body(&PalworldInstanceConfig::default(), b)?;
+    let mut palworld = palworld_from_body(&PalworldInstanceConfig::default(), b)?;
+    // An absent query_port means "unset" (0): the manager derives it from the
+    // game port. The struct's own default (27015) would otherwise masquerade
+    // as an explicit request.
+    if b.get("palworld")
+        .map(|p| p.get("query_port").is_none())
+        .unwrap_or(true)
+    {
+        palworld.query_port = 0;
+    }
     let record = InstanceRecord {
         id,
         name,

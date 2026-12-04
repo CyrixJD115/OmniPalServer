@@ -60,6 +60,10 @@
       <div>
         <label for="ei-image" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default)</label>
         <input id="ei-image" bind:value={editForm.image} class="input w-full text-xs mt-1" />
+        <label for="ei-bind-ip" class="block mt-3"><span class="text-[10px] uppercase tracking-wider text-deep-400">Bind IP (blank = all interfaces)</span>
+          <input id="ei-bind-ip" bind:value={editForm.bindIp} placeholder="100.64.0.5 / 127.0.0.1" class="input w-full text-xs mt-1" />
+          <span class="block text-[10px] text-deep-500 mt-1">Requires the instance to be stopped to apply.</span>
+        </label>
       </div>
       <div>
         <label for="ei-mounts" class="text-[10px] uppercase tracking-wider text-deep-400">Extra bind mounts (one host:container[:opts] per line)</label>

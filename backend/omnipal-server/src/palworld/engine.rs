@@ -236,8 +236,22 @@ impl EngineIni {
         Ok(())
     }
 
+    /// Rendered document. The UE content Paths block ([Core.System]) is
+    /// appended whenever missing: the game resolves its content packs through
+    /// it, psp's template relies on the game writing it at boot, and that
+    /// never happens with DISABLE_GENERATE_ENGINE=true (the panel owns the
+    /// file).
     pub fn to_text(&self) -> String {
-        self.ini.to_text()
+        let mut text = self.ini.to_text();
+        if !text.to_ascii_lowercase().contains("[core.system]") {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(
+                "\n[Core.System]\nPaths=../../../Engine/Content\nPaths=../../../Pal/Content\n",
+            );
+        }
+        text
     }
 
     /// Typed view of every known key plus raw passthrough of the rest.
@@ -297,6 +311,20 @@ impl EngineIni {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn defaults_carry_the_content_paths_block() {
+        let text = EngineIni::defaults().to_text();
+        assert!(text.to_ascii_lowercase().contains("[core.system]"));
+        assert!(text.contains("Paths=../../../Engine/Content"));
+        assert!(text.contains("Paths=../../../Pal/Content"));
+        // Parsing an existing document with the block must not duplicate it.
+        let round = EngineIni::parse(&text).to_text();
+        assert_eq!(
+            round.matches("[Core.System]").count() + round.matches("[core.system]").count(),
+            1
+        );
+    }
 
     #[test]
     fn defaults_render_like_the_psp_template() {

@@ -106,6 +106,10 @@ pub struct DockerConfig {
     /// spec each. Host paths require `DOCKER_ALLOW_HOST_MOUNTS`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_mounts: Vec<String>,
+    /// Publish the game/query ports on this IP only (e.g. a tailscale
+    /// address or 127.0.0.1). Empty/None publishes on every interface.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind_ip: Option<String>,
 }
 
 impl DockerConfig {
@@ -129,6 +133,13 @@ impl DockerConfig {
             anyhow::ensure!(
                 parts[1].starts_with('/'),
                 "extra mount '{spec}' container path must be absolute"
+            );
+        }
+        if let Some(ip) = &self.bind_ip {
+            // Parsed, not just non-empty: this string goes into -p argv.
+            anyhow::ensure!(
+                ip.parse::<std::net::IpAddr>().is_ok(),
+                "docker bind_ip must be an IP address (e.g. 100.64.0.5 or 127.0.0.1)"
             );
         }
         Ok(())
@@ -380,13 +391,15 @@ mod tests {
         let ok = DockerConfig {
             image: Some("omnipal-palworld:custom".into()),
             extra_mounts: vec!["/a:/b:ro".into(), "/c:/d".into()],
+            bind_ip: Some("100.64.0.5".into()),
         };
         assert!(ok.validate().is_ok());
         assert!(DockerConfig::default().validate().is_ok());
         assert!(
             DockerConfig {
                 image: Some("two words".into()),
-                extra_mounts: vec![]
+                extra_mounts: vec![],
+                bind_ip: None
             }
             .validate()
             .is_err()
@@ -394,7 +407,17 @@ mod tests {
         assert!(
             DockerConfig {
                 image: None,
-                extra_mounts: vec!["/a:relative".into()]
+                extra_mounts: vec!["/a:relative".into()],
+                bind_ip: None
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            DockerConfig {
+                image: None,
+                extra_mounts: vec![],
+                bind_ip: Some("not-an-ip".into())
             }
             .validate()
             .is_err()

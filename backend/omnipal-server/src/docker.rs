@@ -186,15 +186,31 @@ pub fn mount_args(
     allow_host_mounts: bool,
     extra: &[String],
 ) -> anyhow::Result<Vec<String>> {
+    // Bind-mount SOURCES are resolved by the Docker daemon on the HOST, not
+    // inside the panel container: a literal "/data/instances/..." would
+    // point at an empty host directory (or silently mint a blank world).
+    // Translate the panel-visible paths into their host-side locations.
     let mut mounts = vec![
-        format!("{}:/palworld/Pal/Saved", paths.server.display()),
-        format!("{}:/palworld/Pal/Binaries/Win64/Mods", paths.mods.display()),
+        format!(
+            "{}:/palworld/Pal/Saved",
+            host_side_path(&paths.server).display()
+        ),
+        format!(
+            "{}:/palworld/Pal/Binaries/Win64/Mods",
+            host_side_path(&paths.mods).display()
+        ),
         format!(
             "{}:/palworld/Pal/Content/Paks/LogicMods",
-            paths.logicmods.display()
+            host_side_path(&paths.logicmods).display()
         ),
-        format!("{}:/palworld/nativemods", paths.nativemods.display()),
-        format!("{}:/palworld/steamapps", paths.steamapps.display()),
+        format!(
+            "{}:/palworld/nativemods",
+            host_side_path(&paths.nativemods).display()
+        ),
+        format!(
+            "{}:/palworld/steamapps",
+            host_side_path(&paths.steamapps).display()
+        ),
     ];
     for spec in extra {
         let parts: Vec<&str> = spec.split(':').collect();
@@ -224,6 +240,99 @@ pub fn mount_args(
         mounts.push(spec.clone());
     }
     Ok(mounts)
+}
+
+/// Whether the panel itself runs inside a container (its paths then live on
+/// some host volume the daemon resolves differently).
+fn running_in_container() -> bool {
+    std::path::Path::new("/.dockerenv").exists()
+}
+
+/// Map a mountinfo line's escaped fields back to raw text (space, tab,
+/// newline and backslash are octal-escaped).
+fn unescape_mountinfo(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let rest: String = chars.by_ref().take(3).collect();
+            if let Ok(v) = u8::from_str_radix(&rest, 8) {
+                out.push(v as char);
+                continue;
+            }
+            out.push(c);
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// mountinfo's root field is relative to the source filesystem's mounted
+/// SUBVOLUME: on btrfs hosts (subvol=/@ layouts) it starts with that
+/// subvolume path, which the host itself does not see. Strip it so the
+/// result is a path the host daemon can actually bind.
+fn strip_subvol_prefix(root: &str, super_opts: &str) -> String {
+    for opt in super_opts.split(',') {
+        if let Some(sub) = opt.strip_prefix("subvol=") {
+            let sub = sub.trim_end_matches('/');
+            if !sub.is_empty()
+                && let Some(stripped) = root.strip_prefix(sub)
+            {
+                return stripped.to_owned();
+            }
+        }
+    }
+    root.to_owned()
+}
+
+/// Pure core of [`host_side_path`]: find the mount in `mountinfo` whose
+/// mount point is the longest prefix of `path` and rewrite the path onto
+/// that mount's host-side source. `None` when nothing covers the path.
+fn host_path_from_mountinfo(info: &str, path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mut best: Option<(usize, String)> = None;
+    for line in info.lines() {
+        // mountinfo: "id parent major:minor root mount-point options … - fstype source super-opts"
+        let mut fields = line.split_whitespace();
+        let (_id, _parent, _dev) = (fields.next(), fields.next(), fields.next());
+        let root = fields.next()?;
+        let mount_point = fields.next()?;
+        // The optional fields after "-" carry the filesystem's super options
+        // (e.g. btrfs … subvol=/@) — needed to resolve `root` to host paths.
+        let tail = line.split(" - ").nth(1).unwrap_or_default();
+        let super_opts = tail.split_whitespace().nth(2).unwrap_or_default();
+        let mp = std::path::Path::new(mount_point);
+        if path.starts_with(mp)
+            && best
+                .as_ref()
+                .is_none_or(|(depth, _)| mp.components().count() > *depth)
+        {
+            let rest = path.strip_prefix(mp).unwrap_or(std::path::Path::new(""));
+            let rest = rest.to_string_lossy();
+            let host_root = strip_subvol_prefix(root, super_opts);
+            let joined = if rest.is_empty() {
+                host_root.trim_end_matches('/').to_owned()
+            } else {
+                format!("{}/{}", host_root.trim_end_matches('/'), rest)
+            };
+            best = Some((mp.components().count(), unescape_mountinfo(&joined)));
+        }
+    }
+    best.map(|(_, p)| std::path::PathBuf::from(p))
+}
+
+/// Translate a panel-visible path to its host-side form. Inside a container
+/// (the compose deployment), `/data` is a named volume whose host location
+/// appears in /proc/self/mountinfo — that is what bind-mount sources must
+/// use. Native installs already speak host paths and pass through.
+pub fn host_side_path(path: &std::path::Path) -> std::path::PathBuf {
+    if !running_in_container() {
+        return path.to_path_buf();
+    }
+    match std::fs::read_to_string("/proc/self/mountinfo") {
+        Ok(info) => host_path_from_mountinfo(&info, path).unwrap_or_else(|| path.to_path_buf()),
+        Err(_) => path.to_path_buf(),
+    }
 }
 
 /// Whether the docker CLI + daemon are usable at all.
@@ -373,6 +482,49 @@ fn parse_docker_memory(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mountinfo_maps_panel_paths_to_host_paths() {
+        let info = concat!(
+            "1622 1621 0:418 /var/lib/docker/volumes/omnipal-data/_data /data rw,relatime - ext4 /dev/sda1 rw\n",
+            "1623 1621 0:418 /host/scratch /scratch rw - ext4 /dev/sda1 rw\n",
+            "1624 1621 0:418 / / rw,relatime - overlay overlay rw\n",
+        );
+        let with_slash = |p: &str| std::path::Path::new(p).to_path_buf();
+        // A named volume: the volume's host path prefixes the panel path.
+        assert_eq!(
+            host_path_from_mountinfo(info, &with_slash("/data/instances/isles/server")),
+            Some(with_slash(
+                "/var/lib/docker/volumes/omnipal-data/_data/instances/isles/server"
+            ))
+        );
+        // The longest covering mount wins over the overlay root.
+        assert_eq!(
+            host_path_from_mountinfo(info, &with_slash("/scratch/x")),
+            Some(with_slash("/host/scratch/x"))
+        );
+        // A path under no specific mount falls back to the overlay root.
+        assert_eq!(
+            host_path_from_mountinfo(info, &with_slash("/etc/passwd")),
+            Some(with_slash("/etc/passwd"))
+        );
+        // Octal escapes decode back to raw characters.
+        let escaped = "1640 1621 0:418 /host/weird\\040name /weird rw - ext4 /dev/sda1 rw\n";
+        assert_eq!(
+            host_path_from_mountinfo(escaped, &with_slash("/weird/f")),
+            Some(with_slash("/host/weird name/f"))
+        );
+        // btrfs subvolume layouts: the root field is subvol-relative and the
+        // host sees the path without that prefix.
+        let btrfs = concat!(
+            "1197 1188 0:37 /@/var/lib/docker/volumes/vol/_data /data rw,noatime master:1 ",
+            "- btrfs /dev/nvme0n1p2 rw,compress=zstd:1,ssd,space_cache=v2,subvolid=256,subvol=/@\n",
+        );
+        assert_eq!(
+            host_path_from_mountinfo(btrfs, &with_slash("/data/instances/x/server")),
+            Some(with_slash("/var/lib/docker/volumes/vol/_data/instances/x/server"))
+        );
+    }
 
     #[test]
     fn mounts_match_the_psp_compose_layout() {

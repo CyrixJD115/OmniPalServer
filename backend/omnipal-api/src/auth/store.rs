@@ -99,9 +99,16 @@ impl Auth {
                 .filter(|s| !s.is_empty())
                 .is_none();
             // Print once to the terminal, never record bootstrap credentials in application logs.
-            eprintln!("Default account created\nUsername: Admin\nPassword: {password}");
+            // With ADMIN_PASSWORD set, the printed "Password:" line used to
+            // confuse operators (it echoed the real secret into logs while
+            // looking like a throwaway default); point at the env instead.
             if default_credentials {
+                eprintln!("Default account created\nUsername: Admin\nPassword: {password}");
                 eprintln!("WARNING: change this default password in Users after signing in.");
+            } else {
+                eprintln!(
+                    "Default account created\nUsername: Admin\nPassword: (the value of ADMIN_PASSWORD)"
+                );
             }
         }
         let secret = config.secret_key.expose_secret();

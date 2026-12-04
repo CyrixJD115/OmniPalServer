@@ -8,6 +8,7 @@ export interface CreateInstanceForm {
   name: string;
   gamePort: string | number;
   queryPort: string | number;
+  bindIp: string;
   memory: string | number;
   cpus: string | number;
   image: string;
@@ -22,6 +23,7 @@ export interface EditInstanceForm {
   name: string;
   port: string | number;
   queryPort: string | number;
+  bindIp: string;
   memory: string | number;
   cpus: string | number;
   image: string;
@@ -50,9 +52,10 @@ export function toPayload(form: CreateInstanceForm): Record<string, unknown> {
   if (Number(form.memory) > 0) payload.memory_mb = Number(form.memory);
   if (Number(form.cpus) > 0) payload.cpus = Number(form.cpus);
   const mounts = parseMounts(form.mounts);
-  if (form.image.trim() || mounts.length) {
+  if (form.image.trim() || mounts.length || form.bindIp.trim()) {
     payload.docker = {
       image: form.image.trim() || null,
+      bind_ip: form.bindIp.trim() || null,
       extra_mounts: mounts,
     };
   }

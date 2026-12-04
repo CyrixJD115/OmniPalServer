@@ -147,6 +147,7 @@ pub(super) async fn dispatch(
         let upload = match segments.as_slice() {
             ["mods", "upload"] => Some(("MODS_MANAGE", instance_id.clone())),
             ["instances", id, "files", "upload"] => Some(("FILES_WRITE", Some((*id).to_owned()))),
+            ["saves", "import"] => Some(("FILES_WRITE", instance_id.clone())),
             _ => None,
         };
         if let Some((permission, id)) = upload {
@@ -159,6 +160,10 @@ pub(super) async fn dispatch(
             return if segments[0] == "mods" {
                 Ok(super::helpers::data_response(
                     super::mods::upload(&state, &svc, &user, multipart).await?,
+                ))
+            } else if segments[1] == "import" {
+                Ok(super::helpers::data_response(
+                    super::saves::import_world(&svc, multipart).await?,
                 ))
             } else {
                 explorer::upload(&state, &svc, &user, &query, multipart).await

@@ -31,6 +31,8 @@ pub(super) struct RunSpec {
     pub cpus: Option<f64>,
     pub game_port: u16,
     pub query_port: u16,
+    /// Publish the ports on this IP only; None = every interface.
+    pub bind_ip: Option<String>,
     pub mounts: Vec<String>,
     pub volume: String,
     pub env: Vec<(String, String)>,
@@ -144,6 +146,7 @@ pub(super) fn docker_run_args(
         cpus: ctx.resources.cpus,
         game_port: ctx.game_port,
         query_port: ctx.query_port,
+        bind_ip: ctx.docker.bind_ip.clone(),
         mounts,
         volume: docker::game_volume(&ctx.instance_id),
         env: pairs.into_iter().collect(),
@@ -193,11 +196,19 @@ pub(super) fn run_args(spec: &RunSpec) -> Vec<std::ffi::OsString> {
     }
     // Only the game and query ports are published; the REST API port stays
     // inside the container (the panel reaches it through docker exec).
+    // bind_ip pins the publication to one interface (tailscale/loopback):
+    // Docker's DNAT otherwise bypasses host firewalls for 0.0.0.0 binds.
+    let prefix = spec
+        .bind_ip
+        .as_deref()
+        .filter(|ip| !ip.trim().is_empty())
+        .map(|ip| format!("{}:", ip.trim()))
+        .unwrap_or_default();
     args.push("-p".into());
-    args.push(format!("{}:{}/udp", spec.game_port, spec.game_port).into());
+    args.push(format!("{}{}:{}/udp", prefix, spec.game_port, spec.game_port).into());
     if spec.query_port > 0 {
         args.push("-p".into());
-        args.push(format!("{}:{}/udp", spec.query_port, spec.query_port).into());
+        args.push(format!("{}{}:{}/udp", prefix, spec.query_port, spec.query_port).into());
     }
     args.push("-v".into());
     args.push(format!("{}:/palworld", spec.volume).into());
@@ -288,6 +299,7 @@ mod docker_args_tests {
             cpus: Some(4.0),
             game_port: 8211,
             query_port: 27015,
+            bind_ip: None,
             mounts: vec!["/data/instances/t/server:/palworld/Pal/Saved".into()],
             volume: "omnipal-test-game".into(),
             env: vec![
@@ -334,6 +346,22 @@ mod docker_args_tests {
         assert_eq!(args.last().unwrap(), "omnipal-palworld:test");
         // No --user: psp's init.sh must start as root to usermod steam.
         assert!(!args.iter().any(|a| a == "--user"));
+    }
+
+    #[test]
+    fn bind_ip_pins_the_publication() {
+        let mut s = spec();
+        s.bind_ip = Some("100.64.0.5".into());
+        let args = plain(&run_args(&s));
+        assert!(args.contains(&"100.64.0.5:8211:8211/udp".to_string()));
+        assert!(args.contains(&"100.64.0.5:27015:27015/udp".to_string()));
+        // Unset means every interface (the old behavior).
+        let mut s = spec();
+        s.bind_ip = None;
+        let args = plain(&run_args(&s));
+        assert!(args.contains(&"8211:8211/udp".to_string()));
+        assert!(args.contains(&"27015:27015/udp".to_string()));
+        assert!(!args.iter().any(|a| a.starts_with("100.64.0.5:")));
     }
 
     #[test]

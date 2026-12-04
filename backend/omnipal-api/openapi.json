@@ -1,797 +1,803 @@
 {
- "openapi": "3.0.3",
- "info": {
-  "title": "OmniPal Panel API",
-  "version": "1.0.0",
-  "description": "Machine-readable inventory of the OmniPal control-panel API (Palworld dedicated servers in psp-palworld-server containers). Every path below lives under the API prefix (default /api/v1). Authentication is a Bearer token from POST /auth/login. Endpoints marked 'any signed-in user' need a valid token but no specific permission; otherwise the permission shown in x-permission is required (globally, or scoped to the instance via the X-Instance header / ?instance= query for non-default instances). x-body lists the JSON request-body keys; entries with no x-body take an empty JSON object. Extensions: x-permission, x-body, x-query, x-public, x-websocket. Envelope: every JSON response carries an X-Request-Id header; JSON-object bodies additionally carry \"ok\" (true on 2xx, false otherwise) and errors add \"error\": {\"code\", \"message\"} plus \"request_id\" while keeping the legacy \"detail\" field. List endpoints stay bare JSON arrays. GET / (the prefix root) returns this API as a route list; the document itself is also served at the host root /openapi.json with a human page at /api-docs."
- },
- "servers": [
-  {
-   "url": "/api/v1"
+  "openapi": "3.0.3",
+  "info": {
+    "title": "OmniPal Panel API",
+    "version": "1.0.0",
+    "description": "Machine-readable inventory of the OmniPal control-panel API (Palworld dedicated servers in psp-palworld-server containers). Every path below lives under the API prefix (default /api/v1). Authentication is a Bearer token from POST /auth/login. Endpoints marked 'any signed-in user' need a valid token but no specific permission; otherwise the permission shown in x-permission is required (globally, or scoped to the instance via the X-Instance header / ?instance= query for non-default instances). x-body lists the JSON request-body keys; entries with no x-body take an empty JSON object. Extensions: x-permission, x-body, x-query, x-public, x-websocket. Envelope: every JSON response carries an X-Request-Id header; JSON-object bodies additionally carry \"ok\" (true on 2xx, false otherwise) and errors add \"error\": {\"code\", \"message\"} plus \"request_id\" while keeping the legacy \"detail\" field. List endpoints stay bare JSON arrays. GET / (the prefix root) returns this API as a route list; the document itself is also served at the host root /openapi.json with a human page at /api-docs."
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "apiKeyAuth": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "apiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Personal API key; also send X-API-User. Read-only keys may only GET."
+      }
+    }
+  },
+  "paths": {
+    "/auth/login": {
+      "post": {
+        "summary": "Sign in; returns {token, user}",
+        "x-permission": "public",
+        "x-body": [
+          "username",
+          "password"
+        ],
+        "x-public": true
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "summary": "Current identity, roles, permissions, quotas",
+        "x-permission": "any signed-in user"
+      }
+    },
+    "/auth/download-token": {
+      "post": {
+        "summary": "Short-lived token for downloads/WebSockets",
+        "x-permission": "any signed-in user"
+      }
+    },
+    "/auth/api-keys": {
+      "get": {
+        "summary": "List personal API keys (?all=1 with USERS_VIEW)",
+        "x-permission": "any signed-in user"
+      },
+      "post": {
+        "summary": "Create an API key (plaintext shown once)",
+        "x-permission": "any signed-in user",
+        "x-body": [
+          "name",
+          "scope",
+          "expires_days",
+          "user?"
+        ]
+      }
+    },
+    "/auth/api-keys/{id}": {
+      "delete": {
+        "summary": "Revoke an API key",
+        "x-permission": "any signed-in user"
+      }
+    },
+    "/auth/users": {
+      "get": {
+        "summary": "List users",
+        "x-permission": "USERS_VIEW"
+      },
+      "post": {
+        "summary": "Create a user",
+        "x-permission": "USERS_CREATE",
+        "x-body": [
+          "username",
+          "password",
+          "roles?",
+          "display_name?"
+        ]
+      }
+    },
+    "/auth/users/{username}": {
+      "put": {
+        "summary": "Update a user (full document)",
+        "x-permission": "USERS_EDIT",
+        "x-body": [
+          "password?",
+          "roles?",
+          "display_name?",
+          "quotas?"
+        ]
+      },
+      "delete": {
+        "summary": "Delete a user",
+        "x-permission": "USERS_DELETE"
+      }
+    },
+    "/roles/": {
+      "get": {
+        "summary": "Role catalog",
+        "x-permission": "any signed-in user"
+      },
+      "post": {
+        "summary": "Create a role",
+        "x-permission": "ROLES_MANAGE",
+        "x-body": [
+          "name",
+          "display_name",
+          "permissions",
+          "description?",
+          "color?",
+          "position?"
+        ]
+      }
+    },
+    "/roles/{name}": {
+      "get": {
+        "summary": "One role",
+        "x-permission": "any signed-in user"
+      },
+      "put": {
+        "summary": "Update a role",
+        "x-permission": "ROLES_MANAGE",
+        "x-body": [
+          "display_name?",
+          "permissions?",
+          "name?"
+        ]
+      },
+      "delete": {
+        "summary": "Delete a role",
+        "x-permission": "ROLES_MANAGE"
+      }
+    },
+    "/server/status": {
+      "get": {
+        "summary": "Container/supervisor status, container name, REST health",
+        "x-permission": "SERVER_VIEW"
+      }
+    },
+    "/server/action": {
+      "post": {
+        "summary": "start | stop | kill | restart | update",
+        "x-permission": "SERVER_MANAGE",
+        "x-body": [
+          "action"
+        ]
+      }
+    },
+    "/server/update": {
+      "post": {
+        "summary": "Restart through psp's UPDATE_ON_BOOT (SteamCMD validate)",
+        "x-permission": "SERVER_MANAGE"
+      }
+    },
+    "/server/version": {
+      "get": {
+        "summary": "Installed build id vs latest public build; UE4SS version; image",
+        "x-permission": "SERVER_VIEW"
+      }
+    },
+    "/server/rest/info": {
+      "get": {
+        "summary": "Game REST API: version, server name, description, worldguid",
+        "x-permission": "SERVER_VIEW"
+      }
+    },
+    "/server/rest/metrics": {
+      "get": {
+        "summary": "Game REST API: fps, players, frame time, uptime",
+        "x-permission": "SERVER_VIEW"
+      }
+    },
+    "/server/rest/settings": {
+      "get": {
+        "summary": "Game REST API: settings as the running server sees them",
+        "x-permission": "SERVER_VIEW"
+      }
+    },
+    "/server/rest/players": {
+      "get": {
+        "summary": "Game REST API: online players (name, userId, ip, ping, level)",
+        "x-permission": "PLAYERS_VIEW"
+      }
+    },
+    "/server/rest/announce": {
+      "post": {
+        "summary": "Broadcast an in-game message",
+        "x-permission": "CONSOLE_SEND",
+        "x-body": [
+          "message"
+        ]
+      }
+    },
+    "/server/rest/save": {
+      "post": {
+        "summary": "Save the world",
+        "x-permission": "BACKUPS_CREATE"
+      }
+    },
+    "/server/rest/shutdown": {
+      "post": {
+        "summary": "Graceful shutdown with countdown",
+        "x-permission": "SERVER_MANAGE",
+        "x-body": [
+          "waittime?",
+          "message?"
+        ]
+      }
+    },
+    "/server/rest/kick": {
+      "post": {
+        "summary": "Kick a player by userId",
+        "x-permission": "PLAYERS_KICK",
+        "x-body": [
+          "userid",
+          "message?"
+        ]
+      }
+    },
+    "/server/rest/ban": {
+      "post": {
+        "summary": "Ban a player by userId",
+        "x-permission": "PLAYERS_BAN",
+        "x-body": [
+          "userid",
+          "message?"
+        ]
+      }
+    },
+    "/server/rest/unban": {
+      "post": {
+        "summary": "Unban a player by userId",
+        "x-permission": "PLAYERS_BAN",
+        "x-body": [
+          "userid"
+        ]
+      }
+    },
+    "/console/ws": {
+      "get": {
+        "summary": "Console stream (replay + live); client may send {announce}",
+        "x-permission": "CONSOLE_VIEW",
+        "x-websocket": true
+      }
+    },
+    "/console/tail": {
+      "get": {
+        "summary": "Last N console lines (?lines=&format=text)",
+        "x-permission": "CONSOLE_VIEW",
+        "x-body": [
+          "lines",
+          "format"
+        ]
+      }
+    },
+    "/console/announce": {
+      "post": {
+        "summary": "Broadcast an in-game message",
+        "x-permission": "CONSOLE_SEND",
+        "x-body": [
+          "message"
+        ]
+      }
+    },
+    "/performance/metrics": {
+      "get": {
+        "summary": "CPU/RAM (docker stats) + fps/players (REST); ?history=1",
+        "x-permission": "SERVER_VIEW",
+        "x-body": [
+          "history",
+          "minutes"
+        ]
+      }
+    },
+    "/performance/ws": {
+      "get": {
+        "summary": "Metrics stream",
+        "x-permission": "SERVER_VIEW",
+        "x-websocket": true
+      }
+    },
+    "/logs/ws": {
+      "get": {
+        "summary": "Panel log tail stream",
+        "x-permission": "AUDIT_VIEW",
+        "x-websocket": true
+      }
+    },
+    "/players/": {
+      "get": {
+        "summary": "Online players (game REST API)",
+        "x-permission": "PLAYERS_VIEW"
+      }
+    },
+    "/players/known": {
+      "get": {
+        "summary": "Player history, whitelist, and ban ledger",
+        "x-permission": "PLAYERS_VIEW"
+      }
+    },
+    "/players/action": {
+      "post": {
+        "summary": "kick | ban | unban | whitelist_add | whitelist_remove | forget",
+        "x-permission": "PLAYERS_KICK / PLAYERS_BAN",
+        "x-body": [
+          "action",
+          "target",
+          "reason?",
+          "userid?"
+        ]
+      }
+    },
+    "/players/bans": {
+      "get": {
+        "summary": "Ban ledger",
+        "x-permission": "PLAYERS_VIEW"
+      },
+      "post": {
+        "summary": "Ban (REST) and record",
+        "x-permission": "PLAYERS_BAN",
+        "x-body": [
+          "userid",
+          "name?",
+          "reason?"
+        ]
+      }
+    },
+    "/players/bans/{userid}": {
+      "delete": {
+        "summary": "Unban and drop from the ledger",
+        "x-permission": "PLAYERS_BAN"
+      }
+    },
+    "/whitelist": {
+      "get": {
+        "summary": "Whitelist document",
+        "x-permission": "PLAYERS_VIEW"
+      },
+      "put": {
+        "summary": "Toggle whitelist / set kick message",
+        "x-permission": "PLAYERS_BAN",
+        "x-body": [
+          "enabled?",
+          "message?"
+        ]
+      }
+    },
+    "/whitelist/entries": {
+      "post": {
+        "summary": "Add a whitelist entry",
+        "x-permission": "PLAYERS_BAN",
+        "x-body": [
+          "userid?",
+          "name?"
+        ]
+      }
+    },
+    "/whitelist/entries/delete": {
+      "post": {
+        "summary": "Remove a whitelist entry",
+        "x-permission": "PLAYERS_BAN",
+        "x-body": [
+          "userid?",
+          "name?"
+        ]
+      }
+    },
+    "/worldsettings": {
+      "get": {
+        "summary": "PalWorldSettings.ini: typed entries, warnings, managed keys",
+        "x-permission": "PROPERTIES_VIEW"
+      }
+    },
+    "/worldsettings/raw": {
+      "get": {
+        "summary": "PalWorldSettings.ini text",
+        "x-permission": "PROPERTIES_VIEW"
+      },
+      "put": {
+        "summary": "Replace PalWorldSettings.ini (validated)",
+        "x-permission": "PROPERTIES_EDIT",
+        "x-body": [
+          "text"
+        ]
+      }
+    },
+    "/worldsettings/{key}": {
+      "put": {
+        "summary": "Set one setting (typed)",
+        "x-permission": "PROPERTIES_EDIT",
+        "x-body": [
+          "value"
+        ]
+      }
+    },
+    "/engine": {
+      "get": {
+        "summary": "Engine.ini: typed known keys + raw",
+        "x-permission": "PROPERTIES_VIEW",
+        "x-body": [
+          "format"
+        ]
+      },
+      "put": {
+        "summary": "Engine.ini: {section,key,value} or {text}",
+        "x-permission": "PROPERTIES_EDIT",
+        "x-body": [
+          "section",
+          "key",
+          "value",
+          "text"
+        ]
+      }
+    },
+    "/mods": {
+      "get": {
+        "summary": "UE4SS mods, logic mods (.pak), native DLL mods",
+        "x-permission": "MODS_VIEW"
+      }
+    },
+    "/mods/enable": {
+      "post": {
+        "summary": "Toggle a UE4SS mod in mods.txt",
+        "x-permission": "MODS_MANAGE",
+        "x-body": [
+          "name",
+          "enabled"
+        ]
+      }
+    },
+    "/mods/delete": {
+      "post": {
+        "summary": "Remove a mod",
+        "x-permission": "MODS_MANAGE",
+        "x-body": [
+          "kind",
+          "name"
+        ]
+      }
+    },
+    "/mods/upload": {
+      "post": {
+        "summary": "Upload a mod archive (multipart; auto-classified)",
+        "x-permission": "MODS_MANAGE"
+      }
+    },
+    "/saves": {
+      "get": {
+        "summary": "Save worlds and the active world",
+        "x-permission": "SERVER_VIEW"
+      }
+    },
+    "/settings/": {
+      "get": {
+        "summary": "Panel configuration (secrets omitted)",
+        "x-permission": "SETTINGS_VIEW"
+      }
+    },
+    "/settings/server": {
+      "get": {
+        "summary": "Supervisor settings + crash count",
+        "x-permission": "SERVER_VIEW"
+      },
+      "put": {
+        "summary": "Supervisor settings (auto-restart, grace periods)",
+        "x-permission": "SERVER_MANAGE",
+        "x-body": [
+          "auto_restart?",
+          "auto_restart_delay?",
+          "max_crashes?",
+          "stop_timeout?",
+          "kill_timeout?"
+        ]
+      }
+    },
+    "/settings/panel": {
+      "get": {
+        "summary": "Public login-page info",
+        "x-permission": "public",
+        "x-public": true
+      },
+      "put": {
+        "summary": "Toggle login (owner-only, confirm:true)",
+        "x-permission": "SETTINGS_EDIT",
+        "x-body": [
+          "login_enabled",
+          "confirm"
+        ]
+      }
+    },
+    "/audit/": {
+      "get": {
+        "summary": "Audit log (?username=&category=&action=&limit=&offset=)",
+        "x-permission": "AUDIT_VIEW",
+        "x-body": [
+          "username",
+          "category",
+          "action",
+          "limit",
+          "offset"
+        ]
+      }
+    },
+    "/backups/": {
+      "get": {
+        "summary": "List archives",
+        "x-permission": "BACKUPS_VIEW"
+      }
+    },
+    "/backups/trash": {
+      "get": {
+        "summary": "List trashed archives",
+        "x-permission": "BACKUPS_VIEW"
+      },
+      "delete": {
+        "summary": "Empty the trash",
+        "x-permission": "BACKUPS_DELETE"
+      }
+    },
+    "/backups/create": {
+      "post": {
+        "summary": "Create a tar.gz of Pal/Saved",
+        "x-permission": "BACKUPS_CREATE",
+        "x-body": [
+          "tag?",
+          "prefix?",
+          "compression?",
+          "dry_run?",
+          "verify?",
+          "save_first?",
+          "export_folder?"
+        ]
+      }
+    },
+    "/backups/restore/{filename}": {
+      "post": {
+        "summary": "Restore an archive from trash to the list",
+        "x-permission": "BACKUPS_RESTORE"
+      }
+    },
+    "/backups/{filename}": {
+      "delete": {
+        "summary": "Move an archive to trash",
+        "x-permission": "BACKUPS_DELETE"
+      }
+    },
+    "/backups/{filename}/restore": {
+      "post": {
+        "summary": "Restore an archive over Pal/Saved (stops the server)",
+        "x-permission": "BACKUPS_RESTORE",
+        "x-body": [
+          "start_after?"
+        ]
+      }
+    },
+    "/backups/{filename}/verify": {
+      "post": {
+        "summary": "Re-read an archive (CRC)",
+        "x-permission": "BACKUPS_VIEW"
+      }
+    },
+    "/backups/{filename}/download": {
+      "get": {
+        "summary": "Download an archive (?dt=)",
+        "x-permission": "BACKUPS_VIEW",
+        "x-body": [
+          "dt",
+          "instance"
+        ]
+      }
+    },
+    "/backups/settings": {
+      "get": {
+        "summary": "Backup settings",
+        "x-permission": "BACKUPS_VIEW"
+      },
+      "put": {
+        "summary": "Backup settings",
+        "x-permission": "SETTINGS_EDIT",
+        "x-body": [
+          "manual",
+          "auto",
+          "pre_post"
+        ]
+      }
+    },
+    "/backups/scheduler": {
+      "get": {
+        "summary": "Scheduler config + status",
+        "x-permission": "BACKUPS_VIEW"
+      },
+      "put": {
+        "summary": "Scheduler config",
+        "x-permission": "SETTINGS_EDIT",
+        "x-body": [
+          "enabled",
+          "interval_minutes",
+          "keep_count",
+          "keep_days",
+          "trash_days",
+          "skip_if_idle"
+        ]
+      }
+    },
+    "/backups/test-command": {
+      "post": {
+        "summary": "Test one hook entry",
+        "x-permission": "BACKUPS_CREATE",
+        "x-body": [
+          "entry"
+        ]
+      }
+    },
+    "/backups/folders": {
+      "get": {
+        "summary": "Export folders under the backups root",
+        "x-permission": "BACKUPS_VIEW",
+        "x-body": [
+          "base"
+        ]
+      }
+    },
+    "/backups/ws": {
+      "get": {
+        "summary": "Backup progress stream",
+        "x-permission": "BACKUPS_VIEW",
+        "x-websocket": true
+      }
+    },
+    "/instances": {
+      "get": {
+        "summary": "List instances (?format=text)",
+        "x-permission": "any signed-in user"
+      },
+      "post": {
+        "summary": "Create an instance",
+        "x-permission": "INSTANCES_CREATE",
+        "x-body": [
+          "name",
+          "port?",
+          "query_port?",
+          "memory_mb?",
+          "cpus?",
+          "docker?",
+          "palworld?",
+          "autostart?"
+        ]
+      }
+    },
+    "/instances/{id}": {
+      "get": {
+        "summary": "Instance detail",
+        "x-permission": "any signed-in user"
+      },
+      "put": {
+        "summary": "Update an instance (full document)",
+        "x-permission": "INSTANCES_LIMITS / INSTANCES_SHARE",
+        "x-body": [
+          "name?",
+          "port?",
+          "docker?",
+          "palworld?",
+          "memory_mb?",
+          "cpus?",
+          "autostart?",
+          "access?"
+        ]
+      },
+      "delete": {
+        "summary": "Delete (?confirm=yes&keep_data=1)",
+        "x-permission": "INSTANCES_DELETE",
+        "x-body": [
+          "confirm",
+          "keep_data"
+        ]
+      }
+    },
+    "/instances/{id}/action": {
+      "post": {
+        "summary": "start | stop | kill | restart | update",
+        "x-permission": "SERVER_MANAGE",
+        "x-body": [
+          "action"
+        ]
+      }
+    },
+    "/instances/{id}/files": {
+      "get": {
+        "summary": "File explorer listing (?path=)",
+        "x-permission": "FILES_VIEW",
+        "x-body": [
+          "path"
+        ]
+      },
+      "delete": {
+        "summary": "Delete (?path=&recursive=&confirm=)",
+        "x-permission": "FILES_WRITE",
+        "x-query": [
+          "path",
+          "recursive",
+          "confirm"
+        ]
+      }
+    },
+    "/instances/{id}/files/raw": {
+      "get": {
+        "summary": "Download a file (?path=)",
+        "x-permission": "FILES_VIEW",
+        "x-body": [
+          "path"
+        ]
+      },
+      "put": {
+        "summary": "Save a text file (?path=)",
+        "x-permission": "FILES_WRITE",
+        "x-body": [
+          "content"
+        ],
+        "x-query": [
+          "path"
+        ]
+      }
+    },
+    "/instances/{id}/files/upload": {
+      "post": {
+        "summary": "Upload a file (multipart)",
+        "x-permission": "FILES_WRITE"
+      }
+    },
+    "/instances/{id}/files/mkdir": {
+      "post": {
+        "summary": "Create a directory (?path=)",
+        "x-permission": "FILES_WRITE",
+        "x-query": [
+          "path"
+        ]
+      }
+    },
+    "/instances/{id}/files/rename": {
+      "post": {
+        "summary": "Rename/move",
+        "x-permission": "FILES_WRITE",
+        "x-body": [
+          "from",
+          "to"
+        ]
+      }
+    },
+    "/host": {
+      "get": {
+        "summary": "Host capacity, Docker version, overcommit",
+        "x-permission": "SERVER_VIEW"
+      }
+    },
+    "/": {
+      "get": {
+        "summary": "This API as a route list (?format=text)",
+        "x-permission": "public",
+        "x-body": [
+          "format"
+        ],
+        "x-public": true
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "summary": "This document",
+        "x-permission": "public",
+        "x-public": true
+      }
+    },
+    "/build-id": {
+      "get": {
+        "summary": "Embedded UI build fingerprint",
+        "x-permission": "public",
+        "x-public": true
+      }
+    },
+    "/saves/import": {
+      "post": {
+        "summary": "Import a zipped world (multipart): installs SaveGames/0/<guid>/, GameUserSettings.ini and Engine.ini; GUID auto-detected",
+        "x-permission": "FILES_WRITE"
+      }
+    }
   }
- ],
- "security": [
-  {
-   "bearerAuth": []
-  },
-  {
-   "apiKeyAuth": []
-  }
- ],
- "components": {
-  "securitySchemes": {
-   "bearerAuth": {
-    "type": "http",
-    "scheme": "bearer",
-    "bearerFormat": "JWT"
-   },
-   "apiKeyAuth": {
-    "type": "apiKey",
-    "in": "header",
-    "name": "X-API-Key",
-    "description": "Personal API key; also send X-API-User. Read-only keys may only GET."
-   }
-  }
- },
- "paths": {
-  "/auth/login": {
-   "post": {
-    "summary": "Sign in; returns {token, user}",
-    "x-permission": "public",
-    "x-body": [
-     "username",
-     "password"
-    ],
-    "x-public": true
-   }
-  },
-  "/auth/me": {
-   "get": {
-    "summary": "Current identity, roles, permissions, quotas",
-    "x-permission": "any signed-in user"
-   }
-  },
-  "/auth/download-token": {
-   "post": {
-    "summary": "Short-lived token for downloads/WebSockets",
-    "x-permission": "any signed-in user"
-   }
-  },
-  "/auth/api-keys": {
-   "get": {
-    "summary": "List personal API keys (?all=1 with USERS_VIEW)",
-    "x-permission": "any signed-in user"
-   },
-   "post": {
-    "summary": "Create an API key (plaintext shown once)",
-    "x-permission": "any signed-in user",
-    "x-body": [
-     "name",
-     "scope",
-     "expires_days",
-     "user?"
-    ]
-   }
-  },
-  "/auth/api-keys/{id}": {
-   "delete": {
-    "summary": "Revoke an API key",
-    "x-permission": "any signed-in user"
-   }
-  },
-  "/auth/users": {
-   "get": {
-    "summary": "List users",
-    "x-permission": "USERS_VIEW"
-   },
-   "post": {
-    "summary": "Create a user",
-    "x-permission": "USERS_CREATE",
-    "x-body": [
-     "username",
-     "password",
-     "roles?",
-     "display_name?"
-    ]
-   }
-  },
-  "/auth/users/{username}": {
-   "put": {
-    "summary": "Update a user (full document)",
-    "x-permission": "USERS_EDIT",
-    "x-body": [
-     "password?",
-     "roles?",
-     "display_name?",
-     "quotas?"
-    ]
-   },
-   "delete": {
-    "summary": "Delete a user",
-    "x-permission": "USERS_DELETE"
-   }
-  },
-  "/roles/": {
-   "get": {
-    "summary": "Role catalog",
-    "x-permission": "any signed-in user"
-   },
-   "post": {
-    "summary": "Create a role",
-    "x-permission": "ROLES_MANAGE",
-    "x-body": [
-     "name",
-     "display_name",
-     "permissions",
-     "description?",
-     "color?",
-     "position?"
-    ]
-   }
-  },
-  "/roles/{name}": {
-   "get": {
-    "summary": "One role",
-    "x-permission": "any signed-in user"
-   },
-   "put": {
-    "summary": "Update a role",
-    "x-permission": "ROLES_MANAGE",
-    "x-body": [
-     "display_name?",
-     "permissions?",
-     "name?"
-    ]
-   },
-   "delete": {
-    "summary": "Delete a role",
-    "x-permission": "ROLES_MANAGE"
-   }
-  },
-  "/server/status": {
-   "get": {
-    "summary": "Container/supervisor status, container name, REST health",
-    "x-permission": "SERVER_VIEW"
-   }
-  },
-  "/server/action": {
-   "post": {
-    "summary": "start | stop | kill | restart | update",
-    "x-permission": "SERVER_MANAGE",
-    "x-body": [
-     "action"
-    ]
-   }
-  },
-  "/server/update": {
-   "post": {
-    "summary": "Restart through psp's UPDATE_ON_BOOT (SteamCMD validate)",
-    "x-permission": "SERVER_MANAGE"
-   }
-  },
-  "/server/version": {
-   "get": {
-    "summary": "Installed build id vs latest public build; UE4SS version; image",
-    "x-permission": "SERVER_VIEW"
-   }
-  },
-  "/server/rest/info": {
-   "get": {
-    "summary": "Game REST API: version, server name, description, worldguid",
-    "x-permission": "SERVER_VIEW"
-   }
-  },
-  "/server/rest/metrics": {
-   "get": {
-    "summary": "Game REST API: fps, players, frame time, uptime",
-    "x-permission": "SERVER_VIEW"
-   }
-  },
-  "/server/rest/settings": {
-   "get": {
-    "summary": "Game REST API: settings as the running server sees them",
-    "x-permission": "SERVER_VIEW"
-   }
-  },
-  "/server/rest/players": {
-   "get": {
-    "summary": "Game REST API: online players (name, userId, ip, ping, level)",
-    "x-permission": "PLAYERS_VIEW"
-   }
-  },
-  "/server/rest/announce": {
-   "post": {
-    "summary": "Broadcast an in-game message",
-    "x-permission": "CONSOLE_SEND",
-    "x-body": [
-     "message"
-    ]
-   }
-  },
-  "/server/rest/save": {
-   "post": {
-    "summary": "Save the world",
-    "x-permission": "BACKUPS_CREATE"
-   }
-  },
-  "/server/rest/shutdown": {
-   "post": {
-    "summary": "Graceful shutdown with countdown",
-    "x-permission": "SERVER_MANAGE",
-    "x-body": [
-     "waittime?",
-     "message?"
-    ]
-   }
-  },
-  "/server/rest/kick": {
-   "post": {
-    "summary": "Kick a player by userId",
-    "x-permission": "PLAYERS_KICK",
-    "x-body": [
-     "userid",
-     "message?"
-    ]
-   }
-  },
-  "/server/rest/ban": {
-   "post": {
-    "summary": "Ban a player by userId",
-    "x-permission": "PLAYERS_BAN",
-    "x-body": [
-     "userid",
-     "message?"
-    ]
-   }
-  },
-  "/server/rest/unban": {
-   "post": {
-    "summary": "Unban a player by userId",
-    "x-permission": "PLAYERS_BAN",
-    "x-body": [
-     "userid"
-    ]
-   }
-  },
-  "/console/ws": {
-   "get": {
-    "summary": "Console stream (replay + live); client may send {announce}",
-    "x-permission": "CONSOLE_VIEW",
-    "x-websocket": true
-   }
-  },
-  "/console/tail": {
-   "get": {
-    "summary": "Last N console lines (?lines=&format=text)",
-    "x-permission": "CONSOLE_VIEW",
-    "x-body": [
-     "lines",
-     "format"
-    ]
-   }
-  },
-  "/console/announce": {
-   "post": {
-    "summary": "Broadcast an in-game message",
-    "x-permission": "CONSOLE_SEND",
-    "x-body": [
-     "message"
-    ]
-   }
-  },
-  "/performance/metrics": {
-   "get": {
-    "summary": "CPU/RAM (docker stats) + fps/players (REST); ?history=1",
-    "x-permission": "SERVER_VIEW",
-    "x-body": [
-     "history",
-     "minutes"
-    ]
-   }
-  },
-  "/performance/ws": {
-   "get": {
-    "summary": "Metrics stream",
-    "x-permission": "SERVER_VIEW",
-    "x-websocket": true
-   }
-  },
-  "/logs/ws": {
-   "get": {
-    "summary": "Panel log tail stream",
-    "x-permission": "AUDIT_VIEW",
-    "x-websocket": true
-   }
-  },
-  "/players/": {
-   "get": {
-    "summary": "Online players (game REST API)",
-    "x-permission": "PLAYERS_VIEW"
-   }
-  },
-  "/players/known": {
-   "get": {
-    "summary": "Player history, whitelist, and ban ledger",
-    "x-permission": "PLAYERS_VIEW"
-   }
-  },
-  "/players/action": {
-   "post": {
-    "summary": "kick | ban | unban | whitelist_add | whitelist_remove | forget",
-    "x-permission": "PLAYERS_KICK / PLAYERS_BAN",
-    "x-body": [
-     "action",
-     "target",
-     "reason?",
-     "userid?"
-    ]
-   }
-  },
-  "/players/bans": {
-   "get": {
-    "summary": "Ban ledger",
-    "x-permission": "PLAYERS_VIEW"
-   },
-   "post": {
-    "summary": "Ban (REST) and record",
-    "x-permission": "PLAYERS_BAN",
-    "x-body": [
-     "userid",
-     "name?",
-     "reason?"
-    ]
-   }
-  },
-  "/players/bans/{userid}": {
-   "delete": {
-    "summary": "Unban and drop from the ledger",
-    "x-permission": "PLAYERS_BAN"
-   }
-  },
-  "/whitelist": {
-   "get": {
-    "summary": "Whitelist document",
-    "x-permission": "PLAYERS_VIEW"
-   },
-   "put": {
-    "summary": "Toggle whitelist / set kick message",
-    "x-permission": "PLAYERS_BAN",
-    "x-body": [
-     "enabled?",
-     "message?"
-    ]
-   }
-  },
-  "/whitelist/entries": {
-   "post": {
-    "summary": "Add a whitelist entry",
-    "x-permission": "PLAYERS_BAN",
-    "x-body": [
-     "userid?",
-     "name?"
-    ]
-   }
-  },
-  "/whitelist/entries/delete": {
-   "post": {
-    "summary": "Remove a whitelist entry",
-    "x-permission": "PLAYERS_BAN",
-    "x-body": [
-     "userid?",
-     "name?"
-    ]
-   }
-  },
-  "/worldsettings": {
-   "get": {
-    "summary": "PalWorldSettings.ini: typed entries, warnings, managed keys",
-    "x-permission": "PROPERTIES_VIEW"
-   }
-  },
-  "/worldsettings/raw": {
-   "get": {
-    "summary": "PalWorldSettings.ini text",
-    "x-permission": "PROPERTIES_VIEW"
-   },
-   "put": {
-    "summary": "Replace PalWorldSettings.ini (validated)",
-    "x-permission": "PROPERTIES_EDIT",
-    "x-body": [
-     "text"
-    ]
-   }
-  },
-  "/worldsettings/{key}": {
-   "put": {
-    "summary": "Set one setting (typed)",
-    "x-permission": "PROPERTIES_EDIT",
-    "x-body": [
-     "value"
-    ]
-   }
-  },
-  "/engine": {
-   "get": {
-    "summary": "Engine.ini: typed known keys + raw",
-    "x-permission": "PROPERTIES_VIEW",
-    "x-body": [
-     "format"
-    ]
-   },
-   "put": {
-    "summary": "Engine.ini: {section,key,value} or {text}",
-    "x-permission": "PROPERTIES_EDIT",
-    "x-body": [
-     "section",
-     "key",
-     "value",
-     "text"
-    ]
-   }
-  },
-  "/mods": {
-   "get": {
-    "summary": "UE4SS mods, logic mods (.pak), native DLL mods",
-    "x-permission": "MODS_VIEW"
-   }
-  },
-  "/mods/enable": {
-   "post": {
-    "summary": "Toggle a UE4SS mod in mods.txt",
-    "x-permission": "MODS_MANAGE",
-    "x-body": [
-     "name",
-     "enabled"
-    ]
-   }
-  },
-  "/mods/delete": {
-   "post": {
-    "summary": "Remove a mod",
-    "x-permission": "MODS_MANAGE",
-    "x-body": [
-     "kind",
-     "name"
-    ]
-   }
-  },
-  "/mods/upload": {
-   "post": {
-    "summary": "Upload a mod archive (multipart; auto-classified)",
-    "x-permission": "MODS_MANAGE"
-   }
-  },
-  "/saves": {
-   "get": {
-    "summary": "Save worlds and the active world",
-    "x-permission": "SERVER_VIEW"
-   }
-  },
-  "/settings/": {
-   "get": {
-    "summary": "Panel configuration (secrets omitted)",
-    "x-permission": "SETTINGS_VIEW"
-   }
-  },
-  "/settings/server": {
-   "get": {
-    "summary": "Supervisor settings + crash count",
-    "x-permission": "SERVER_VIEW"
-   },
-   "put": {
-    "summary": "Supervisor settings (auto-restart, grace periods)",
-    "x-permission": "SERVER_MANAGE",
-    "x-body": [
-     "auto_restart?",
-     "auto_restart_delay?",
-     "max_crashes?",
-     "stop_timeout?",
-     "kill_timeout?"
-    ]
-   }
-  },
-  "/settings/panel": {
-   "get": {
-    "summary": "Public login-page info",
-    "x-permission": "public",
-    "x-public": true
-   },
-   "put": {
-    "summary": "Toggle login (owner-only, confirm:true)",
-    "x-permission": "SETTINGS_EDIT",
-    "x-body": [
-     "login_enabled",
-     "confirm"
-    ]
-   }
-  },
-  "/audit/": {
-   "get": {
-    "summary": "Audit log (?username=&category=&action=&limit=&offset=)",
-    "x-permission": "AUDIT_VIEW",
-    "x-body": [
-     "username",
-     "category",
-     "action",
-     "limit",
-     "offset"
-    ]
-   }
-  },
-  "/backups/": {
-   "get": {
-    "summary": "List archives",
-    "x-permission": "BACKUPS_VIEW"
-   }
-  },
-  "/backups/trash": {
-   "get": {
-    "summary": "List trashed archives",
-    "x-permission": "BACKUPS_VIEW"
-   },
-   "delete": {
-    "summary": "Empty the trash",
-    "x-permission": "BACKUPS_DELETE"
-   }
-  },
-  "/backups/create": {
-   "post": {
-    "summary": "Create a tar.gz of Pal/Saved",
-    "x-permission": "BACKUPS_CREATE",
-    "x-body": [
-     "tag?",
-     "prefix?",
-     "compression?",
-     "dry_run?",
-     "verify?",
-     "save_first?",
-     "export_folder?"
-    ]
-   }
-  },
-  "/backups/restore/{filename}": {
-   "post": {
-    "summary": "Restore an archive from trash to the list",
-    "x-permission": "BACKUPS_RESTORE"
-   }
-  },
-  "/backups/{filename}": {
-   "delete": {
-    "summary": "Move an archive to trash",
-    "x-permission": "BACKUPS_DELETE"
-   }
-  },
-  "/backups/{filename}/restore": {
-   "post": {
-    "summary": "Restore an archive over Pal/Saved (stops the server)",
-    "x-permission": "BACKUPS_RESTORE",
-    "x-body": [
-     "start_after?"
-    ]
-   }
-  },
-  "/backups/{filename}/verify": {
-   "post": {
-    "summary": "Re-read an archive (CRC)",
-    "x-permission": "BACKUPS_VIEW"
-   }
-  },
-  "/backups/{filename}/download": {
-   "get": {
-    "summary": "Download an archive (?dt=)",
-    "x-permission": "BACKUPS_VIEW",
-    "x-body": [
-     "dt",
-     "instance"
-    ]
-   }
-  },
-  "/backups/settings": {
-   "get": {
-    "summary": "Backup settings",
-    "x-permission": "BACKUPS_VIEW"
-   },
-   "put": {
-    "summary": "Backup settings",
-    "x-permission": "SETTINGS_EDIT",
-    "x-body": [
-     "manual",
-     "auto",
-     "pre_post"
-    ]
-   }
-  },
-  "/backups/scheduler": {
-   "get": {
-    "summary": "Scheduler config + status",
-    "x-permission": "BACKUPS_VIEW"
-   },
-   "put": {
-    "summary": "Scheduler config",
-    "x-permission": "SETTINGS_EDIT",
-    "x-body": [
-     "enabled",
-     "interval_minutes",
-     "keep_count",
-     "keep_days",
-     "trash_days",
-     "skip_if_idle"
-    ]
-   }
-  },
-  "/backups/test-command": {
-   "post": {
-    "summary": "Test one hook entry",
-    "x-permission": "BACKUPS_CREATE",
-    "x-body": [
-     "entry"
-    ]
-   }
-  },
-  "/backups/folders": {
-   "get": {
-    "summary": "Export folders under the backups root",
-    "x-permission": "BACKUPS_VIEW",
-    "x-body": [
-     "base"
-    ]
-   }
-  },
-  "/backups/ws": {
-   "get": {
-    "summary": "Backup progress stream",
-    "x-permission": "BACKUPS_VIEW",
-    "x-websocket": true
-   }
-  },
-  "/instances": {
-   "get": {
-    "summary": "List instances (?format=text)",
-    "x-permission": "any signed-in user"
-   },
-   "post": {
-    "summary": "Create an instance",
-    "x-permission": "INSTANCES_CREATE",
-    "x-body": [
-     "name",
-     "port?",
-     "query_port?",
-     "memory_mb?",
-     "cpus?",
-     "docker?",
-     "palworld?",
-     "autostart?"
-    ]
-   }
-  },
-  "/instances/{id}": {
-   "get": {
-    "summary": "Instance detail",
-    "x-permission": "any signed-in user"
-   },
-   "put": {
-    "summary": "Update an instance (full document)",
-    "x-permission": "INSTANCES_LIMITS / INSTANCES_SHARE",
-    "x-body": [
-     "name?",
-     "port?",
-     "docker?",
-     "palworld?",
-     "memory_mb?",
-     "cpus?",
-     "autostart?",
-     "access?"
-    ]
-   },
-   "delete": {
-    "summary": "Delete (?confirm=yes&keep_data=1)",
-    "x-permission": "INSTANCES_DELETE",
-    "x-body": [
-     "confirm",
-     "keep_data"
-    ]
-   }
-  },
-  "/instances/{id}/action": {
-   "post": {
-    "summary": "start | stop | kill | restart | update",
-    "x-permission": "SERVER_MANAGE",
-    "x-body": [
-     "action"
-    ]
-   }
-  },
-  "/instances/{id}/files": {
-   "get": {
-    "summary": "File explorer listing (?path=)",
-    "x-permission": "FILES_VIEW",
-    "x-body": [
-     "path"
-    ]
-   },
-   "delete": {
-    "summary": "Delete (?path=&recursive=&confirm=)",
-    "x-permission": "FILES_WRITE",
-    "x-query": [
-     "path",
-     "recursive",
-     "confirm"
-    ]
-   }
-  },
-  "/instances/{id}/files/raw": {
-   "get": {
-    "summary": "Download a file (?path=)",
-    "x-permission": "FILES_VIEW",
-    "x-body": [
-     "path"
-    ]
-   },
-   "put": {
-    "summary": "Save a text file (?path=)",
-    "x-permission": "FILES_WRITE",
-    "x-body": [
-     "content"
-    ],
-    "x-query": [
-     "path"
-    ]
-   }
-  },
-  "/instances/{id}/files/upload": {
-   "post": {
-    "summary": "Upload a file (multipart)",
-    "x-permission": "FILES_WRITE"
-   }
-  },
-  "/instances/{id}/files/mkdir": {
-   "post": {
-    "summary": "Create a directory (?path=)",
-    "x-permission": "FILES_WRITE",
-    "x-query": [
-     "path"
-    ]
-   }
-  },
-  "/instances/{id}/files/rename": {
-   "post": {
-    "summary": "Rename/move",
-    "x-permission": "FILES_WRITE",
-    "x-body": [
-     "from",
-     "to"
-    ]
-   }
-  },
-  "/host": {
-   "get": {
-    "summary": "Host capacity, Docker version, overcommit",
-    "x-permission": "SERVER_VIEW"
-   }
-  },
-  "/": {
-   "get": {
-    "summary": "This API as a route list (?format=text)",
-    "x-permission": "public",
-    "x-body": [
-     "format"
-    ],
-    "x-public": true
-   }
-  },
-  "/openapi.json": {
-   "get": {
-    "summary": "This document",
-    "x-permission": "public",
-    "x-public": true
-   }
-  },
-  "/build-id": {
-   "get": {
-    "summary": "Embedded UI build fingerprint",
-    "x-permission": "public",
-    "x-public": true
-   }
-  }
- }
 }

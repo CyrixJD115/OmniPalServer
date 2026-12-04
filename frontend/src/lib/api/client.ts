@@ -291,6 +291,24 @@ export const api = {
   // Saves
   getSaves: () =>
     request<{ worlds: SaveWorld[]; active: string | null }>('/saves'),
+  importWorld: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return fetch(`${API_BASE}/saves/import`, {
+      method: 'POST',
+      headers: rawHeaders(undefined, '/saves/import'),
+      body: form,
+    }).then(async (r) => {
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body?.error?.message ?? body?.detail ?? `HTTP ${r.status}`);
+      return body as {
+        guid: string;
+        world_files: number;
+        level_sav_bytes: number;
+        installed_config: boolean;
+      };
+    });
+  },
 
   // Panel settings / supervisor settings
   getSettings: () => request<Record<string, unknown>>('/settings/'),

@@ -31,6 +31,7 @@
       name: '',
       gamePort: '',
       queryPort: '',
+      bindIp: '',
       memory: '',
       cpus: '',
       image: '',
@@ -45,6 +46,7 @@
     name: '',
     port: '',
     queryPort: '',
+    bindIp: '',
     memory: '',
     cpus: '',
     image: '',
@@ -136,6 +138,7 @@
       name: i.name,
       port: i.port,
       queryPort: i.query_port,
+      bindIp: i.docker?.bind_ip ?? '',
       memory: i.resources.memory_mb ?? '',
       cpus: i.resources.cpus ?? '',
       image: i.docker?.image ?? '',
@@ -177,6 +180,7 @@
       autostart: editForm.autostart,
       docker: {
         image: editForm.image.trim() || null,
+        bind_ip: editForm.bindIp.trim() || null,
         extra_mounts: parseMounts(editForm.mounts),
       },
       palworld: {

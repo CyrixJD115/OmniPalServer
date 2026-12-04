@@ -16,6 +16,7 @@
 //!     opctl mods                             # UE4SS / logic / native mods
 //!     opctl mods upload ./MyMod.zip          # auto-classified by content
 //!     opctl saves                            # save worlds + active world
+//!     opctl saves import ./world.zip         # import a zipped save (GUID auto-detected)
 //!     opctl backup | backups list | backups restore <file>
 //!     opctl rest players                     # raw game REST API passthrough
 //!     opctl routes                           # discovery aid
@@ -88,6 +89,13 @@ enum Cmd {
         #[arg(default_value = "")]
         body: String,
     },
+}
+
+/// World-import subcommand for `opctl saves`.
+#[derive(Subcommand, Clone)]
+enum SavesCmd {
+    /// Upload a zipped world (SaveGames/0/<GUID>/…, GUID auto-detected).
+    Import { file: String },
 }
 
 /// The day-to-day runtime commands, all instance-scoped.
@@ -165,7 +173,11 @@ enum RuntimeCmd {
         cmd: ModsCmd,
     },
     /// Save worlds and the active world.
-    Saves,
+    Saves {
+        /// Import a zipped world into the instance (GUID auto-detected).
+        #[command(subcommand)]
+        cmd: Option<SavesCmd>,
+    },
     /// Backup operations.
     Backups {
         #[command(subcommand)]
@@ -802,7 +814,21 @@ async fn runtime(
                 done(&body, json_mode, &scope)?;
             }
         },
-        RuntimeCmd::Saves => {
+        RuntimeCmd::Saves { cmd } => {
+            if let Some(SavesCmd::Import { file }) = cmd {
+                let bytes = std::fs::read(&file)?;
+                let filename = std::path::Path::new(&file)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "world.zip".into());
+                let part = reqwest::multipart::Part::bytes(bytes).file_name(filename);
+                let form = reqwest::multipart::Form::new().part("file", part);
+                let body = client
+                    .post_multipart_scoped("/saves/import", instance, form)
+                    .await?;
+                done(&body, json_mode, &scope)?;
+                return Ok(());
+            }
             let body = client.get_scoped("/saves", instance).await?;
             if json_mode {
                 println!("{}", serde_json::to_string_pretty(&body)?);

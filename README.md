@@ -99,7 +99,21 @@ not need to be reachable from anything but the container itself.
 Game files (the SteamCMD install, Proton prefix, UE4SS runtime) live in a Docker volume
 `omnipal-<id>-game` mounted at `/palworld` — game files are never written into the panel volumes.
 The panel passes its own uid/gid to game containers as `PUID/PGID` so the bind-mounted directories
-stay writable by both sides.
+stay writable by both sides. A root-run panel maps those to 1000 (the game image refuses to run
+as root), and bind-mount sources are translated to their host-side locations when the panel itself
+runs in a container.
+
+## Networking and worlds
+
+- **Publish ports on one interface**: set an instance's `Bind IP` (Instances → Edit) to pin the
+  game/query ports to that address — e.g. your tailscale IP or `127.0.0.1`. Left blank they are
+  published on every interface, and Docker's port publishing bypasses host firewalls.
+- **Import a world**: upload a zip containing `SaveGames/0/<GUID>/…` (Saves → *Import world zip*,
+  or `opctl saves import world.zip`). The GUID is auto-detected from the archive's
+  `GameUserSettings.ini` (`DedicatedServerName=`) or its folder name; same-GUID files are replaced.
+- The panel warns loudly (console) if the configured world is missing or looks like a blank
+  scaffold, so a silent "blank world minted" never goes unnoticed. An instance reports
+  `starting` until the game REST API actually answers.
 
 ## CLI: opctl
 
