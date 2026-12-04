@@ -155,11 +155,16 @@ impl GameBackend {
     }
 
     /// argv for a fixed `sh -c` template with positional path arguments.
+    /// `-i` keeps the CLI's stdin connected: without it, the write
+    /// template's `cat > "$1"` never sees the piped bytes and lands an
+    /// EMPTY file. Templates that never read stdin are unaffected (their
+    /// stdin is /dev/null → immediate EOF).
     pub fn shell_argv(&self, template: &str, args: &[&str]) -> Vec<std::ffi::OsString> {
         let mut argv = match self {
             Self::Exec { container } => vec![
                 "docker".into(),
                 "exec".into(),
+                "-i".into(),
                 "-u".into(),
                 Self::uid_gid().into(),
                 container.clone().into(),
@@ -172,6 +177,7 @@ impl GameBackend {
                 "docker".into(),
                 "run".into(),
                 "--rm".into(),
+                "-i".into(),
                 "-u".into(),
                 Self::uid_gid().into(),
                 "-v".into(),
@@ -401,14 +407,16 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         // The path is a separate argv element AFTER the template + $0: it
-        // can never alter the command itself.
+        // can never alter the command itself. `-i` must be present or the
+        // write template's `cat > "$1"` never receives the piped bytes.
         assert_eq!(
             plain,
             vec![
                 "docker",
                 "exec",
+                "-i",
                 "-u",
-                &plain[3], // uid:gid resolved at runtime
+                &plain[4], // uid:gid resolved at runtime
                 "omnipal-pals",
                 "/bin/sh",
                 "-c",
@@ -427,6 +435,8 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(plain.contains(&"--rm".to_string()));
+        // Same stdin contract as exec: writes die without -i.
+        assert!(plain.contains(&"-i".to_string()));
         assert!(plain.contains(&"omnipal-pals-game:/game".to_string()));
         let ep = plain.iter().position(|a| a == "--entrypoint").unwrap();
         assert_eq!(plain[ep + 1], "/bin/sh");
