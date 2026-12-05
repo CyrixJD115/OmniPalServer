@@ -13,12 +13,20 @@
   import { goto } from '$app/navigation';
   import { initShortcuts, registerShortcut } from '$lib/shortcuts';
   import { initTheme } from '$lib/theme';
-  import { instances, activeInstanceId, loadInstances, loadHost, refreshInstances } from '$stores/instances';
+  import { instances, activeInstanceId, activeInstance, loadInstances, loadHost, refreshInstances } from '$stores/instances';
+  import { Menu } from '@lucide/svelte';
   import type { ConsoleLine } from '$types/index';
 
   let { children }: { children: import('svelte').Snippet } = $props();
 
   let sidebarOpen = $state(true);
+  /** Phone/tablet navigation drawer (below the md breakpoint). */
+  let mobileNavOpen = $state(false);
+  // Navigating from the drawer closes it.
+  $effect(() => {
+    void $page.url.pathname;
+    mobileNavOpen = false;
+  });
   let checkingAuth = $state(true);
   let mounted = $state(false);
   let connectedToken = '';
@@ -232,13 +240,41 @@
   {@render children()}
   <ToastContainer />
 {:else if $currentUser}
-  <div class="flex h-screen overflow-hidden bg-deep-950">
-    <Sidebar {sidebarOpen} onlogout={logout} />
-    <main class="flex-1 overflow-auto p-6">
-      <div class="max-w-7xl mx-auto animate-fade-in">
-        {@render children()}
+  <div class="flex h-dvh overflow-hidden bg-deep-950">
+    <!-- Desktop: the collapsible rail. -->
+    <div class="hidden md:flex h-full shrink-0">
+      <Sidebar bind:sidebarOpen onlogout={logout} />
+    </div>
+    <!-- Phones and small tablets: an off-canvas drawer. -->
+    {#if mobileNavOpen}
+      <div class="md:hidden fixed inset-0 z-40 modal-backdrop" aria-hidden="true"
+           onclick={() => (mobileNavOpen = false)}></div>
+      <div class="md:hidden fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] shadow-block-lg"
+           role="dialog" aria-modal="true" aria-label="Navigation" tabindex="-1"
+           onkeydown={(e) => { if (e.key === 'Escape') mobileNavOpen = false; }}>
+        <Sidebar sidebarOpen={true} mobile onclose={() => (mobileNavOpen = false)} onlogout={logout} />
       </div>
-    </main>
+    {/if}
+    <div class="flex-1 flex flex-col min-w-0">
+      <header class="md:hidden flex items-center gap-3 px-3 py-2 border-b border-deep-700/60 bg-deep-900 shrink-0">
+        <button onclick={() => (mobileNavOpen = true)} aria-label="Open navigation"
+                class="p-2 -ml-1 text-deep-300 hover:text-strong hover:bg-deep-700/60 rounded-md">
+          <Menu size={20} />
+        </button>
+        <span class="pal-heading font-bold text-strong text-sm uppercase tracking-widest">OmniPal</span>
+        {#if $activeInstance}
+          <span class="ml-auto flex items-center gap-2 min-w-0 text-[11px] uppercase tracking-wider text-deep-300">
+            <span class="status-dot {$activeInstance.status} shrink-0"></span>
+            <span class="truncate">{$activeInstance.name}</span>
+          </span>
+        {/if}
+      </header>
+      <main class="flex-1 overflow-auto p-3 sm:p-4 md:p-6">
+        <div class="max-w-7xl mx-auto animate-fade-in">
+          {@render children()}
+        </div>
+      </main>
+    </div>
   </div>
   <ToastContainer />
 

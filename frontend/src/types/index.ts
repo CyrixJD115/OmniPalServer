@@ -317,7 +317,21 @@ export interface Instance {
   uptime: number;
   pid: number | null;
   rest_ok?: boolean;
+  /** What the signed-in account may do with this instance (server-computed). */
+  capabilities?: InstanceCapabilities;
   usage?: { cpu_percent: number; memory_mb: number; disk_mb: number; fps?: number | null; players?: number | null; usage_source: string };
+}
+
+export interface InstanceCapabilities {
+  /** Start/stop/restart. */
+  control: boolean;
+  /** Name, ports, launch options, autostart. */
+  configure: boolean;
+  /** CPU/memory limits and Docker options (panel owner or global INSTANCES_LIMITS). */
+  resources: boolean;
+  /** Edit the shared-access list. */
+  share: boolean;
+  delete: boolean;
 }
 
 export interface DeployCapabilities {
@@ -415,10 +429,13 @@ export const ALL_PERMISSIONS = [
   'AUDIT_VIEW',
   'SETTINGS_VIEW', 'SETTINGS_EDIT',
   'INSTANCES_CREATE', 'INSTANCES_VIEW_ALL', 'INSTANCES_SHARE', 'INSTANCES_DELETE',
-  'INSTANCES_LIMITS',
+  'INSTANCES_LIMITS', 'INSTANCES_CONFIGURE',
 ] as const;
 
-/** Permissions that mean something on a single shared instance. */
+/**
+ * Permissions that mean something on a single shared instance. INSTANCES_LIMITS
+ * (CPU/memory/Docker) is panel-level only and is never granted per instance.
+ */
 export const INSTANCE_PERMISSIONS = [
   'CONSOLE_VIEW', 'CONSOLE_SEND',
   'SERVER_VIEW', 'SERVER_MANAGE',
@@ -427,7 +444,7 @@ export const INSTANCE_PERMISSIONS = [
   'MODS_VIEW', 'MODS_MANAGE',
   'BACKUPS_VIEW', 'BACKUPS_CREATE', 'BACKUPS_RESTORE', 'BACKUPS_DELETE',
   'FILES_VIEW', 'FILES_WRITE',
-  'INSTANCES_SHARE', 'INSTANCES_DELETE', 'INSTANCES_LIMITS',
+  'INSTANCES_SHARE', 'INSTANCES_DELETE', 'INSTANCES_CONFIGURE',
 ] as const;
 
 export type Permission = typeof ALL_PERMISSIONS[number];

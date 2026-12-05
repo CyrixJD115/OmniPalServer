@@ -20,6 +20,35 @@ use super::helpers::{data_response, success, value_string};
 use super::state::AppState;
 use crate::auth::User;
 
+/// Editing an instance's backup schedule and hooks: its configurers, or
+/// holders of the legacy SETTINGS_EDIT capability on it.
+async fn require_backup_settings(s: &AppState, u: &User, svc: &Arc<Instance>) -> Result<()> {
+    if s.require_for(u, "INSTANCES_CONFIGURE", svc).await.is_ok() {
+        return Ok(());
+    }
+    s.require_for(u, "SETTINGS_EDIT", svc).await
+}
+
+/// The `command` hook values of a `pre_post` section, in order; `None` when
+/// the section names no hook lists at all (the edit leaves hooks alone).
+fn command_hooks(pre_post: &Value) -> Option<Vec<String>> {
+    let lists: Vec<&Value> = ["before", "after"]
+        .iter()
+        .filter_map(|k| pre_post.get(*k))
+        .collect();
+    if lists.is_empty() {
+        return None;
+    }
+    Some(
+        lists
+            .iter()
+            .flat_map(|l| l.as_array().cloned().unwrap_or_default())
+            .filter(|h| h["type"] == "command")
+            .map(|h| h["value"].as_str().map_or_else(|| h["value"].to_string(), String::from))
+            .collect(),
+    )
+}
+
 /// Take the per-instance operation lock a long-running backup job needs, or
 /// explain that something else is already running.
 fn operation_lock(svc: &Arc<Instance>) -> Result<tokio::sync::OwnedMutexGuard<()>> {
@@ -183,7 +212,19 @@ pub(super) async fn backups(
             svc.backups.settings()
         }
         ["backups", "settings"] if write => {
-            s.require_for(u, "SETTINGS_EDIT", svc).await?;
+            require_backup_settings(s, u, svc).await?;
+            // Command hooks run a shell inside the panel container, which
+            // drives the Docker daemon: host-level power. Only a panel owner
+            // may add or change them; anyone else's edit must carry the
+            // existing command hooks through unchanged.
+            if command_hooks(&b["pre_post"]).is_some_and(|new| {
+                new != command_hooks(&svc.backups.settings()["pre_post"]).unwrap_or_default()
+            }) && !s.auth.is_owner(u).await
+            {
+                return Err(ApiError::forbidden(
+                    "Only a panel owner may add or change backup command hooks",
+                ));
+            }
             svc.backups.update_settings(b.clone()).await?;
             success("Backup settings saved")
         }
@@ -192,7 +233,7 @@ pub(super) async fn backups(
             svc.backups.scheduler_status()
         }
         ["backups", "scheduler"] if write => {
-            s.require_for(u, "SETTINGS_EDIT", svc).await?;
+            require_backup_settings(s, u, svc).await?;
             svc.backups.update_settings(json!({"auto":b})).await?;
             success("Backup scheduler updated")
         }
@@ -226,7 +267,11 @@ pub(super) async fn backups(
                     json!({"kind":"wait","output":format!("Wait directive: {text}s (not executed in test)"),"exit_code":0})
                 }
                 "command" => {
-                    s.require_for(u, "SETTINGS_EDIT", svc).await?;
+                    if !s.auth.is_owner(u).await {
+                        return Err(ApiError::forbidden(
+                            "Only a panel owner may run backup command hooks",
+                        ));
+                    }
                     match svc.backups.shell(&text, "test", 10).await {
                         Ok((code, output)) => {
                             json!({"kind":"command","output":output,"exit_code":code})

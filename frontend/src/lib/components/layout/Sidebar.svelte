@@ -7,11 +7,17 @@
   import {
     LayoutDashboard, Terminal, FileCode, HardDrive, Package, Globe, Puzzle,
     Users, UserCog, FileText, BarChart3, Settings, ChevronLeft, Power, LogOut,
-    UserCircle, ClipboardList, Sun, Moon, Monitor, Layers, ChevronsUpDown, Save
+    UserCircle, ClipboardList, Sun, Moon, Monitor, Layers, ChevronsUpDown, Save, X
   } from '@lucide/svelte';
   import { goto } from '$app/navigation';
 
-  let { sidebarOpen, onlogout }: { sidebarOpen: boolean; onlogout?: () => void } = $props();
+  let { sidebarOpen = $bindable(true), mobile = false, onclose, onlogout }: {
+    sidebarOpen?: boolean;
+    /** Rendered as the phone drawer: full labels, a close button instead of collapse. */
+    mobile?: boolean;
+    onclose?: () => void;
+    onlogout?: () => void;
+  } = $props();
 
   // Grouped nav: three labeled sections instead of a flat list.
   // Groups whose items are all permission-hidden collapse away entirely.
@@ -62,7 +68,7 @@
 
   function navClass(href: string): string {
     const active = currentPath === href;
-    const base = 'flex items-center gap-3 px-3 py-2.5 text-sm font-medium uppercase tracking-wider transition-all duration-150 border-l-2 rounded-r-md';
+    const base = (mobile ? 'py-3 ' : 'py-2.5 ') + 'flex items-center gap-3 px-3 text-sm font-medium uppercase tracking-wider transition-all duration-150 border-l-2 rounded-r-md';
     if (active) return `${base} nav-active`;
     return `${base} border-transparent text-deep-300 hover:bg-deep-700/60 hover:border-deep-500 hover:text-deep-100`;
   }
@@ -76,7 +82,7 @@
   );
 </script>
 
-<aside class={"h-full bg-deep-900 border-r border-deep-700/60 flex flex-col transition-all duration-200 " + (sidebarOpen ? 'w-56' : 'w-16')}>
+<aside class={"h-full bg-deep-900 border-r border-deep-700/60 flex flex-col transition-all duration-200 " + (mobile ? 'w-full' : sidebarOpen ? 'w-56' : 'w-16')}>
   <div class="flex items-center justify-between p-4 border-b border-deep-700/60">
     {#if sidebarOpen}
       <div class="flex items-center gap-2.5 min-w-0">
@@ -84,11 +90,19 @@
         <span class="pal-heading font-bold text-strong text-sm uppercase tracking-widest truncate">OmniPal</span>
       </div>
     {/if}
-    <button onclick={() => sidebarOpen = !sidebarOpen}
-            class="p-1.5 hover:bg-deep-700/60 text-deep-400 hover:text-strong transition-colors rounded-md shrink-0"
-            aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}>
-      <ChevronLeft size={16} class={!sidebarOpen ? 'rotate-180' : ''} />
-    </button>
+    {#if mobile}
+      <button onclick={() => onclose?.()}
+              class="p-2 hover:bg-deep-700/60 text-deep-400 hover:text-strong transition-colors rounded-md shrink-0"
+              aria-label="Close navigation">
+        <X size={18} />
+      </button>
+    {:else}
+      <button onclick={() => sidebarOpen = !sidebarOpen}
+              class="p-1.5 hover:bg-deep-700/60 text-deep-400 hover:text-strong transition-colors rounded-md shrink-0"
+              aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}>
+        <ChevronLeft size={16} class={!sidebarOpen ? 'rotate-180' : ''} />
+      </button>
+    {/if}
   </div>
 
   <!-- User info -->
@@ -97,7 +111,7 @@
       <UserCircle size={18} class="text-pal-400 shrink-0" />
       <div class="min-w-0">
         <p class="text-xs font-medium text-strong truncate">{$currentUser.display_name}</p>
-        <p class="text-[10px] uppercase tracking-wider text-deep-400">{$currentUser.role}</p>
+        <p class="text-[10px] uppercase tracking-wider text-deep-400 truncate">{$currentUser.roles?.join(' · ') || $currentUser.role}</p>
       </div>
     </div>
   {/if}

@@ -12,7 +12,7 @@ use std::{collections::HashMap, sync::Arc};
 use super::backups::backups;
 use super::explorer;
 use super::helpers::{data_response, success, value_string};
-use super::instances::{create_instance, instances_text, update_instance, usage_json};
+use super::instances::{capabilities, create_instance, instances_text, update_instance, usage_json};
 use super::state::AppState;
 use crate::auth::User;
 
@@ -233,8 +233,14 @@ pub(super) async fn dispatch_authenticated(
             s.require_for(u, "PLAYERS_VIEW", svc).await?;
             super::players::list_bans(svc).await?
         }
-        ["players", "bans"] if create => super::players::ban(s, svc, u, b).await?,
-        ["players", "bans", userid] if delete => super::players::unban(s, svc, u, userid).await?,
+        ["players", "bans"] if create => {
+            s.require_for(u, "PLAYERS_BAN", svc).await?;
+            super::players::ban(s, svc, u, b).await?
+        }
+        ["players", "bans", userid] if delete => {
+            s.require_for(u, "PLAYERS_BAN", svc).await?;
+            super::players::unban(s, svc, u, userid).await?
+        }
         ["players", "action"] if create => super::players::action(s, svc, u, b).await?,
         ["whitelist"] if read => {
             s.require_for(u, "PLAYERS_VIEW", svc).await?;
@@ -418,6 +424,7 @@ pub(super) async fn dispatch_authenticated(
                 }
                 let mut item = instance.summary();
                 item["usage"] = usage_json(&s.instance_metrics(&record.id));
+                item["capabilities"] = capabilities(s, u, &record).await;
                 list.push(item);
             }
             // Human mode: same endpoint, aligned plain-text table on request.
@@ -440,6 +447,7 @@ pub(super) async fn dispatch_authenticated(
             item["usage"] = usage_json(&s.instance_metrics(&instance.record().id));
             // Surface the game REST health (null while stopped).
             item["rest_ok"] = s.instance_metrics(&instance.record().id)["rest_ok"].clone();
+            item["capabilities"] = capabilities(s, u, &instance.record()).await;
             item
         }
         ["instances", id] if write => {

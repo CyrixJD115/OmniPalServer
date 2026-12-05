@@ -379,7 +379,7 @@ impl InstanceManager {
     pub async fn create(
         &self,
         mut record: InstanceRecord,
-        quota_check: impl FnOnce(&[InstanceRecord]) -> anyhow::Result<()>,
+        quota_check: impl FnOnce(&[InstanceRecord], &mut InstanceRecord) -> anyhow::Result<()>,
     ) -> anyhow::Result<Arc<super::instance::Instance>> {
         record.resources.validate()?;
         if let Some(docker) = &record.docker {
@@ -405,13 +405,17 @@ impl InstanceManager {
             bail!("instance id '{}' already exists", record.id);
         }
         let snapshot = claim_snapshot(&instances);
+        // The check may also settle the new record's resource share (the
+        // creator's quota slice), so it sees the record mutably.
         quota_check(
             snapshot
                 .iter()
                 .map(|(r, _)| r.clone())
                 .collect::<Vec<_>>()
                 .as_slice(),
+            &mut record,
         )?;
+        record.resources.validate()?;
         self.ensure_port_free(record.port, record.palworld.query_port, None, &snapshot)
             .await?;
         let paths = record.paths(&self.config.data_dir);

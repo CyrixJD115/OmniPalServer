@@ -709,7 +709,7 @@
       },
       "put": {
         "summary": "Update an instance (full document)",
-        "x-permission": "INSTANCES_LIMITS / INSTANCES_SHARE",
+        "x-permission": "memory_mb/cpus/docker: panel owner or global INSTANCES_LIMITS; name/port/palworld/autostart: INSTANCES_CONFIGURE on the instance; access: INSTANCES_SHARE",
         "x-body": [
           "name?",
           "port?",

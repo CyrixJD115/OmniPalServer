@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use super::consts::PERMISSIONS;
+use super::consts::{PANEL_ONLY_PERMISSIONS, PERMISSIONS, PERMISSIONS_V2};
 use super::types::{Role, timestamp};
 
 /// One stock role definition: name, display, color, description, position,
@@ -34,9 +34,9 @@ fn stock_roles() -> Vec<StockRole> {
             name: "admin",
             display: "Admin",
             color: "5865F2",
-            description: "Manages every instance and can delegate access, within owner-set quotas.",
+            description: "Manages every instance and can delegate access. CPU, memory and Docker limits stay with the owner.",
             position: 80,
-            permissions: PERMISSIONS.to_vec(),
+            permissions: admin_permissions(),
             default: false,
         },
         StockRole {
@@ -126,14 +126,24 @@ fn stock_roles() -> Vec<StockRole> {
     ]
 }
 
-/// The permission lists stock roles shipped BEFORE the unified role system.
-/// Used to refresh stock roles on upgrade: if an existing role still has the
-/// exact old stock list, it is brought up to the new stock list; once an admin
-/// has customized a role, its permissions are never touched again.
-fn legacy_stock_permissions(name: &str) -> Option<Vec<&'static str>> {
-    Some(match name {
-        "owner" | "admin" => PERMISSIONS.to_vec(),
-        "moderator" => vec![
+/// Admin's stock list: everything except panel-only infrastructure control
+/// (CPU, memory, Docker), which stays with the owner unless granted on purpose.
+fn admin_permissions() -> Vec<&'static str> {
+    PERMISSIONS
+        .iter()
+        .copied()
+        .filter(|p| !PANEL_ONLY_PERMISSIONS.contains(p))
+        .collect()
+}
+
+/// Every permission list a stock role has shipped with in earlier versions.
+/// Used to refresh stock roles on upgrade: if an existing role still has one
+/// of these exact lists, it is brought up to the current stock list; once an
+/// admin has customized a role, its permissions are never touched again.
+fn legacy_stock_permissions(name: &str) -> Vec<Vec<&'static str>> {
+    match name {
+        "owner" | "admin" => vec![PERMISSIONS_V2.to_vec()],
+        "moderator" => vec![vec![
             "CONSOLE_VIEW",
             "CONSOLE_SEND",
             "SERVER_VIEW",
@@ -148,8 +158,8 @@ fn legacy_stock_permissions(name: &str) -> Option<Vec<&'static str>> {
             "FILES_VIEW",
             "AUDIT_VIEW",
             "SETTINGS_VIEW",
-        ],
-        "user" => vec![
+        ]],
+        "user" => vec![vec![
             "CONSOLE_VIEW",
             "CONSOLE_SEND",
             "SERVER_VIEW",
@@ -165,10 +175,10 @@ fn legacy_stock_permissions(name: &str) -> Option<Vec<&'static str>> {
             "BACKUPS_CREATE",
             "BACKUPS_RESTORE",
             "FILES_VIEW",
-        ],
-        "viewer" => vec!["CONSOLE_VIEW", "SERVER_VIEW", "PLAYERS_VIEW", "AUDIT_VIEW"],
-        _ => return None,
-    })
+        ]],
+        "viewer" => vec![vec!["CONSOLE_VIEW", "SERVER_VIEW", "PLAYERS_VIEW", "AUDIT_VIEW"]],
+        _ => vec![],
+    }
 }
 
 /// Seed/refresh the built-in roles. Insertion-only for customized roles:
@@ -198,21 +208,16 @@ pub(super) fn seed_roles(store: &mut BTreeMap<String, Role>) {
                     // The owner sentinel always stays on the owner role.
                     role.grants_owner = true;
                 }
-                let legacy = legacy_stock_permissions(stock.name);
-                if let Some(legacy) = legacy
-                    && role
-                        .permissions
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        == legacy
-                {
+                let current: Vec<&str> = role.permissions.iter().map(String::as_str).collect();
+                if legacy_stock_permissions(stock.name).contains(&current) {
                     role.permissions = stock.permissions.iter().map(|s| s.to_string()).collect();
                 }
                 if role.color.is_empty() {
                     role.color = stock.color.into();
                 }
-                if role.description.is_empty() {
+                if role.description.is_empty()
+                    || role.description == "Manages every instance and can delegate access, within owner-set quotas."
+                {
                     role.description = stock.description.into();
                 }
                 if role.position == 0 {
@@ -221,5 +226,56 @@ pub(super) fn seed_roles(store: &mut BTreeMap<String, Role>) {
                 role.builtin = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn role(name: &str, perms: &[&str]) -> Role {
+        Role {
+            name: name.into(),
+            display_name: name.into(),
+            description: String::new(),
+            color: String::new(),
+            permissions: perms.iter().map(|s| s.to_string()).collect(),
+            position: 0,
+            is_default: false,
+            builtin: true,
+            grants_owner: false,
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn stock_admin_cannot_change_resource_limits() {
+        let mut store = BTreeMap::new();
+        seed_roles(&mut store);
+        let admin = &store["admin"];
+        assert!(!admin.permissions.iter().any(|p| p == "INSTANCES_LIMITS"));
+        assert!(admin.permissions.iter().any(|p| p == "INSTANCES_CONFIGURE"));
+        assert!(store["owner"].grants_owner);
+    }
+
+    #[test]
+    fn untouched_v2_admin_is_upgraded_but_custom_admin_is_kept() {
+        let mut store = BTreeMap::new();
+        store.insert("admin".into(), role("admin", PERMISSIONS_V2));
+        seed_roles(&mut store);
+        assert!(!store["admin"].permissions.iter().any(|p| p == "INSTANCES_LIMITS"));
+
+        // A customized admin (the owner deliberately granted limits plus a
+        // subset of the rest) is never rewritten.
+        let mut store = BTreeMap::new();
+        store.insert(
+            "admin".into(),
+            role("admin", &["SERVER_VIEW", "INSTANCES_LIMITS"]),
+        );
+        seed_roles(&mut store);
+        assert_eq!(
+            store["admin"].permissions,
+            vec!["SERVER_VIEW".to_string(), "INSTANCES_LIMITS".to_string()]
+        );
     }
 }

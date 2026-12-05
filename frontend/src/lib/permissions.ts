@@ -53,8 +53,9 @@ export const PERM_GROUPS: { label: string; hint: string; perms: PermMeta[] }[] =
       { perm: 'INSTANCES_CREATE', label: 'Create instances', hint: 'Create new servers (global only; quotas still apply)' },
       { perm: 'INSTANCES_VIEW_ALL', label: 'See all instances', hint: 'Discover and reach every instance (admin-level)' },
       { perm: 'INSTANCES_SHARE', label: 'Manage shares', hint: 'Grant and revoke instance access (also grantable per-instance)' },
-      { perm: 'INSTANCES_DELETE', label: 'Delete instances', hint: 'Delete instances they can reach (also grantable per-instance)' },
-      { perm: 'INSTANCES_LIMITS', label: 'Change resource limits', hint: 'Tune RAM/CPU/ports/Docker options (also grantable per-instance); quotas still apply' },
+      { perm: 'INSTANCES_DELETE', label: 'Delete instances', hint: 'Delete any instance they can reach (global only; owners can always delete their own)' },
+      { perm: 'INSTANCES_CONFIGURE', label: 'Configure instances', hint: 'Rename, change ports, launch options and the backup schedule (also grantable per-instance)' },
+      { perm: 'INSTANCES_LIMITS', label: 'Change CPU, memory & Docker', hint: 'Set CPU/memory limits and Docker options on any instance. Panel-wide only: sharing an instance never grants it' },
     ],
   },
   {

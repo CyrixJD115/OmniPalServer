@@ -44,7 +44,7 @@
   </div>
 
   <div class="grid grid-cols-1 lg:grid-cols-[14rem_1fr] gap-4 items-start">
-    <nav class="card !p-2 lg:sticky lg:top-4 flex lg:flex-col gap-1 overflow-x-auto" aria-label="Settings sections">
+    <nav class="card !p-2 lg:sticky lg:top-4 flex flex-wrap lg:flex-nowrap lg:flex-col gap-1" aria-label="Settings sections">
       {#each SECTIONS as s (s.id)}
         <button onclick={() => go(s.id)} aria-current={section === s.id ? 'page' : undefined}
                 class="flex items-center gap-2.5 px-3 py-2 text-left whitespace-nowrap transition-colors border-l-2

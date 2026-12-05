@@ -731,3 +731,18 @@
 :root[data-density='compact'] .card { padding: 0.875rem; }
 :root[data-density='compact'] .card-header { margin-bottom: 0.625rem; padding-bottom: 0.375rem; }
 :root[data-density='compact'] .btn { padding-top: 0.5rem; padding-bottom: 0.5rem; padding-left: 0.875rem; padding-right: 0.875rem; }
+
+/* -- Phones ---------------------------------------------------------------
+   16px form text stops iOS Safari zooming the page on every focus; tighter
+   chrome gives content the width back. Plain rules so they beat utilities'
+   text-xs on inputs (the !important is scoped to form controls only). */
+@media (max-width: 767px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  .card { padding: 1rem; }
+  .modal-overlay { padding: 0.5rem; }
+  .modal-footer { margin: 1rem -1rem -1rem; padding: 0.75rem 1rem 1rem; flex-wrap: wrap; }
+}

@@ -61,7 +61,10 @@ impl UserQuotas {
         }
         Ok(())
     }
-    /// Check a user's aggregate allocation against these ceilings.
+    /// Check a user's aggregate allocation, plus one instance about to be
+    /// created, against these ceilings. An instance WITHOUT a limit counts
+    /// as unbounded: it can use the whole host, so it can never fit inside a
+    /// finite quota (counting it as zero let unlimited instances slip past).
     pub fn check(&self, owned: &[&InstanceRecord], extra: ResourcePolicy) -> anyhow::Result<()> {
         if let Some(max) = self.max_instances {
             anyhow::ensure!(
@@ -69,28 +72,97 @@ impl UserQuotas {
                 "instance quota reached (max {max})"
             );
         }
-        let memory: u64 = owned
-            .iter()
-            .map(|r| r.resources.memory_mb.unwrap_or(0))
-            .sum();
-        let cpus: f64 = owned.iter().map(|r| r.resources.cpus.unwrap_or(0.0)).sum();
+        let memory = sum_memory(owned.iter().map(|r| r.resources.memory_mb).chain([extra.memory_mb]));
+        let cpus = sum_cpus(owned.iter().map(|r| r.resources.cpus).chain([extra.cpus]));
+        self.ensure_within(memory, cpus)
+    }
+    /// Check a user's aggregate allocation after an edit (the edited record
+    /// is already part of `owned`).
+    pub fn check_totals(&self, owned: &[&InstanceRecord]) -> anyhow::Result<()> {
+        let memory = sum_memory(owned.iter().map(|r| r.resources.memory_mb));
+        let cpus = sum_cpus(owned.iter().map(|r| r.resources.cpus));
+        self.ensure_within(memory, cpus)
+    }
+    fn ensure_within(&self, memory: Option<u64>, cpus: Option<f64>) -> anyhow::Result<()> {
         if let Some(limit) = self.memory_mb {
-            anyhow::ensure!(
-                memory + extra.memory_mb.unwrap_or(0) <= limit,
-                "memory quota exceeded: {memory} MiB allocated + {} MiB requested > {limit} MiB",
-                extra.memory_mb.unwrap_or(0)
-            );
+            match memory {
+                Some(total) => anyhow::ensure!(
+                    total <= limit,
+                    "memory quota exceeded: {total} MiB allocated > {limit} MiB"
+                ),
+                None => anyhow::bail!(
+                    "memory quota of {limit} MiB cannot cover an instance without a memory limit"
+                ),
+            }
         }
         if let Some(limit) = self.cpus {
-            let total = cpus + extra.cpus.unwrap_or(0.0);
-            anyhow::ensure!(
-                total <= limit + 1e-9,
-                "cpu quota exceeded: {cpus:.2} allocated + {:.2} requested > {limit:.2}",
-                extra.cpus.unwrap_or(0.0)
-            );
+            match cpus {
+                Some(total) => anyhow::ensure!(
+                    total <= limit + 1e-9,
+                    "cpu quota exceeded: {total:.2} allocated > {limit:.2}"
+                ),
+                None => anyhow::bail!(
+                    "cpu quota of {limit:.2} cannot cover an instance without a cpu limit"
+                ),
+            }
         }
         Ok(())
     }
+    /// The limits a NEW instance gets when its creator may not choose them:
+    /// for each quota'd dimension, an even share of what is left across the
+    /// remaining instance slots (all of it when there is no instance cap).
+    /// Dimensions without a quota stay unlimited, as the owner configured.
+    pub fn default_share(&self, owned: &[&InstanceRecord]) -> anyhow::Result<ResourcePolicy> {
+        if let Some(max) = self.max_instances {
+            anyhow::ensure!(
+                owned.len() < max as usize,
+                "instance quota reached (max {max})"
+            );
+        }
+        let slots = self
+            .max_instances
+            .map_or(1, |m| (m as usize).saturating_sub(owned.len()).max(1)) as f64;
+        let memory_mb = match self.memory_mb {
+            None => None,
+            Some(limit) => {
+                let used = sum_memory(owned.iter().map(|r| r.resources.memory_mb)).ok_or_else(
+                    || anyhow::anyhow!("an existing instance has no memory limit, so the memory quota is used up; ask a panel owner to set limits"),
+                )?;
+                let share = (limit.saturating_sub(used) as f64 / slots).floor() as u64;
+                anyhow::ensure!(
+                    share >= 1024,
+                    "memory quota exhausted: {used} of {limit} MiB already allocated"
+                );
+                Some(share)
+            }
+        };
+        let cpus = match self.cpus {
+            None => None,
+            Some(limit) => {
+                let used = sum_cpus(owned.iter().map(|r| r.resources.cpus)).ok_or_else(|| {
+                    anyhow::anyhow!("an existing instance has no cpu limit, so the cpu quota is used up; ask a panel owner to set limits")
+                })?;
+                // Half-core steps keep the value readable and inside the quota.
+                let share = (((limit - used).max(0.0) / slots) * 2.0).floor() / 2.0;
+                anyhow::ensure!(
+                    share >= 0.5,
+                    "cpu quota exhausted: {used:.2} of {limit:.2} cpus already allocated"
+                );
+                Some(share)
+            }
+        };
+        Ok(ResourcePolicy { memory_mb, cpus })
+    }
+}
+
+/// Sum of memory limits; `None` when any of them is unlimited.
+fn sum_memory(mut values: impl Iterator<Item = Option<u64>>) -> Option<u64> {
+    values.try_fold(0u64, |acc, v| v.map(|v| acc.saturating_add(v)))
+}
+
+/// Sum of cpu limits; `None` when any of them is unlimited.
+fn sum_cpus(mut values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
+    values.try_fold(0.0f64, |acc, v| v.map(|v| acc + v))
 }
 
 /// Per-instance Docker options. Optional: every field falls back to the
@@ -384,6 +456,77 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn unlimited_instances_cannot_hide_inside_a_quota() {
+        let mut r = InstanceRecord {
+            id: "a".into(),
+            name: "A".into(),
+            owner: "u".into(),
+            created_at: String::new(),
+            port: 8211,
+            docker: None,
+            resources: ResourcePolicy::default(),
+            palworld: PalworldInstanceConfig::default(),
+            access: vec![],
+            autostart: false,
+        };
+        let quota = UserQuotas {
+            max_instances: None,
+            memory_mb: Some(8192),
+            cpus: None,
+        };
+        // An unlimited new instance against a memory quota is refused.
+        assert!(quota.check(&[], ResourcePolicy::default()).is_err());
+        // So is an edit that clears the limit.
+        assert!(quota.check_totals(&[&r]).is_err());
+        r.resources.memory_mb = Some(4096);
+        assert!(quota.check_totals(&[&r]).is_ok());
+        // Dimensions without a quota stay free.
+        assert!(
+            UserQuotas::default()
+                .check(&[&r], ResourcePolicy::default())
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn default_share_splits_what_is_left() {
+        let quota = UserQuotas {
+            max_instances: Some(2),
+            memory_mb: Some(16384),
+            cpus: Some(4.0),
+        };
+        let first = quota.default_share(&[]).unwrap();
+        assert_eq!(first.memory_mb, Some(8192));
+        assert_eq!(first.cpus, Some(2.0));
+        let r = InstanceRecord {
+            id: "a".into(),
+            name: "A".into(),
+            owner: "u".into(),
+            created_at: String::new(),
+            port: 8211,
+            docker: None,
+            resources: first,
+            palworld: PalworldInstanceConfig::default(),
+            access: vec![],
+            autostart: false,
+        };
+        let second = quota.default_share(&[&r]).unwrap();
+        assert_eq!(second.memory_mb, Some(8192));
+        assert!(quota.check(&[&r], second).is_ok());
+        // No quota at all: no limits are invented.
+        assert_eq!(
+            UserQuotas::default().default_share(&[]).unwrap(),
+            ResourcePolicy::default()
+        );
+        // A full instance cap is reported before any arithmetic.
+        let full = UserQuotas {
+            max_instances: Some(1),
+            ..quota
+        };
+        assert!(full.default_share(&[&r]).is_err());
     }
 
     #[test]

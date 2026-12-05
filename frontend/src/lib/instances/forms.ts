@@ -37,7 +37,12 @@ export interface EditInstanceForm {
   access: AccessEntry[];
 }
 
-export function toPayload(form: CreateInstanceForm): Record<string, unknown> {
+/**
+ * Build the create request. CPU/memory limits and Docker options are only
+ * sent when the account may set them (`canSetResources`); otherwise the
+ * server assigns them (the creator's quota share, or none).
+ */
+export function toPayload(form: CreateInstanceForm, canSetResources = true): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     name: form.name,
     port: Number(form.gamePort) || 0,
@@ -51,6 +56,7 @@ export function toPayload(form: CreateInstanceForm): Record<string, unknown> {
     },
     autostart: form.autostart,
   };
+  if (!canSetResources) return payload;
   if (Number(form.memory) > 0) payload.memory_mb = Number(form.memory);
   if (Number(form.cpus) > 0) payload.cpus = Number(form.cpus);
   const mounts = parseMounts(form.mounts);

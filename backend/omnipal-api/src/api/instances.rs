@@ -83,6 +83,41 @@ pub(super) fn instances_text(list: &[Value]) -> String {
     body
 }
 
+const INFRA_DENIED: &str = "CPU, memory and Docker settings can only be changed by a panel owner \
+     (or a role holding the global INSTANCES_LIMITS permission)";
+
+const INFRA_KEYS: [&str; 3] = ["memory_mb", "cpus", "docker"];
+
+/// Whether an UPDATE body changes host-level infrastructure (resource limits
+/// or any Docker option). Presence counts: an explicit null clears a limit.
+fn touches_infrastructure(b: &Value) -> bool {
+    INFRA_KEYS.iter().any(|k| b.get(*k).is_some())
+}
+
+/// Whether a CREATE body asks for infrastructure. Null means "nothing
+/// requested" there, so a client that always sends the keys still works.
+fn requests_infrastructure(b: &Value) -> bool {
+    INFRA_KEYS.iter().any(|k| b.get(*k).is_some_and(|v| !v.is_null()))
+}
+
+/// What the requesting account may do with one instance, for the UI. The
+/// API re-checks every one of these on the actual request.
+pub(super) async fn capabilities(s: &AppState, u: &User, record: &InstanceRecord) -> Value {
+    let held = s.auth.instance_permissions(u, record).await;
+    let holds = |p: &str| held.iter().any(|h| h == p);
+    let owner = s.auth.is_owner(u).await;
+    let infra = s.auth.can_manage_infrastructure(u).await;
+    let mine = record.owner == u.username;
+    json!({
+        "control": holds("SERVER_MANAGE"),
+        "configure": infra || holds("INSTANCES_CONFIGURE"),
+        "resources": infra,
+        "share": owner || mine || holds("INSTANCES_SHARE")
+            || s.auth.require(u, "INSTANCES_SHARE").await.is_ok(),
+        "delete": owner || mine || s.auth.require(u, "INSTANCES_DELETE").await.is_ok(),
+    })
+}
+
 /// Apply a request body's `docker` object on top of the current options.
 ///
 /// The body is a patch: a field it leaves out keeps its current value, an
@@ -260,11 +295,15 @@ pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result
         return Err(ApiError::bad("name must be 1..64 characters"));
     }
     omnipal_core::files::component(&name).map_err(|e| ApiError::bad(e.message))?;
-    let resources = ResourcePolicy {
+    let infra = s.auth.can_manage_infrastructure(u).await;
+    if !infra && requests_infrastructure(b) {
+        return Err(ApiError::forbidden(INFRA_DENIED));
+    }
+    let requested = ResourcePolicy {
         memory_mb: b.get("memory_mb").and_then(Value::as_u64),
         cpus: b.get("cpus").and_then(Value::as_f64),
     };
-    resources
+    requested
         .validate()
         .map_err(|e| ApiError::bad(e.to_string()))?;
     let port = match b.get("port") {
@@ -296,8 +335,12 @@ pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result
         owner: u.username.clone(),
         created_at: chrono::Utc::now().to_rfc3339(),
         port,
-        docker: docker_from_body(s, b, None).await?,
-        resources,
+        docker: if infra {
+            docker_from_body(s, b, None).await?
+        } else {
+            None
+        },
+        resources: requested,
         palworld,
         access: vec![],
         autostart: b["autostart"].as_bool().unwrap_or(false),
@@ -305,21 +348,27 @@ pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result
     let quotas = u.quotas.clone();
     let is_owner_role = s.auth.is_owner(u).await;
     let username = u.username.clone();
-    let extra = record.resources;
     let instance = s
         .instances
-        .create(record, move |records| {
+        .create(record, move |records, record| {
             if is_owner_role {
                 return Ok(());
             }
             let owned: Vec<&InstanceRecord> =
                 records.iter().filter(|r| r.owner == username).collect();
-            quotas.check(&owned, extra)
+            if !infra {
+                // The creator cannot pick limits: an account with quotas
+                // gets its fair share of what is left, decided here under
+                // the registry lock, and the owner can retune it later.
+                record.resources = quotas.default_share(&owned)?;
+            }
+            quotas.check(&owned, record.resources)
         })
         .await
         .map_err(|e| ApiError::bad(e.to_string()))?;
     let mut item = instance.summary();
     item["usage"] = usage_json(&Value::Null);
+    item["capabilities"] = capabilities(s, u, &instance.record()).await;
     Ok(item)
 }
 
@@ -334,39 +383,34 @@ pub(super) async fn update_instance(
     let record = instance.record();
     let actor_is_owner = s.auth.is_owner(u).await;
     let is_instance_owner = record.owner == u.username;
-    let can_edit_limits = actor_is_owner
+    let infra = s.auth.can_manage_infrastructure(u).await;
+    let held = s.auth.instance_permissions(u, &record).await;
+    let holds = |p: &str| held.iter().any(|h| h == p);
+    let can_configure = infra || holds("INSTANCES_CONFIGURE");
+    let can_share = actor_is_owner
         || is_instance_owner
-        || s.auth.require(u, "INSTANCES_LIMITS").await.is_ok()
-        || s.auth
-            .instance_permissions(u, &record)
-            .await
-            .iter()
-            .any(|p| p == "INSTANCES_LIMITS");
-    let can_edit_access = can_edit_limits || s.auth.require(u, "INSTANCES_SHARE").await.is_ok();
-    let touches_limits = [
-        "name",
-        "port",
-        "docker",
-        "palworld",
-        "memory_mb",
-        "cpus",
-        "autostart",
-    ]
-    .iter()
-    .any(|k| b.get(*k).is_some());
-    if b.get("access").is_some() && !can_edit_access {
+        || holds("INSTANCES_SHARE")
+        || s.auth.require(u, "INSTANCES_SHARE").await.is_ok();
+    let touches_config = ["name", "port", "palworld", "autostart"]
+        .iter()
+        .any(|k| b.get(*k).is_some());
+    if touches_infrastructure(b) && !infra {
+        return Err(ApiError::forbidden(INFRA_DENIED));
+    }
+    if touches_config && !can_configure {
+        return Err(ApiError::forbidden(
+            "Changing this instance's name, ports or launch options needs INSTANCES_CONFIGURE on it",
+        ));
+    }
+    if b.get("access").is_some() && !can_share {
         return Err(ApiError::forbidden(
             "Only the instance owner, a panel owner, or a holder of INSTANCES_SHARE may manage instance access",
         ));
     }
-    if touches_limits && !can_edit_limits {
-        return Err(ApiError::forbidden(
-            "Only the instance owner, a panel owner, or a holder of INSTANCES_LIMITS may change its resources",
-        ));
-    }
-    if !touches_limits && b.get("access").is_none() {
+    if !touches_config && !touches_infrastructure(b) && b.get("access").is_none() {
         return Err(ApiError::bad("Nothing to update"));
     }
+    let resources_changed = b.get("memory_mb").is_some() || b.get("cpus").is_some();
     let mut next = record.clone();
     if let Some(name) = b["name"].as_str() {
         let name = name.trim();
@@ -391,24 +435,53 @@ pub(super) async fn update_instance(
     if let Some(autostart) = b["autostart"].as_bool() {
         next.autostart = autostart;
     }
-    if b.get("memory_mb").is_some() {
-        next.resources.memory_mb = b["memory_mb"].as_u64();
+    if let Some(v) = b.get("memory_mb") {
+        next.resources.memory_mb = match v {
+            Value::Null => None,
+            v => Some(v.as_u64().ok_or_else(|| {
+                ApiError::bad("'memory_mb' must be a whole number of MiB or null")
+            })?),
+        };
     }
-    if b.get("cpus").is_some() {
-        next.resources.cpus = b["cpus"].as_f64();
+    if let Some(v) = b.get("cpus") {
+        next.resources.cpus = match v {
+            Value::Null => None,
+            v => Some(
+                v.as_f64()
+                    .ok_or_else(|| ApiError::bad("'cpus' must be a number or null"))?,
+            ),
+        };
     }
-    if let Some(access) = b["access"].as_array() {
-        let mut entries = Vec::new();
+    if let Some(access) = b.get("access") {
+        let access = access
+            .as_array()
+            .ok_or_else(|| ApiError::bad("'access' must be a list"))?;
+        let mut entries: Vec<AccessEntry> = Vec::new();
         for entry in access {
             let user = entry["user"]
                 .as_str()
                 .ok_or_else(|| ApiError::bad("access entries need a user"))?;
             omnipal_core::files::component(user).map_err(|e| ApiError::bad(e.message))?;
+            if user == record.owner {
+                return Err(ApiError::bad(format!(
+                    "{user} owns this instance; owners need no access entry"
+                )));
+            }
+            if entries.iter().any(|e| e.user == user) {
+                return Err(ApiError::bad(format!("{user} is listed twice")));
+            }
+            if !s.auth.user_exists(user).await {
+                return Err(ApiError::bad(format!("Unknown user: {user}")));
+            }
             let mut roles: Vec<String> = match entry.get("roles") {
                 Some(Value::Array(arr)) => arr
                     .iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect(),
+                    .map(|v| {
+                        v.as_str()
+                            .map(String::from)
+                            .ok_or_else(|| ApiError::bad("access roles must be role names"))
+                    })
+                    .collect::<Result<_>>()?,
                 Some(Value::String(role)) => vec![role.clone()],
                 _ => match entry["level"].as_str().unwrap_or("view") {
                     "manage" => vec!["instance-manager".into()],
@@ -420,26 +493,10 @@ pub(super) async fn update_instance(
             if roles.is_empty() {
                 continue;
             }
-            if !actor_is_owner {
-                let granted: Vec<String> = s
-                    .auth
-                    .roles()
-                    .await
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default()
-                    .iter()
-                    .filter(|r| roles.contains(&r["name"].as_str().unwrap_or_default().to_string()))
-                    .flat_map(|r| r["permissions"].as_array().cloned().unwrap_or_default())
-                    .filter_map(|p| p.as_str().map(str::to_string))
-                    .filter(|p| INSTANCE_PERMISSIONS.contains(&p.as_str()))
-                    .collect();
-                let held = s.auth.instance_permissions(u, &record).await;
-                if let Some(missing) = granted.iter().find(|p| !held.contains(p)) {
-                    return Err(ApiError::forbidden(format!(
-                        "You cannot grant {missing} on this instance — you do not hold it yourself"
-                    )));
-                }
+            // An unknown name would sit dormant and silently grant whatever
+            // a role created later under that name carries.
+            if let Some(unknown) = s.auth.unknown_role(&roles).await {
+                return Err(ApiError::bad(format!("Unknown role: {unknown}")));
             }
             entries.push(AccessEntry {
                 user: user.into(),
@@ -447,45 +504,56 @@ pub(super) async fn update_instance(
                 level: None,
             });
         }
+        // Delegation guard for sharers who are neither the panel owner nor
+        // the instance's owner: every entry they add, change or REMOVE must
+        // carry only instance capabilities they hold here themselves, so a
+        // limited co-operator can neither escalate a friend nor strip a
+        // stronger co-operator.
+        if !actor_is_owner && !is_instance_owner {
+            let old = &record.access;
+            let mut touched: Vec<&AccessEntry> = Vec::new();
+            for e in &entries {
+                if old.iter().find(|o| o.user == e.user).map(|o| &o.roles) != Some(&e.roles) {
+                    touched.push(e);
+                }
+            }
+            for o in old {
+                match entries.iter().find(|e| e.user == o.user) {
+                    Some(e) if e.roles == o.roles => {}
+                    _ => touched.push(o),
+                }
+            }
+            for e in touched {
+                let granted = s.auth.role_permissions(&e.roles).await;
+                if let Some(missing) = granted
+                    .iter()
+                    .filter(|p| INSTANCE_PERMISSIONS.contains(&p.as_str()))
+                    .find(|p| !held.contains(p))
+                {
+                    return Err(ApiError::forbidden(format!(
+                        "You cannot change {user}'s access — it carries {missing}, which you do not hold on this instance",
+                        user = e.user
+                    )));
+                }
+            }
+        }
         next.access = entries;
     }
     next.resources
         .validate()
         .map_err(|e| ApiError::bad(e.to_string()))?;
     let quotas = s.auth.user_quotas(&next.owner).await.unwrap_or_default();
-    let is_panel_owner = actor_is_owner;
+    let skip_quota = actor_is_owner || !resources_changed;
     let owner = next.owner.clone();
     let target_id = next.id.clone();
     s.instances
         .configure(&record.id, next, move |records| {
-            if is_panel_owner {
+            if skip_quota {
                 return Ok(());
             }
-            let memory: u64 = records
-                .iter()
-                .filter(|r| r.owner == owner)
-                .map(|r| r.resources.memory_mb.unwrap_or(0))
-                .sum();
-            let cpus: f64 = records
-                .iter()
-                .filter(|r| r.owner == owner)
-                .map(|r| r.resources.cpus.unwrap_or(0.0))
-                .sum();
-            if let Some(limit) = quotas.memory_mb
-                && memory > limit
-            {
-                return Err(anyhow::anyhow!(format!(
-                    "memory quota exceeded: {memory} MiB allocated > {limit} MiB"
-                )));
-            }
-            if let Some(limit) = quotas.cpus
-                && cpus > limit + 1e-9
-            {
-                return Err(anyhow::anyhow!(format!(
-                    "cpu quota exceeded: {cpus:.2} allocated > {limit:.2}"
-                )));
-            }
-            Ok(())
+            let owned: Vec<&InstanceRecord> =
+                records.iter().filter(|r| r.owner == owner).collect();
+            quotas.check_totals(&owned)
         })
         .await
         .map_err(|e| ApiError::forbidden(e.to_string()))?;
@@ -496,6 +564,7 @@ pub(super) async fn update_instance(
         .ok_or_else(|| ApiError::missing("Instance vanished"))?;
     let mut item = instance.summary();
     item["usage"] = usage_json(&s.instance_metrics(&target_id));
+    item["capabilities"] = capabilities(s, u, &instance.record()).await;
     Ok(item)
 }
 

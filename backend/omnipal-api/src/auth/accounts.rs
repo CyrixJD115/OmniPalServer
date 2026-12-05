@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::Auth;
 use super::password::hash_password;
-use super::types::{User, is_owner_in_store, timestamp, union_permissions};
+use super::types::{Store, User, is_owner_in_store, timestamp, union_permissions};
 
 impl Auth {
     /// quotas for one user, if the account exists.
@@ -105,6 +105,13 @@ impl Auth {
                     .ok_or_else(|| ApiError::missing("User not found"))?
             };
             let target_is_owner = is_owner_in_store(&next, &user);
+            // Hierarchy guard: a non-owner may only touch accounts whose
+            // permissions they fully hold themselves. Without it, anyone with
+            // USERS_EDIT could reset a stronger account's password and log in
+            // as it — a one-step escalation the role delegation guard misses.
+            if !create && !actor_is_owner {
+                outranks(&next, actor, &user)?;
+            }
             if let Some(roles_value) = body.get("roles") {
                 let mut roles: Vec<String> = match roles_value {
                     Value::Array(arr) => arr
@@ -197,6 +204,9 @@ impl Auth {
             if !actor_is_owner && is_owner_in_store(&next, &user) {
                 return Err(ApiError::forbidden("Only owners may delete owner accounts"));
             }
+            if !actor_is_owner {
+                outranks(&next, actor, &user)?;
+            }
             if !next.users.values().any(|u| is_owner_in_store(&next, u)) {
                 return Err(ApiError::bad("At least one owner is required"));
             }
@@ -208,4 +218,20 @@ impl Auth {
             Ok(json!({"success":true,"message":format!("Deleted user {name}")}))
         }
     }
+}
+
+/// Refuse when `target` holds any permission `actor` lacks (non-owner actors).
+fn outranks(store: &Store, actor: &User, target: &User) -> Result<()> {
+    if actor.username == target.username {
+        return Ok(());
+    }
+    let held = union_permissions(store, &actor.roles);
+    let theirs = union_permissions(store, &target.roles);
+    if let Some(missing) = theirs.iter().find(|p| !held.contains(p)) {
+        return Err(ApiError::forbidden(format!(
+            "You cannot change {name}: their account holds {missing}, which you do not",
+            name = target.username
+        )));
+    }
+    Ok(())
 }

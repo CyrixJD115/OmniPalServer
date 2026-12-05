@@ -2,15 +2,14 @@
   import { onMount, onDestroy } from 'svelte';
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { currentUser, userPermissions } from '$stores/auth';
+  import { currentUser, userPermissions, isPanelOwner, canManageInfrastructure } from '$stores/auth';
   import { instances, hostInfo, activeInstanceId, loadHost, refreshInstances, switchInstance } from '$stores/instances';
   import type { Instance, AccessEntry, RoleInfo } from '$types/index';
   import { Plus, RefreshCw, Layers } from '@lucide/svelte';
   import { goto } from '$app/navigation';
   import { parseMounts, toPayload } from '$lib/instances/forms';
   import type { CreateInstanceForm, EditInstanceForm } from '$lib/instances/forms';
-  import { roleInfo } from '$lib/instances/access';
-  import HostCapacityCard from '$lib/components/instances/HostCapacityCard.svelte';
+    import HostCapacityCard from '$lib/components/instances/HostCapacityCard.svelte';
   import InstanceCard from '$lib/components/instances/InstanceCard.svelte';
   import CreateInstanceModal from '$lib/components/instances/CreateInstanceModal.svelte';
   import EditInstanceModal from '$lib/components/instances/EditInstanceModal.svelte';
@@ -65,21 +64,6 @@
   let roleCatalog = $state<RoleInfo[]>([]);
   let creating = $state(false);
 
-  /** Frontend mirror of the backend rule; the API stays the boundary. */
-  function entryPerms(i: Instance): Set<string> {
-    const perms = new Set<string>();
-    const entry = i.access.find((a) => a.user === $currentUser?.username);
-    if (entry) {
-      for (const r of entry.roles) {
-        for (const p of roleInfo(roleCatalog, r)?.permissions ?? []) perms.add(p);
-      }
-    }
-    if ($userPermissions.includes('INSTANCES_VIEW_ALL')) {
-      for (const p of $userPermissions) perms.add(p);
-    }
-    return perms;
-  }
-
   onMount(async () => {
     await refreshInstances();
     void loadHost();
@@ -92,19 +76,23 @@
   });
   onDestroy(() => { if (poll) clearInterval(poll); });
 
-  function isPanelOwner(): boolean {
-    return $currentUser?.role === 'owner' || $userPermissions.includes('INSTANCES_VIEW_ALL');
-  }
-  function owns(i: Instance): boolean {
-    return isPanelOwner() || i.owner === $currentUser?.username;
-  }
-  function canControl(i: Instance): boolean {
-    if (owns(i)) return true;
-    return entryPerms(i).has('SERVER_MANAGE');
+  /**
+   * The server computes what this account may do with each instance
+   * (`capabilities`); the UI only mirrors it and the API re-checks every
+   * request. Older servers without the field fall back to the owner check.
+   */
+  function caps(i: Instance) {
+    return i.capabilities ?? {
+      control: $isPanelOwner || i.owner === $currentUser?.username,
+      configure: $isPanelOwner,
+      resources: $isPanelOwner,
+      share: $isPanelOwner || i.owner === $currentUser?.username,
+      delete: $isPanelOwner || i.owner === $currentUser?.username,
+    };
   }
   function canEdit(i: Instance): boolean {
-    if (owns(i)) return true;
-    return entryPerms(i).has('INSTANCES_LIMITS') || $userPermissions.includes('INSTANCES_SHARE');
+    const c = caps(i);
+    return c.configure || c.resources || c.share;
   }
 
   async function act(i: Instance, action: string) {
@@ -125,7 +113,7 @@
     if (!form.name.trim()) { addToast('Name required', 'error'); return; }
     creating = true;
     try {
-      const payload = toPayload({ ...form, name: form.name.trim() });
+      const payload = toPayload({ ...form, name: form.name.trim() }, $canManageInfrastructure);
       const created = await api.createInstance(payload as never);
       addToast(`Instance '${created.name}' created on port ${created.port}`, 'success');
       showCreate = false;
@@ -206,22 +194,23 @@
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     const body: Record<string, unknown> = {};
 
+    const c = caps(editing);
     const name = editForm.name.trim();
-    if (name !== o.name) body.name = name;
+    if (c.configure && name !== o.name) body.name = name;
     const port = Number(editForm.port) || 0;
-    if (port !== o.port) body.port = port;
-    if (!same(editForm.access, o.access)) body.access = editForm.access;
-    if (editForm.autostart !== (o.autostart ?? false)) body.autostart = editForm.autostart;
+    if (c.configure && port !== o.port) body.port = port;
+    if (c.share && !same(editForm.access, o.access)) body.access = editForm.access;
+    if (c.configure && editForm.autostart !== (o.autostart ?? false)) body.autostart = editForm.autostart;
 
     // Docker options go out together, and only when one of them changed.
     const image = editForm.image.trim() || null;
     const bindIp = editForm.bindIp.trim() || null;
     const mounts = parseMounts(editForm.mounts);
-    if (
+    if (c.resources && (
       image !== (o.docker?.image ?? null) ||
       bindIp !== (o.docker?.bind_ip ?? null) ||
       !same(mounts, o.docker?.extra_mounts ?? [])
-    ) {
+    )) {
       body.docker = { image, bind_ip: bindIp, extra_mounts: mounts };
     }
 
@@ -231,14 +220,14 @@
     const enableUe4ss = editForm.enableUe4ss;
     const ue4ssVersion = editForm.ue4ssVersion.trim();
     const ue4ssForceUpdate = editForm.ue4ssForceUpdate;
-    if (
+    if (c.configure && (
       queryPort !== o.query_port ||
       multithreading !== (o.palworld?.flags?.multithreading ?? true) ||
       community !== (o.palworld?.flags?.community ?? false) ||
       enableUe4ss !== (o.palworld?.enable_ue4ss ?? true) ||
       ue4ssVersion !== (o.palworld?.ue4ss_version ?? '') ||
       ue4ssForceUpdate !== (o.palworld?.ue4ss_force_update ?? false)
-    ) {
+    )) {
       body.palworld = {
         query_port: queryPort || undefined,
         flags: { multithreading, community },
@@ -252,10 +241,12 @@
       };
     }
 
-    const memory = editForm.memory === '' ? null : Number(editForm.memory);
-    if (memory !== (o.resources.memory_mb ?? null)) body.memory_mb = memory;
-    const cpus = editForm.cpus === '' ? null : Number(editForm.cpus);
-    if (cpus !== (o.resources.cpus ?? null)) body.cpus = cpus;
+    if (c.resources) {
+      const memory = editForm.memory === '' ? null : Number(editForm.memory);
+      if (memory !== (o.resources.memory_mb ?? null)) body.memory_mb = memory;
+      const cpus = editForm.cpus === '' ? null : Number(editForm.cpus);
+      if (cpus !== (o.resources.cpus ?? null)) body.cpus = cpus;
+    }
 
     if (Object.keys(body).length === 0) {
       addToast('Nothing to save: no changes', 'info');
@@ -296,12 +287,12 @@
 </script>
 
 <div class="space-y-4">
-  <div class="flex items-center justify-between gap-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Instances</h1>
       <div class="accent-divider mt-2 w-32"></div>
     </div>
-    <div class="flex gap-2">
+    <div class="flex flex-wrap gap-2">
       <button onclick={() => { void refreshInstances(); void loadHost(); }} class="btn-secondary text-xs flex items-center gap-1.5">
         <RefreshCw size={12} /> Refresh
       </button>
@@ -334,9 +325,9 @@
       <InstanceCard instance={i}
                     active={$activeInstanceId === i.id}
                     acting={acting}
-                    canAct={$userPermissions.includes('SERVER_MANAGE') && canControl(i)}
+                    canAct={caps(i).control}
                     canEdit={canEdit(i)}
-                    canDelete={isPanelOwner() || i.owner === $currentUser?.username}
+                    canDelete={caps(i).delete}
                     roleCatalog={roleCatalog}
                     onact={(action) => act(i, action)}
                     onopen={() => open(i)}
@@ -356,12 +347,14 @@
 <!-- Create modal -->
 {#if showCreate}
   <CreateInstanceModal bind:form hostInfo={$hostInfo} creating={creating}
+                       canSetResources={$canManageInfrastructure}
                        oncreate={create} onclose={() => (showCreate = false)} />
 {/if}
 
 <!-- Edit modal -->
 {#if editing}
   <EditInstanceModal bind:editForm instance={editing} hostInfo={$hostInfo}
+                     caps={caps(editing)}
                      roles={roleCatalog as unknown as Array<Record<string, unknown>>}
                      users={users}
                      bind:accessUser bind:accessRoles

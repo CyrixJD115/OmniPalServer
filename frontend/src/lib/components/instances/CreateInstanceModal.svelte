@@ -9,10 +9,12 @@
   import type { CreateInstanceForm } from '$lib/instances/forms';
   import { communityExposureWarning } from '$lib/instances/community';
 
-  let { form = $bindable(), hostInfo, creating, oncreate, onclose }: {
+  let { form = $bindable(), hostInfo, creating, canSetResources = false, oncreate, onclose }: {
     form: CreateInstanceForm;
     hostInfo: HostInfo | null;
     creating: boolean;
+    /** Panel owner or global INSTANCES_LIMITS: may pick CPU/memory/Docker. */
+    canSetResources?: boolean;
     oncreate: () => void;
     onclose: () => void;
   } = $props();
@@ -31,7 +33,7 @@
         <label for="ci-name" class="text-[10px] uppercase tracking-wider text-deep-400">Name</label>
         <input id="ci-name" bind:value={form.name} placeholder="My Palworld Server" class="input w-full text-xs mt-1" />
       </div>
-      <div class="grid grid-cols-2 gap-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label for="ci-game-port" class="text-[10px] uppercase tracking-wider text-deep-400">Game port (blank = auto)</label>
           <input id="ci-game-port" bind:value={form.gamePort} type="number" placeholder="8211" class="input w-full text-xs mt-1" />
@@ -66,13 +68,36 @@
           {/if}
         </div>
       {/if}
+      {#if canSetResources}
+        <div>
+          <label for="ci-image" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default)</label>
+          <input id="ci-image" bind:value={form.image} placeholder="omnipal-palworld:psp-…" class="input w-full text-xs mt-1" />
+          <label for="ci-bind-ip" class="block mt-3"><span class="text-[10px] uppercase tracking-wider text-deep-400">Bind IP (blank = all interfaces)</span>
+            <input id="ci-bind-ip" bind:value={form.bindIp} placeholder="100.64.0.5 / 127.0.0.1" class="input w-full text-xs mt-1" />
+            <span class="block text-[10px] text-deep-500 mt-1">Pin the published game ports to one interface (e.g. your tailscale IP) — Docker otherwise exposes them on every interface.</span>
+          </label>
+        </div>
+        <div>
+          <label for="ci-mounts" class="text-[10px] uppercase tracking-wider text-deep-400">Extra bind mounts (one host:container[:opts] per line)</label>
+          <textarea id="ci-mounts" bind:value={form.mounts} rows="2" placeholder="/mnt/pal/shared:/palworld/shared:ro" class="input w-full text-xs mt-1 font-mono"></textarea>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="ci-memory" class="text-[10px] uppercase tracking-wider text-deep-400">Memory limit (MB, blank = ∞)</label>
+            <input id="ci-memory" bind:value={form.memory} type="number" placeholder="16384" class="input w-full text-xs mt-1" />
+          </div>
+          <div>
+            <label for="ci-cpus" class="text-[10px] uppercase tracking-wider text-deep-400">CPU limit (blank = ∞)</label>
+            <input id="ci-cpus" bind:value={form.cpus} type="number" step="0.5" placeholder="4" class="input w-full text-xs mt-1" />
+          </div>
+        </div>
+      {:else}
+        <p class="text-[11px] text-deep-300 p-2 border border-deep-600/40 bg-deep-900/40 flex items-start gap-2">
+          <ShieldAlert size={12} class="shrink-0 mt-0.5 text-pal-300" />
+          <span>CPU, memory and Docker settings are set by the panel owner. If your account has quotas, the new server gets its share of them automatically.</span>
+        </p>
+      {/if}
       <div>
-        <label for="ci-image" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default)</label>
-        <input id="ci-image" bind:value={form.image} placeholder="omnipal-palworld:psp-…" class="input w-full text-xs mt-1" />
-        <label for="ci-bind-ip" class="block mt-3"><span class="text-[10px] uppercase tracking-wider text-deep-400">Bind IP (blank = all interfaces)</span>
-          <input id="ci-bind-ip" bind:value={form.bindIp} placeholder="100.64.0.5 / 127.0.0.1" class="input w-full text-xs mt-1" />
-          <span class="block text-[10px] text-deep-500 mt-1">Pin the published game ports to one interface (e.g. your tailscale IP) — Docker otherwise exposes them on every interface.</span>
-        </label>
         <p class="text-[10px] text-deep-400 mt-1">
           {#if hostInfo?.capabilities?.docker}
             Docker daemon {hostInfo.capabilities.docker} reachable — the game image is built from the vendored
@@ -84,20 +109,6 @@
             </span>
           {/if}
         </p>
-      </div>
-      <div>
-        <label for="ci-mounts" class="text-[10px] uppercase tracking-wider text-deep-400">Extra bind mounts (one host:container[:opts] per line)</label>
-        <textarea id="ci-mounts" bind:value={form.mounts} rows="2" placeholder="/mnt/pal/shared:/palworld/shared:ro" class="input w-full text-xs mt-1 font-mono"></textarea>
-      </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <label for="ci-memory" class="text-[10px] uppercase tracking-wider text-deep-400">Memory limit (MB, blank = ∞)</label>
-          <input id="ci-memory" bind:value={form.memory} type="number" placeholder="16384" class="input w-full text-xs mt-1" />
-        </div>
-        <div>
-          <label for="ci-cpus" class="text-[10px] uppercase tracking-wider text-deep-400">CPU limit (blank = ∞)</label>
-          <input id="ci-cpus" bind:value={form.cpus} type="number" step="0.5" placeholder="4" class="input w-full text-xs mt-1" />
-        </div>
       </div>
     </div>
     <div class="modal-footer">

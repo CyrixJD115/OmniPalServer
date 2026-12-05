@@ -5,15 +5,17 @@
    * apply when the instance is stopped (enforced by the backend).
    */
   import { Plus, X, ShieldAlert, Globe } from '@lucide/svelte';
-  import type { AccessEntry, HostInfo, Instance } from '$types/index';
+  import type { AccessEntry, HostInfo, Instance, InstanceCapabilities } from '$types/index';
   import type { EditInstanceForm } from '$lib/instances/forms';
   import { parseMounts } from '$lib/instances/forms';
   import { communityExposureWarning } from '$lib/instances/community';
 
-  let { editForm = $bindable(), instance, hostInfo, roles, users = [], accessUser = $bindable(''), accessRoles = $bindable(new Set<string>(['viewer'])), onaddaccess, ontogglerole, onsave, onclose }: {
+  let { editForm = $bindable(), instance, hostInfo, caps, roles, users = [], accessUser = $bindable(''), accessRoles = $bindable(new Set<string>(['viewer'])), onaddaccess, ontogglerole, onsave, onclose }: {
     editForm: EditInstanceForm;
     instance: Instance;
     hostInfo: HostInfo | null;
+    /** What this account may change (server-computed; the API re-checks). */
+    caps: InstanceCapabilities;
     roles: Array<Record<string, unknown>>;
     /** Panel usernames for the grant dropdown; empty falls back to free text. */
     users?: string[];
@@ -35,134 +37,154 @@
   <div class="card modal-panel max-w-lg">
     <h2 class="text-sm font-bold text-strong uppercase tracking-wider mb-4">Edit {instance.name}</h2>
     <div class="space-y-3">
-      <div>
-        <label for="ei-name" class="text-[10px] uppercase tracking-wider text-deep-400">Name</label>
-        <input id="ei-name" bind:value={editForm.name} class="input w-full text-xs mt-1" />
-      </div>
-      <div class="grid grid-cols-2 gap-3">
+      <fieldset disabled={!caps.configure} class="space-y-3 disabled:opacity-60 min-w-0">
         <div>
-          <label for="ei-game-port" class="text-[10px] uppercase tracking-wider text-deep-400">Game port</label>
-          <input id="ei-game-port" bind:value={editForm.port} type="number" class="input w-full text-xs mt-1" />
+          <label for="ei-name" class="text-[10px] uppercase tracking-wider text-deep-400">Name</label>
+          <input id="ei-name" bind:value={editForm.name} class="input w-full text-xs mt-1" />
         </div>
-        <div>
-          <label for="ei-query-port" class="text-[10px] uppercase tracking-wider text-deep-400">Query port</label>
-          <input id="ei-query-port" bind:value={editForm.queryPort} type="number" class="input w-full text-xs mt-1" />
-        </div>
-      </div>
-      <div class="space-y-1.5 text-xs text-deep-300">
-        <label class="flex items-center gap-2 cursor-pointer">
-          <input type="checkbox" bind:checked={editForm.multithreading} class="accent-pal-500" /> Multithreading launch flags
-        </label>
-        <label class="flex items-center gap-2 cursor-pointer">
-          <input type="checkbox" bind:checked={editForm.community} class="accent-pal-500" /> Community server listing
-        </label>
-        <label class="flex items-center gap-2 cursor-pointer">
-          <input type="checkbox" bind:checked={editForm.enableUe4ss} class="accent-pal-500" /> Enable UE4SS
-        </label>
-        {#if editForm.enableUe4ss}
-          <div class="flex flex-wrap items-center gap-2 pl-6">
-            <label class="flex items-center gap-2">
-              <span class="text-[10px] uppercase tracking-wider text-deep-400">UE4SS version</span>
-              <input bind:value={editForm.ue4ssVersion} placeholder="4.0.0" class="input w-24 text-xs py-1 font-mono" aria-label="UE4SS version" />
-            </label>
-            <label class="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" bind:checked={editForm.ue4ssForceUpdate} class="accent-pal-500" />
-              <span class="text-[11px]">Force re-download on next start</span>
-            </label>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="ei-game-port" class="text-[10px] uppercase tracking-wider text-deep-400">Game port</label>
+            <input id="ei-game-port" bind:value={editForm.port} type="number" class="input w-full text-xs mt-1" />
           </div>
-          <p class="text-[10px] text-deep-500 pl-6">Version changes reinstall on the next start (the old files are backed up inside the server files). Native mods like PalZones need UE4SS v4.0.0 or newer.</p>
+          <div>
+            <label for="ei-query-port" class="text-[10px] uppercase tracking-wider text-deep-400">Query port</label>
+            <input id="ei-query-port" bind:value={editForm.queryPort} type="number" class="input w-full text-xs mt-1" />
+          </div>
+        </div>
+        <div class="space-y-1.5 text-xs text-deep-300">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" bind:checked={editForm.multithreading} class="accent-pal-500" /> Multithreading launch flags
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" bind:checked={editForm.community} class="accent-pal-500" /> Community server listing
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" bind:checked={editForm.enableUe4ss} class="accent-pal-500" /> Enable UE4SS
+          </label>
+          {#if editForm.enableUe4ss}
+            <div class="flex flex-wrap items-center gap-2 pl-6">
+              <label class="flex items-center gap-2">
+                <span class="text-[10px] uppercase tracking-wider text-deep-400">UE4SS version</span>
+                <input bind:value={editForm.ue4ssVersion} placeholder="4.0.0" class="input w-24 text-xs py-1 font-mono" aria-label="UE4SS version" />
+              </label>
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" bind:checked={editForm.ue4ssForceUpdate} class="accent-pal-500" />
+                <span class="text-[11px]">Force re-download on next start</span>
+              </label>
+            </div>
+            <p class="text-[10px] text-deep-500 pl-6">Version changes reinstall on the next start (the old files are backed up inside the server files). Native mods like PalZones need UE4SS v4.0.0 or newer.</p>
+          {/if}
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" bind:checked={editForm.autostart} class="accent-pal-500" /> Start when the panel starts
+          </label>
+        </div>
+        {#if editForm.community}
+          <div class="p-2 border text-[11px] leading-relaxed {exposure ? 'border-amber-600/50 bg-amber-900/20 text-amber-200' : 'border-deep-600/40 bg-deep-900/40 text-deep-300'}">
+            <p class="flex items-start gap-2">
+              <Globe size={12} class="shrink-0 mt-0.5 {exposure ? 'text-amber-300' : 'text-pal-300'}" />
+              <span>Registers the server on Palworld's in-game community list. The game and query ports must be reachable from the internet (forward both, UDP). Takes effect the next time the server starts.</span>
+            </p>
+            {#if exposure}
+              <p class="mt-1">{exposure} Leave <strong>Bind IP</strong> empty to publish on every interface.</p>
+            {/if}
+          </div>
         {/if}
-        <label class="flex items-center gap-2 cursor-pointer">
-          <input type="checkbox" bind:checked={editForm.autostart} class="accent-pal-500" /> Start when the panel starts
-        </label>
-      </div>
-      {#if editForm.community}
-        <div class="p-2 border text-[11px] leading-relaxed {exposure ? 'border-amber-600/50 bg-amber-900/20 text-amber-200' : 'border-deep-600/40 bg-deep-900/40 text-deep-300'}">
-          <p class="flex items-start gap-2">
-            <Globe size={12} class="shrink-0 mt-0.5 {exposure ? 'text-amber-300' : 'text-pal-300'}" />
-            <span>Registers the server on Palworld's in-game community list. The game and query ports must be reachable from the internet (forward both, UDP). Takes effect the next time the server starts.</span>
-          </p>
-          {#if exposure}
-            <p class="mt-1">{exposure} Leave <strong>Bind IP</strong> empty to publish on every interface.</p>
+        {#if !caps.configure}
+          <p class="text-[10px] text-deep-400">You can view these settings but not change them on this instance.</p>
+        {/if}
+      </fieldset>
+      {#if caps.resources}
+        <div>
+          <label for="ei-image" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default)</label>
+          <input id="ei-image" bind:value={editForm.image} class="input w-full text-xs mt-1" />
+          <label for="ei-bind-ip" class="block mt-3"><span class="text-[10px] uppercase tracking-wider text-deep-400">Bind IP (blank = all interfaces)</span>
+            <input id="ei-bind-ip" bind:value={editForm.bindIp} placeholder="100.64.0.5 / 127.0.0.1" class="input w-full text-xs mt-1" />
+            <span class="block text-[10px] text-deep-500 mt-1">Requires the instance to be stopped to apply.</span>
+          </label>
+        </div>
+        <div>
+          <label for="ei-mounts" class="text-[10px] uppercase tracking-wider text-deep-400">Extra bind mounts (one host:container[:opts] per line)</label>
+          <textarea id="ei-mounts" bind:value={editForm.mounts} rows="2" class="input w-full text-xs mt-1 font-mono"></textarea>
+          {#if parseMounts(editForm.mounts).length > 0}
+            <p class="text-[10px] text-amber-400 mt-1 flex items-start gap-1">
+              <ShieldAlert size={10} class="shrink-0 mt-0.5" />
+              Extra mounts need DOCKER_ALLOW_HOST_MOUNTS on the host.
+            </p>
           {/if}
         </div>
-      {/if}
-      <div>
-        <label for="ei-image" class="text-[10px] uppercase tracking-wider text-deep-400">Image (blank = panel default)</label>
-        <input id="ei-image" bind:value={editForm.image} class="input w-full text-xs mt-1" />
-        <label for="ei-bind-ip" class="block mt-3"><span class="text-[10px] uppercase tracking-wider text-deep-400">Bind IP (blank = all interfaces)</span>
-          <input id="ei-bind-ip" bind:value={editForm.bindIp} placeholder="100.64.0.5 / 127.0.0.1" class="input w-full text-xs mt-1" />
-          <span class="block text-[10px] text-deep-500 mt-1">Requires the instance to be stopped to apply.</span>
-        </label>
-      </div>
-      <div>
-        <label for="ei-mounts" class="text-[10px] uppercase tracking-wider text-deep-400">Extra bind mounts (one host:container[:opts] per line)</label>
-        <textarea id="ei-mounts" bind:value={editForm.mounts} rows="2" class="input w-full text-xs mt-1 font-mono"></textarea>
-        {#if parseMounts(editForm.mounts).length > 0}
-          <p class="text-[10px] text-amber-400 mt-1 flex items-start gap-1">
-            <ShieldAlert size={10} class="shrink-0 mt-0.5" />
-            Extra mounts need DOCKER_ALLOW_HOST_MOUNTS on the host.
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="ei-memory" class="text-[10px] uppercase tracking-wider text-deep-400">Memory limit (MB, blank = ∞)</label>
+            <input id="ei-memory" bind:value={editForm.memory} type="number" class="input w-full text-xs mt-1" />
+          </div>
+          <div>
+            <label for="ei-cpus" class="text-[10px] uppercase tracking-wider text-deep-400">CPU limit (blank = ∞)</label>
+            <input id="ei-cpus" bind:value={editForm.cpus} type="number" step="0.5" class="input w-full text-xs mt-1" />
+          </div>
+        </div>
+      {:else}
+        <div class="p-2 border border-deep-600/40 bg-deep-900/40 text-[11px] text-deep-300">
+          <p class="flex items-start gap-2">
+            <ShieldAlert size={12} class="shrink-0 mt-0.5 text-pal-300" />
+            <span>CPU, memory and Docker settings are managed by the panel owner.</span>
           </p>
-        {/if}
-      </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <label for="ei-memory" class="text-[10px] uppercase tracking-wider text-deep-400">Memory limit (MB, blank = ∞)</label>
-          <input id="ei-memory" bind:value={editForm.memory} type="number" class="input w-full text-xs mt-1" />
+          <p class="mt-1 font-mono text-deep-200">
+            Memory: {instance.resources.memory_mb ? `${instance.resources.memory_mb} MB` : 'unlimited'} ·
+            CPUs: {instance.resources.cpus ?? 'unlimited'}
+          </p>
         </div>
-        <div>
-          <label for="ei-cpus" class="text-[10px] uppercase tracking-wider text-deep-400">CPU limit (blank = ∞)</label>
-          <input id="ei-cpus" bind:value={editForm.cpus} type="number" step="0.5" class="input w-full text-xs mt-1" />
-        </div>
-      </div>
+      {/if}
 
-      <div>
-        <p class="text-[10px] uppercase tracking-wider text-deep-400 mb-1">Shared access</p>
-          <div class="space-y-1 mb-2">
-            {#each editForm.access as entry (entry.user)}
-              <div class="flex items-center justify-between gap-2 p-1.5 pal-slot text-xs min-w-0">
-                <span class="font-medium text-strong truncate" title={entry.user}>{entry.user}</span>
-                <span class="flex flex-wrap gap-1 justify-end shrink-0">
-                  {#each entry.roles as role (role)}
-                    <button onclick={() => ontogglerole(entry, role)}
-                            class="px-1.5 py-0.5 border text-[10px] uppercase {roles.some((r) => r.name === role) ? 'border-pal-400/60 text-pal-300' : 'border-deep-600/40 text-deep-400 opacity-60'}"
-                            title="Toggle role">
-                      {role}
+      {#if caps.share}
+        <div>
+          <p class="text-[10px] uppercase tracking-wider text-deep-400 mb-1">Shared access</p>
+            <div class="space-y-1 mb-2">
+              {#each editForm.access as entry (entry.user)}
+                <div class="flex items-center justify-between gap-2 p-1.5 pal-slot text-xs min-w-0">
+                  <span class="font-medium text-strong truncate" title={entry.user}>{entry.user}</span>
+                  <span class="flex flex-wrap gap-1 justify-end shrink-0">
+                    {#each entry.roles as role (role)}
+                      <button onclick={() => ontogglerole(entry, role)}
+                              class="px-1.5 py-0.5 border text-[10px] uppercase {roles.some((r) => r.name === role) ? 'border-pal-400/60 text-pal-300' : 'border-deep-600/40 text-deep-400 opacity-60'}"
+                              title="Toggle role">
+                        {role}
+                      </button>
+                    {/each}
+                    <button class="btn-ghost p-0.5 text-red-300" title="Remove access" onclick={() => (editForm.access = editForm.access.filter((a) => a.user !== entry.user))}>
+                      <X size={11} />
                     </button>
+                  </span>
+                </div>
+              {/each}
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 items-center">
+              {#if users.length > 0}
+                <select bind:value={accessUser} class="input text-xs py-1.5 min-w-0" aria-label="User to grant access">
+                  <option value="" disabled>Choose a user…</option>
+                  {#each users as u (u)}
+                    <option value={u}>{u}</option>
                   {/each}
-                  <button class="btn-ghost p-0.5 text-red-300" title="Remove access" onclick={() => (editForm.access = editForm.access.filter((a) => a.user !== entry.user))}>
-                    <X size={11} />
-                  </button>
-                </span>
-              </div>
-            {/each}
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 items-center">
-            {#if users.length > 0}
-              <select bind:value={accessUser} class="input text-xs py-1.5 min-w-0" aria-label="User to grant access">
-                <option value="" disabled>Choose a user…</option>
-                {#each users as u (u)}
-                  <option value={u}>{u}</option>
-                {/each}
-              </select>
-            {:else}
-              <input bind:value={accessUser} class="input text-xs py-1.5 min-w-0" placeholder="username" />
-            {/if}
-            <button onclick={onaddaccess} disabled={!accessUser}
-                    class="btn-ghost text-xs px-3 py-1.5 text-teal-300 flex items-center justify-center gap-1.5 disabled:opacity-40">
-              <Plus size={12} /> Grant
-            </button>
-          </div>
-          <div class="flex flex-wrap gap-1 mt-2">
-            {#each roles as role (role.name as string)}
-              <button onclick={() => { const next = new Set(accessRoles); if (next.has(role.name as string)) next.delete(role.name as string); else next.add(role.name as string); accessRoles = next; }}
-                      class="px-1.5 py-1 border text-[10px] uppercase {accessRoles.has(role.name as string) ? 'border-pal-400/60 text-pal-300 bg-pal-500/10' : 'border-deep-600/40 text-deep-400'}">
-                {role.name as string}
+                </select>
+              {:else}
+                <input bind:value={accessUser} class="input text-xs py-1.5 min-w-0" placeholder="username" />
+              {/if}
+              <button onclick={onaddaccess} disabled={!accessUser}
+                      class="btn-ghost text-xs px-3 py-1.5 text-teal-300 flex items-center justify-center gap-1.5 disabled:opacity-40">
+                <Plus size={12} /> Grant
               </button>
-            {/each}
+            </div>
+            <div class="flex flex-wrap gap-1 mt-2">
+              {#each roles as role (role.name as string)}
+                <button onclick={() => { const next = new Set(accessRoles); if (next.has(role.name as string)) next.delete(role.name as string); else next.add(role.name as string); accessRoles = next; }}
+                        class="px-1.5 py-1 border text-[10px] uppercase {accessRoles.has(role.name as string) ? 'border-pal-400/60 text-pal-300 bg-pal-500/10' : 'border-deep-600/40 text-deep-400'}">
+                  {role.name as string}
+                </button>
+              {/each}
+            </div>
+            <p class="text-[10px] text-deep-400 mt-1">You cannot grant a capability you do not hold on this instance yourself.</p>
           </div>
-          <p class="text-[10px] text-deep-400 mt-1">You cannot grant a capability you do not hold on this instance yourself.</p>
-        </div>
+      {/if}
       </div>
     <div class="modal-footer">
       <button onclick={onclose} class="btn-ghost text-xs px-3 py-1.5">Cancel</button>

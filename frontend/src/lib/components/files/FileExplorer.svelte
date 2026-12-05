@@ -444,7 +444,7 @@
     ondragleave={onDragLeave}
     ondrop={onDrop}
   >
-    <div class={dragOver ? 'border-2 border-dashed border-pal-400/60 -m-1 p-1' : ''}>
+    <div class={'overflow-x-auto ' + (dragOver ? 'border-2 border-dashed border-pal-400/60 -m-1 p-1' : '')}>
       <table class="w-full text-xs">
         <thead>
           <tr class="text-left text-deep-400 uppercase tracking-wider text-[10px]">
