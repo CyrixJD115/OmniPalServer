@@ -386,6 +386,13 @@
       "get": {
         "summary": "PalWorldSettings.ini: typed entries, warnings, managed keys",
         "x-permission": "PROPERTIES_VIEW"
+      },
+      "put": {
+        "summary": "Set several settings at once (typed, all or nothing)",
+        "x-permission": "PROPERTIES_EDIT",
+        "x-body": [
+          "values"
+        ]
       }
     },
     "/worldsettings/raw": {

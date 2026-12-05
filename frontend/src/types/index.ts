@@ -193,12 +193,34 @@ export interface BanEntry {
 
 export type WorldSettingKind = 'bool' | 'int' | 'float' | 'str' | 'enum' | 'list';
 
+export type WorldSettingGroup =
+  | 'server' | 'access' | 'world' | 'rates' | 'players'
+  | 'bases' | 'pvp' | 'performance' | 'network' | 'advanced';
+
 export interface WorldSettingEntry {
   key: string;
   kind: WorldSettingKind;
-  group: 'server' | 'access' | 'world' | 'rates' | 'players' | 'pvp' | 'network';
+  group: WorldSettingGroup;
+  /** Friendly name ("Pals working per base"). */
+  label: string;
   description: string;
+  /** The game's default as display text. */
   default: string;
+  /** The game's default, typed like `value` (null for unknown keys). */
+  default_value: unknown;
+  /** The saved value differs from the game's default. */
+  modified: boolean;
+  /** Unit suffix: ×, h, min, s, cm, days, /min. */
+  unit: string;
+  /** Raising it costs server performance (official docs). */
+  perf: boolean;
+  /** Rendered as a password field. */
+  secret: boolean;
+  /** Not in the schema; preserved from the file, editable as raw text only. */
+  unknown: boolean;
+  /** Offer "reset to default" (false for managed and per-instance keys). */
+  resettable: boolean;
+  choice_labels: string[] | null;
   /** Raw value as written in the file ("" → the default applies). */
   raw: string;
   value: unknown;

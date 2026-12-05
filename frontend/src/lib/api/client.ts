@@ -253,6 +253,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ value }),
     }),
+  saveWorldSettings: (values: Record<string, unknown>) =>
+    request<{ success: boolean; message: string; restart_required?: boolean }>('/worldsettings', {
+      method: 'PUT',
+      body: JSON.stringify({ values }),
+    }),
   getWorldSettingsRaw: () => fetch(`${API_BASE}/worldsettings/raw`, { headers: rawHeaders() }).then(r => r.text()),
   saveWorldSettingsRaw: (text: string) =>
     request<{ success: boolean; message: string; restart_required?: boolean; warnings?: string[] }>('/worldsettings/raw', {

@@ -9,11 +9,10 @@
 //!
 //! The game parses the whole line or nothing: one malformed value silently
 //! reverts every setting to defaults, so this module validates every write
-//! against the schema and re-renders the whole tuple. Key order, defaults,
-//! and the float formatting (six decimals) follow the canonical template of
-//! [psp-palworld-server](https://github.com/oMaN-Rod/psp-palworld-server),
-//! the game image this panel runs — the file it generates and the file the
-//! panel generates are interchangeable.
+//! (typed edits and raw saves alike) against the schema and re-renders the
+//! whole tuple. Keys, order and defaults follow the game's own
+//! `DefaultPalWorldSettings.ini`; floats keep its six-decimal form. See
+//! [`Def`] for the sources each value was checked against.
 //!
 //! Panel-managed keys (`RESTAPIEnabled`, `bUseAuth`) are re-pinned at every
 //! container start because the panel's player/backup/shutdown integrations
@@ -31,6 +30,14 @@ pub const TUPLE_KEY: &str = "OptionSettings";
 /// every start and shown as "managed" in the UI.
 pub const MANAGED_KEYS: &[&str] = &["RESTAPIEnabled", "bUseAuth"];
 
+/// Overwritten from the instance's own config at every start, so editing
+/// them here would be undone: shown locked.
+const INSTANCE_SET_KEYS: &[&str] = &["PublicPort"];
+
+/// Per-instance identity: editable, but "reset to the game's default"
+/// would be meaningless (ServerName) or break the panel (AdminPassword).
+const NO_RESET_KEYS: &[&str] = &["ServerName", "AdminPassword"];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ValueKind {
@@ -42,36 +49,73 @@ pub enum ValueKind {
     List,
 }
 
+/// UI grouping, roughly following the sections of the official
+/// configuration page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
+    /// Name, player cap, listing, chat.
     Server,
+    /// Passwords, authentication, ban list.
     Access,
+    /// Time, events, spawns, world rules.
     World,
+    /// Gameplay multipliers.
     Rates,
+    /// Survival, death, travel, stats, voice.
     Players,
+    /// Base camps, building, guilds.
+    Bases,
     Pvp,
+    /// Settings the official docs flag as costing server performance.
+    Performance,
+    /// REST API, RCON, logs, backups.
     Network,
+    /// Engine knobs and legacy fields most servers never touch.
+    Advanced,
 }
 
+/// One `OptionSettings` key.
+///
+/// Sources, checked 2026-12-05: the game's own `DefaultPalWorldSettings.ini`
+/// (v1.0.2.100933, 119 keys) for every key and default; the official
+/// configuration page (docs.palworldgame.com, v1.0.4) for meanings and the
+/// only documented hard limits (BaseCampWorkerMaxNum ≤ 50,
+/// BaseCampMaxNumInGuild ≤ 10, ServerReplicatePawnCullDistance
+/// 5000–15000, FishingDifficultyRate 0.1–1.0) and the two keys added after
+/// v1.0.2 (bAllowEnemyCampSpawnNearBaseCamp, FishingDifficultyRate).
+/// Anything else gets only a sanity floor (no negative multipliers, valid
+/// ports): the game accepts multipliers far outside the in-game sliders,
+/// and inventing ceilings is how this list once capped workers at 20.
 #[derive(Clone, Copy, Debug)]
 pub struct Def {
     pub key: &'static str,
     pub kind: ValueKind,
-    /// The raw ini value psp-palworld-server writes by default.
+    /// The raw ini value the game ships in DefaultPalWorldSettings.ini.
     pub default: &'static str,
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub choices: &'static [&'static str],
+    /// Friendly names for `choices`, same order.
+    pub choice_labels: &'static [&'static str],
     pub group: Group,
+    /// Friendly name for the UI.
+    pub label: &'static str,
     pub description: &'static str,
+    /// Unit suffix for the UI ("×", "h", "min", "s", "cm", "days").
+    pub unit: &'static str,
+    /// The official docs say raising this costs server performance.
+    pub perf: bool,
+    /// Rendered as a password field.
+    pub secret: bool,
 }
 
-const fn d(
+const fn s(
     key: &'static str,
     kind: ValueKind,
     default: &'static str,
     group: Group,
+    label: &'static str,
     description: &'static str,
 ) -> Def {
     Def {
@@ -81,910 +125,302 @@ const fn d(
         min: None,
         max: None,
         choices: &[],
+        choice_labels: &[],
         group,
+        label,
         description,
+        unit: "",
+        perf: false,
+        secret: false,
     }
 }
 
-const fn r(
-    key: &'static str,
-    kind: ValueKind,
-    default: &'static str,
-    min: f64,
-    max: f64,
-    group: Group,
-    description: &'static str,
-) -> Def {
-    Def {
-        key,
-        kind,
-        default,
-        min: Some(min),
-        max: Some(max),
-        choices: &[],
-        group,
-        description,
-    }
-}
-
-const fn c(
+/// A boolean setting.
+const fn b(
     key: &'static str,
     default: &'static str,
-    choices: &'static [&'static str],
     group: Group,
+    label: &'static str,
     description: &'static str,
 ) -> Def {
-    Def {
-        key,
-        kind: ValueKind::Enum,
-        default,
-        min: None,
-        max: None,
-        choices,
-        group,
-        description,
+    s(key, ValueKind::Bool, default, group, label, description)
+}
+
+/// A gameplay multiplier: float, never negative, default 1.
+const fn x(key: &'static str, group: Group, label: &'static str, description: &'static str) -> Def {
+    s(key, ValueKind::Float, "1.000000", group, label, description)
+        .min(0.0)
+        .unit("×")
+}
+
+impl Def {
+    const fn min(mut self, min: f64) -> Self {
+        self.min = Some(min);
+        self
+    }
+    const fn range(mut self, min: f64, max: f64) -> Self {
+        self.min = Some(min);
+        self.max = Some(max);
+        self
+    }
+    const fn unit(mut self, unit: &'static str) -> Self {
+        self.unit = unit;
+        self
+    }
+    const fn perf(mut self) -> Self {
+        self.perf = true;
+        self
+    }
+    const fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+    const fn choices(
+        mut self,
+        choices: &'static [&'static str],
+        labels: &'static [&'static str],
+    ) -> Self {
+        self.choices = choices;
+        self.choice_labels = labels;
+        self
     }
 }
 
-/// The canonical setting list, in psp-palworld-server's template order.
+use Group as G;
+use ValueKind as K;
+
+pub const PLATFORMS: &[&str] = &["Steam", "Xbox", "PS5", "Mac"];
+
+
+/// The canonical setting list, in the game's DefaultPalWorldSettings.ini
+/// order (keys added since v1.0.2 sit next to their relatives).
 pub static DEFS: &[Def] = &[
-    d(
-        "Difficulty",
-        ValueKind::Enum,
-        "None",
-        Group::World,
-        "Game difficulty (None keeps per-world defaults).",
-    ),
-    c(
-        "RandomizerType",
-        "None",
-        &["None", "Region", "All"],
-        Group::World,
-        "Randomizes world layout: regions or the whole map.",
-    ),
-    d(
-        "RandomizerSeed",
-        ValueKind::Str,
-        "\"\"",
-        Group::World,
-        "Seed for the randomizer (empty = automatic).",
-    ),
-    d(
-        "bIsRandomizerPalLevelRandom",
-        ValueKind::Bool,
-        "False",
-        Group::World,
-        "Randomize wild Pal levels.",
-    ),
-    r(
-        "DayTimeSpeedRate",
-        ValueKind::Float,
-        "1.000000",
-        0.1,
-        5.0,
-        Group::Rates,
-        "Daytime speed multiplier.",
-    ),
-    r(
-        "NightTimeSpeedRate",
-        ValueKind::Float,
-        "1.000000",
-        0.1,
-        5.0,
-        Group::Rates,
-        "Night time speed multiplier.",
-    ),
-    r(
-        "ExpRate",
-        ValueKind::Float,
-        "1.000000",
-        0.1,
-        20.0,
-        Group::Rates,
-        "Experience gain multiplier.",
-    ),
-    r(
-        "PalCaptureRate",
-        ValueKind::Float,
-        "1.000000",
-        0.5,
-        3.0,
-        Group::Rates,
-        "Pal capture success multiplier.",
-    ),
-    r(
-        "PalSpawnNumRate",
-        ValueKind::Float,
-        "1.000000",
-        0.5,
-        3.0,
-        Group::Rates,
-        "Wild Pal spawn density multiplier.",
-    ),
-    r(
-        "PalDamageRateAttack",
-        ValueKind::Float,
-        "1.000000",
-        0.1,
-        5.0,
-        Group::Rates,
-        "Damage dealt by Pals.",
-    ),
-    r(
-        "PalDamageRateDefense",
-        ValueKind::Float,
-        "1.000000",
-        0.1,
-        5.0,
-        Group::Rates,
-        "Damage taken by Pals.",
-    ),
-    r(
-        "PlayerDamageRateAttack",
-        ValueKind::Float,
-        "1.000000",
-        0.1,
-        5.0,
-        Group::Rates,
-        "Damage dealt by players.",
-    ),
-    r(
-        "PlayerDamageRateDefense",
-        ValueKind::Float,
-        "1.000000",
-        0.1,
-        5.0,
-        Group::Rates,
-        "Damage taken by players.",
-    ),
-    r(
-        "PlayerStomachDecreaceRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "How fast player hunger drains (spelling is the game's).",
-    ),
-    r(
-        "PlayerStaminaDecreaceRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "How fast player stamina drains.",
-    ),
-    r(
-        "PlayerAutoHPRegeneRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "Player passive HP regeneration.",
-    ),
-    r(
-        "PlayerAutoHpRegeneRateInSleep",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "Player HP regeneration while sleeping.",
-    ),
-    r(
-        "PalStomachDecreaceRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "How fast Pal hunger drains.",
-    ),
-    r(
-        "PalStaminaDecreaceRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "How fast Pal stamina drains.",
-    ),
-    r(
-        "PalAutoHPRegeneRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "Pal passive HP regeneration.",
-    ),
-    r(
-        "PalAutoHpRegeneRateInSleep",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "Pal HP regeneration while sleeping.",
-    ),
-    r(
-        "BuildObjectHpRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "Structure health multiplier.",
-    ),
-    r(
-        "BuildObjectDamageRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "Damage structures take.",
-    ),
-    r(
-        "BuildObjectDeteriorationDamageRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "Structure decay rate.",
-    ),
-    r(
-        "CollectionDropRate",
-        ValueKind::Float,
-        "1.000000",
-        0.5,
-        3.0,
-        Group::Rates,
-        "Resource gathering yield.",
-    ),
-    r(
-        "CollectionObjectHpRate",
-        ValueKind::Float,
-        "1.000000",
-        0.5,
-        3.0,
-        Group::Rates,
-        "Gatherable object health.",
-    ),
-    r(
-        "CollectionObjectRespawnSpeedRate",
-        ValueKind::Float,
-        "1.000000",
-        0.5,
-        3.0,
-        Group::Rates,
-        "How fast gatherables respawn.",
-    ),
-    r(
-        "EnemyDropItemRate",
-        ValueKind::Float,
-        "1.000000",
-        0.5,
-        3.0,
-        Group::Rates,
-        "Enemy loot drop multiplier.",
-    ),
-    c(
-        "DeathPenalty",
-        "All",
-        &["None", "Item", "ItemAndEquipment", "All"],
-        Group::World,
-        "What a player loses on death.",
-    ),
-    d(
-        "bEnablePlayerToPlayerDamage",
-        ValueKind::Bool,
-        "False",
-        Group::Pvp,
-        "Allow direct player damage (PvP basics).",
-    ),
-    d(
-        "bEnableFriendlyFire",
-        ValueKind::Bool,
-        "False",
-        Group::Pvp,
-        "Damage between guild members.",
-    ),
-    d(
-        "bEnableInvaderEnemy",
-        ValueKind::Bool,
-        "True",
-        Group::World,
-        "Raid events attack bases.",
-    ),
-    d(
-        "bActiveUNKO",
-        ValueKind::Bool,
-        "False",
-        Group::World,
-        "Enable the joke dung-drop item.",
-    ),
-    d(
-        "bEnableAimAssistPad",
-        ValueKind::Bool,
-        "True",
-        Group::Players,
-        "Aim assist for controllers.",
-    ),
-    d(
-        "bEnableAimAssistKeyboard",
-        ValueKind::Bool,
-        "False",
-        Group::Players,
-        "Aim assist for keyboard and mouse.",
-    ),
-    r(
-        "DropItemMaxNum",
-        ValueKind::Int,
-        "3000",
-        0.0,
-        5000.0,
-        Group::World,
-        "Maximum dropped items in the world.",
-    ),
-    r(
-        "DropItemMaxNum_UNKO",
-        ValueKind::Int,
-        "100",
-        0.0,
-        5000.0,
-        Group::World,
-        "Maximum dropped dung items.",
-    ),
-    r(
-        "BaseCampMaxNum",
-        ValueKind::Int,
-        "128",
-        1.0,
-        4096.0,
-        Group::Players,
-        "Total base camps per world.",
-    ),
-    r(
-        "BaseCampWorkerMaxNum",
-        ValueKind::Int,
-        "15",
-        1.0,
-        20.0,
-        Group::Players,
-        "Pals working per base camp (the game caps this at 20).",
-    ),
-    r(
-        "DropItemAliveMaxHours",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        240.0,
-        Group::World,
-        "Hours before dropped items despawn.",
-    ),
-    d(
-        "bAutoResetGuildNoOnlinePlayers",
-        ValueKind::Bool,
-        "False",
-        Group::Players,
-        "Disband guilds whose members are all offline past the limit.",
-    ),
-    r(
-        "AutoResetGuildTimeNoOnlinePlayers",
-        ValueKind::Float,
-        "72.000000",
-        0.0,
-        240.0,
-        Group::Players,
-        "Hours offline before an idle guild resets.",
-    ),
-    r(
-        "GuildPlayerMaxNum",
-        ValueKind::Int,
-        "20",
-        1.0,
-        100.0,
-        Group::Players,
-        "Players per guild.",
-    ),
-    r(
-        "BaseCampMaxNumInGuild",
-        ValueKind::Int,
-        "4",
-        1.0,
-        16.0,
-        Group::Players,
-        "Base camps per guild.",
-    ),
-    r(
-        "PalEggDefaultHatchingTime",
-        ValueKind::Float,
-        "72.000000",
-        0.0,
-        240.0,
-        Group::Rates,
-        "Hours for an egg to hatch.",
-    ),
-    r(
-        "WorkSpeedRate",
-        ValueKind::Float,
-        "1.000000",
-        0.1,
-        5.0,
-        Group::Rates,
-        "Pal work speed multiplier.",
-    ),
-    r(
-        "AutoSaveSpan",
-        ValueKind::Float,
-        "30.000000",
-        30.0,
-        120.0,
-        Group::World,
-        "Seconds between automatic saves.",
-    ),
-    d(
-        "bIsMultiplay",
-        ValueKind::Bool,
-        "False",
-        Group::World,
-        "Allow multiple players per world instance.",
-    ),
-    d(
-        "bIsPvP",
-        ValueKind::Bool,
-        "False",
-        Group::Pvp,
-        "Enable PvP mode.",
-    ),
-    d(
-        "bHardcore",
-        ValueKind::Bool,
-        "False",
-        Group::World,
-        "Hardcore: dead characters are gone.",
-    ),
-    d(
-        "bCharacterRecreateInHardcore",
-        ValueKind::Bool,
-        "False",
-        Group::World,
-        "Allow recreating a character after a hardcore death.",
-    ),
-    d(
-        "bPalLost",
-        ValueKind::Bool,
-        "False",
-        Group::World,
-        "Pals are lost on death.",
-    ),
-    d(
-        "bCanPickupOtherGuildDeathPenaltyDrop",
-        ValueKind::Bool,
-        "False",
-        Group::Pvp,
-        "Other guilds may loot your death drops.",
-    ),
-    d(
-        "bEnableNonLoginPenalty",
-        ValueKind::Bool,
-        "True",
-        Group::Players,
-        "Penalty applied to players who do not log in.",
-    ),
-    d(
-        "bEnableFastTravel",
-        ValueKind::Bool,
-        "True",
-        Group::Players,
-        "Fast travel waypoints work.",
-    ),
-    d(
-        "bIsStartLocationSelectByMap",
-        ValueKind::Bool,
-        "True",
-        Group::Players,
-        "New players choose the start location on the map.",
-    ),
-    d(
-        "bExistPlayerAfterLogout",
-        ValueKind::Bool,
-        "False",
-        Group::Players,
-        "Keep player characters in the world after logout.",
-    ),
-    d(
-        "bEnableDefenseOtherGuildPlayer",
-        ValueKind::Bool,
-        "False",
-        Group::Pvp,
-        "Defend against players of other guilds.",
-    ),
-    d(
-        "bInvisibleOtherGuildBaseCampAreaFX",
-        ValueKind::Bool,
-        "False",
-        Group::Pvp,
-        "Hide other guilds' base camp area effects.",
-    ),
-    d(
-        "bBuildAreaLimit",
-        ValueKind::Bool,
-        "False",
-        Group::Players,
-        "Restrict building around other guilds' camps.",
-    ),
-    r(
-        "ItemWeightRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "Item weight multiplier.",
-    ),
-    r(
-        "CoopPlayerMaxNum",
-        ValueKind::Int,
-        "4",
-        1.0,
-        4.0,
-        Group::Players,
-        "Co-op players per guild instance.",
-    ),
-    r(
-        "ServerPlayerMaxNum",
-        ValueKind::Int,
-        "32",
-        1.0,
-        128.0,
-        Group::Server,
-        "Maximum players on the server.",
-    ),
-    d(
-        "ServerName",
-        ValueKind::Str,
-        "\"Default Palworld Server\"",
-        Group::Server,
-        "Server name shown in the browser and the in-game list.",
-    ),
-    d(
-        "ServerDescription",
-        ValueKind::Str,
-        "\"\"",
-        Group::Server,
-        "Server description.",
-    ),
-    d(
-        "AdminPassword",
-        ValueKind::Str,
-        "\"\"",
-        Group::Access,
-        "Admin and REST API password (the panel generates one).",
-    ),
-    d(
-        "ServerPassword",
-        ValueKind::Str,
-        "\"\"",
-        Group::Access,
-        "Join password (empty = public).",
-    ),
-    r(
-        "PublicPort",
-        ValueKind::Int,
-        "8211",
-        1.0,
-        65535.0,
-        Group::Server,
-        "Port advertised to the community list. Managed by the panel: the instance's game port, or its public_port launch flag.",
-    ),
-    d(
-        "PublicIP",
-        ValueKind::Str,
-        "\"\"",
-        Group::Server,
-        "IP advertised to the community list (empty = the game detects it). Pinned when the instance sets a public_ip launch flag.",
-    ),
-    d(
-        "Region",
-        ValueKind::Str,
-        "\"\"",
-        Group::Server,
-        "Server region tag.",
-    ),
-    d(
-        "bUseAuth",
-        ValueKind::Bool,
-        "True",
-        Group::Access,
-        "Require authentication on admin features and the REST API (managed by the panel).",
-    ),
-    d(
-        "BanListURL",
-        ValueKind::Str,
-        "\"https://api.palworldgame.com/api/banlist.txt\"",
-        Group::Access,
-        "Upstream ban list applied at startup.",
-    ),
-    d(
-        "RESTAPIEnabled",
-        ValueKind::Bool,
-        "True",
-        Group::Network,
-        "Game REST API (players, metrics, save, shutdown) — the panel requires this.",
-    ),
-    r(
-        "RESTAPIPort",
-        ValueKind::Int,
-        "8212",
-        1.0,
-        65535.0,
-        Group::Network,
-        "Game REST API TCP port (internal only — never port-forward).",
-    ),
-    d(
-        "bShowPlayerList",
-        ValueKind::Bool,
-        "True",
-        Group::Server,
-        "Show the player list in-game.",
-    ),
-    r(
-        "ChatPostLimitPerMinute",
-        ValueKind::Int,
-        "10",
-        1.0,
-        100.0,
-        Group::Players,
-        "Chat messages per minute per player.",
-    ),
-    d(
-        "CrossplayPlatforms",
-        ValueKind::List,
-        "(Steam,Xbox,PS5,Mac)",
-        Group::Server,
-        "Platforms allowed to join (parenthesised list).",
-    ),
-    d(
-        "bIsUseBackupSaveData",
-        ValueKind::Bool,
-        "True",
-        Group::Network,
-        "Keep the game's own rolling save backups.",
-    ),
-    r(
-        "SupplyDropSpan",
-        ValueKind::Int,
-        "180",
-        30.0,
-        3600.0,
-        Group::World,
-        "Seconds between supply drops.",
-    ),
-    d(
-        "EnablePredatorBossPal",
-        ValueKind::Bool,
-        "True",
-        Group::World,
-        "Predator boss Pals appear.",
-    ),
-    r(
-        "MaxBuildingLimitNum",
-        ValueKind::Int,
-        "0",
-        0.0,
-        100000.0,
-        Group::Players,
-        "Maximum buildable structures per player (0 = unlimited).",
-    ),
-    r(
-        "ServerReplicatePawnCullDistance",
-        ValueKind::Float,
-        "15000.000000",
-        1000.0,
-        100000.0,
-        Group::Network,
-        "Cull distance for replicated Pawns.",
-    ),
-    r(
-        "ServerReplicatePawnCullDistanceInBaseCamp",
-        ValueKind::Float,
-        "5000.000000",
-        1000.0,
-        100000.0,
-        Group::Network,
-        "Cull distance for replicated Pawns inside base camps.",
-    ),
-    d(
-        "bAllowGlobalPalboxExport",
-        ValueKind::Bool,
-        "True",
-        Group::Network,
-        "Allow exporting the Palbox.",
-    ),
-    d(
-        "bAllowGlobalPalboxImport",
-        ValueKind::Bool,
-        "False",
-        Group::Network,
-        "Allow importing into the Palbox.",
-    ),
-    r(
-        "EquipmentDurabilityDamageRate",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "How fast equipment loses durability.",
-    ),
-    r(
-        "ItemContainerForceMarkDirtyInterval",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        60.0,
-        Group::Network,
-        "Seconds between container persistence flushes.",
-    ),
-    r(
-        "ItemCorruptionMultiplier",
-        ValueKind::Float,
-        "1.000000",
-        0.0,
-        5.0,
-        Group::Rates,
-        "Item corruption growth rate.",
-    ),
-    r(
-        "GuildRejoinCooldownMinutes",
-        ValueKind::Int,
-        "60",
-        0.0,
-        10080.0,
-        Group::Pvp,
-        "Minutes before a player may rejoin a guild they left.",
-    ),
-    r(
-        "BlockRespawnTime",
-        ValueKind::Float,
-        "5.000000",
-        0.0,
-        3600.0,
-        Group::Pvp,
-        "Seconds a dead player cannot respawn.",
-    ),
-    r(
-        "RespawnPenaltyDurationThreshold",
-        ValueKind::Float,
-        "1800.000000",
-        0.0,
-        86400.0,
-        Group::Pvp,
-        "Respawn penalty threshold in seconds.",
-    ),
-    r(
-        "RespawnPenaltyTimeScale",
-        ValueKind::Float,
-        "2.000000",
-        1.0,
-        10.0,
-        Group::Pvp,
-        "Respawn penalty time scale.",
-    ),
-    d(
-        "bEnableFastTravelOnlyBaseCamp",
-        ValueKind::Bool,
-        "False",
-        Group::Players,
-        "Fast travel only to base camps.",
-    ),
-    d(
-        "bAdditionalDropItemWhenPlayerKillingInPvPMode",
-        ValueKind::Bool,
-        "False",
-        Group::Pvp,
-        "Drop a bonus item when a player kills a player.",
-    ),
-    d(
-        "AdditionalDropItemWhenPlayerKillingInPvPMode",
-        ValueKind::Str,
-        "\"\"",
-        Group::Pvp,
-        "The bonus PvP kill drop item ID.",
-    ),
-    r(
-        "AdditionalDropItemNumWhenPlayerKillingInPvPMode",
-        ValueKind::Int,
-        "1",
-        1.0,
-        1000.0,
-        Group::Pvp,
-        "How many bonus PvP kill drops.",
-    ),
-    d(
-        "bDisplayPvPItemNumOnWorldMap_BaseCamp",
-        ValueKind::Bool,
-        "False",
-        Group::Pvp,
-        "Show PvP item counts on the world map for base camps.",
-    ),
-    d(
-        "bDisplayPvPItemNumOnWorldMap_Player",
-        ValueKind::Bool,
-        "False",
-        Group::Pvp,
-        "Show PvP item counts on the world map for players.",
-    ),
-    d(
-        "bAllowEnhanceStat_Health",
-        ValueKind::Bool,
-        "True",
-        Group::Rates,
-        "Allow raising max HP with stat points.",
-    ),
-    d(
-        "bAllowEnhanceStat_Attack",
-        ValueKind::Bool,
-        "True",
-        Group::Rates,
-        "Allow raising attack with stat points.",
-    ),
-    d(
-        "bAllowEnhanceStat_Stamina",
-        ValueKind::Bool,
-        "True",
-        Group::Rates,
-        "Allow raising stamina with stat points.",
-    ),
-    d(
-        "bAllowEnhanceStat_Weight",
-        ValueKind::Bool,
-        "True",
-        Group::Rates,
-        "Allow raising carry weight with stat points.",
-    ),
-    d(
-        "bAllowEnhanceStat_WorkSpeed",
-        ValueKind::Bool,
-        "True",
-        Group::Rates,
-        "Allow raising work speed with stat points.",
-    ),
-    d(
-        "bAllowClientMod",
-        ValueKind::Bool,
-        "False",
-        Group::Network,
-        "Allow clients with mods to join.",
-    ),
-    d(
-        "bIsShowJoinLeftMessage",
-        ValueKind::Bool,
-        "True",
-        Group::Players,
-        "Broadcast join/leave messages.",
-    ),
-    d(
-        "RCONEnabled",
-        ValueKind::Bool,
-        "False",
-        Group::Network,
-        "Legacy RCON (optional; the panel uses the REST API instead).",
-    ),
-    r(
-        "RCONPort",
-        ValueKind::Int,
-        "25575",
-        1.0,
-        65535.0,
-        Group::Network,
-        "RCON TCP port.",
-    ),
+    s("Difficulty", K::Enum, "None", G::Advanced, "Difficulty preset (unused)",
+        "Legacy field the game no longer reads. Leave it at None and tune the individual rates instead."),
+    s("RandomizerType", K::Enum, "None", G::World, "Pal spawn randomizer",
+        "Shuffles which Pals spawn where.")
+        .choices(&["None", "Region", "All"], &["Off", "Shuffle per region", "Shuffle the whole map"]),
+    s("RandomizerSeed", K::Str, "\"\"", G::World, "Randomizer seed",
+        "Makes the shuffle repeatable. Leave blank for a random one."),
+    b("bIsRandomizerPalLevelRandom", "False", G::World, "Fully random Pal levels",
+        "With the randomizer on, Pals of any level can appear anywhere instead of levels suited to each area."),
+    s("DayTimeSpeedRate", K::Float, "1.000000", G::World, "Day speed",
+        "How fast daytime passes. 2 makes days go by twice as fast.").min(0.0).unit("×"),
+    s("NightTimeSpeedRate", K::Float, "1.000000", G::World, "Night speed",
+        "How fast night passes. 2 makes nights go by twice as fast.").min(0.0).unit("×"),
+    x("ExpRate", G::Rates, "XP gain", "Experience earned by players and Pals."),
+    x("PalCaptureRate", G::Rates, "Capture chance", "How easily Pals are caught."),
+    x("PalSpawnNumRate", G::Rates, "Wild Pal amount",
+        "How many wild Pals spawn. Higher values cost server performance.").perf(),
+    x("WorkSpeedRate", G::Rates, "Pal work speed", "How fast Pals work at bases."),
+    x("CollectionDropRate", G::Rates, "Gathering yield", "Items from trees, rocks and ore."),
+    x("CollectionObjectHpRate", G::Rates, "Gatherable toughness", "Health of trees, rocks and ore."),
+    x("CollectionObjectRespawnSpeedRate", G::Rates, "Gatherable respawn time",
+        "Time before trees, rocks and ore grow back. Lower means faster."),
+    x("EnemyDropItemRate", G::Rates, "Enemy drops", "Items dropped by defeated enemies and Pals."),
+    x("ItemWeightRate", G::Rates, "Item weight", "How heavy items are."),
+    x("EquipmentDurabilityDamageRate", G::Rates, "Equipment wear", "How fast equipment loses durability."),
+    x("ItemCorruptionMultiplier", G::Rates, "Spoilage speed", "How fast food and other perishables spoil."),
+    x("MonsterFarmActionSpeedRate", G::Rates, "Ranch production",
+        "How fast Pals at the Ranch produce items."),
+    s("FishingDifficultyRate", K::Float, "1.000000", G::Rates, "Fishing difficulty",
+        "Difficulty of the fishing minigame, from 0.1 (easiest) to 1.0.").range(0.1, 1.0),
+    s("PalEggDefaultHatchingTime", K::Float, "1.000000", G::Rates, "Huge Egg hatch time",
+        "Hours to hatch a Huge Egg. Smaller eggs hatch faster.").min(0.0).unit("h"),
+    x("PalDamageRateAttack", G::Rates, "Pal damage dealt", "Damage Pals deal."),
+    x("PalDamageRateDefense", G::Rates, "Pal damage taken", "Damage Pals take. Lower makes Pals tougher."),
+    x("PlayerDamageRateAttack", G::Rates, "Player damage dealt", "Damage players deal."),
+    x("PlayerDamageRateDefense", G::Rates, "Player damage taken",
+        "Damage players take. Lower makes players tougher."),
+    x("BuildObjectHpRate", G::Bases, "Structure health", "Health of player-built structures."),
+    x("BuildObjectDamageRate", G::Bases, "Damage to structures", "Damage structures take."),
+    x("BuildObjectDeteriorationDamageRate", G::Bases, "Structure decay",
+        "How fast structures outside a base decay. 0 stops decay."),
+    x("PlayerStomachDecreaceRate", G::Players, "Player hunger", "How fast players get hungry."),
+    x("PlayerStaminaDecreaceRate", G::Players, "Player stamina drain", "How fast player stamina drains."),
+    x("PlayerAutoHPRegeneRate", G::Players, "Player HP regen", "Players' natural health regeneration."),
+    x("PlayerAutoHpRegeneRateInSleep", G::Players, "Player HP regen in bed",
+        "Players' health regeneration while sleeping."),
+    x("PalStomachDecreaceRate", G::Players, "Pal hunger", "How fast Pals get hungry."),
+    x("PalStaminaDecreaceRate", G::Players, "Pal stamina drain", "How fast Pal stamina drains."),
+    x("PalAutoHPRegeneRate", G::Players, "Pal HP regen", "Pals' natural health regeneration."),
+    x("PalAutoHpRegeneRateInSleep", G::Players, "Pal HP regen in Palbox",
+        "Pals' health regeneration while resting in the Palbox."),
+    s("DeathPenalty", K::Enum, "Item", G::Players, "Death penalty", "What a player drops on death.")
+        .choices(
+            &["None", "Item", "ItemAndEquipment", "All"],
+            &[
+                "Drop nothing",
+                "Drop items (keep equipment)",
+                "Drop items and equipment",
+                "Drop items, equipment and party Pals",
+            ],
+        ),
+    b("bPalLost", "False", G::Players, "Lose Pals on death",
+        "Party Pals are lost for good when their player dies."),
+    b("bHardcore", "False", G::Players, "Hardcore", "Players cannot respawn after dying."),
+    b("bCharacterRecreateInHardcore", "False", G::Players, "New character after hardcore death",
+        "Lets a player who died in hardcore mode make a new character."),
+    b("bCanPickupOtherGuildDeathPenaltyDrop", "False", G::Pvp, "Loot other guilds' death drops",
+        "Players may pick up what members of other guilds dropped on death."),
+    b("bEnableNonLoginPenalty", "True", G::Players, "Offline penalty",
+        "Penalties for players who stay offline a long time (not described in the official docs)."),
+    s("BlockRespawnTime", K::Float, "5.000000", G::Players, "Respawn cooldown",
+        "Seconds before a dead player can respawn.").min(0.0).unit("s"),
+    s("RespawnPenaltyDurationThreshold", K::Float, "0.000000", G::Players, "Quick-death window",
+        "Dying again within this many seconds of respawning multiplies the respawn cooldown. 0 turns it off.")
+        .min(0.0).unit("s"),
+    s("RespawnPenaltyTimeScale", K::Float, "2.000000", G::Players, "Quick-death cooldown multiplier",
+        "How much longer the respawn cooldown gets after a quick death.").min(0.0).unit("×"),
+    s("BaseCampMaxNum", K::Int, "128", G::Performance, "Total bases on the server",
+        "Base camps allowed across the whole server, all guilds combined.").min(1.0).perf(),
+    s("BaseCampWorkerMaxNum", K::Int, "15", G::Performance, "Pals working per base",
+        "Up to 50. Each extra worker adds server load.").range(1.0, 50.0).perf(),
+    s("BaseCampMaxNumInGuild", K::Int, "4", G::Performance, "Bases per guild",
+        "Up to 10. More bases add server load.").range(1.0, 10.0).perf(),
+    s("MaxBuildingLimitNum", K::Int, "0", G::Performance, "Structures per player",
+        "Building limit for each player. 0 means unlimited.").min(0.0).perf(),
+    b("bBuildAreaLimit", "False", G::Bases, "No building near landmarks",
+        "Blocks building close to structures such as fast-travel points."),
+    b("bEnableDefenseOtherGuildPlayer", "False", G::Pvp, "Base defense against other guilds",
+        "Base defenders also fight players from other guilds (not described in the official docs)."),
+    b("bInvisibleOtherGuildBaseCampAreaFX", "False", G::Bases, "Hide other guilds' base borders",
+        "Hides the boundary effect around other guilds' bases."),
+    b("bAllowEnemyCampSpawnNearBaseCamp", "False", G::World, "Enemy camps near bases",
+        "Lets enemy camps spawn close to player bases."),
+    b("bEnableBuildingPlayerUIdDisplay", "False", G::Bases, "Show who built structures",
+        "Displays the builder's player ID on structures."),
+    s("BuildingNameDisplayCacheTTLSeconds", K::Int, "60", G::Advanced, "Builder name cache",
+        "Seconds the builder names shown on structures are cached.").min(0.0).unit("s"),
+    s("DropItemMaxNum", K::Int, "3000", G::Performance, "Items on the ground",
+        "Most dropped items that can exist in the world at once.").min(0.0).perf(),
+    s("PhysicsActiveDropItemMaxNum", K::Int, "-1", G::Performance, "Dropped items with physics",
+        "Most dropped items that simulate physics. -1 uses the game's default.").min(-1.0).perf(),
+    s("DropItemMaxNum_UNKO", K::Int, "100", G::Advanced, "Droppings on the ground",
+        "Most Pal droppings that can exist at once (legacy).").min(0.0),
+    s("DropItemAliveMaxHours", K::Float, "1.000000", G::World, "Dropped item lifetime",
+        "Hours before items on the ground disappear.").min(0.0).unit("h"),
+    b("bActiveUNKO", "False", G::Advanced, "Pal droppings",
+        "Legacy toggle for Pal droppings; not described in the official docs."),
+    s("GuildPlayerMaxNum", K::Int, "20", G::Bases, "Players per guild",
+        "Most members a guild can have.").min(1.0),
+    b("bAutoResetGuildNoOnlinePlayers", "False", G::Bases, "Clean up inactive guilds",
+        "Deletes the structures and base Pals of guilds whose members all stay offline too long."),
+    s("AutoResetGuildTimeNoOnlinePlayers", K::Float, "72.000000", G::Bases, "Inactive guild cleanup after",
+        "Hours every member must be offline before cleanup. Only used when cleanup is on.").min(0.0).unit("h"),
+    s("GuildRejoinCooldownMinutes", K::Int, "0", G::Bases, "Guild rejoin cooldown",
+        "Minutes a player must wait after leaving a guild before joining one again.").min(0.0).unit("min"),
+    s("AutoTransferMasterCheckIntervalSeconds", K::Float, "3600.000000", G::Advanced,
+        "Guild leader check interval",
+        "Seconds between checks for guild masters who have been away too long.").min(0.0).unit("s"),
+    s("AutoTransferMasterThresholdDays", K::Int, "14", G::Bases, "Hand over absent guild leader after",
+        "Days a guild master can stay offline before leadership passes to another member.")
+        .min(0.0).unit("days"),
+    s("MaxGuildsPerFrame", K::Int, "10", G::Advanced, "Guild updates per frame",
+        "Engine throttle for guild processing.").min(1.0),
+    s("CoopPlayerMaxNum", K::Int, "4", G::Advanced, "Co-op party size",
+        "Only for co-op worlds hosted from the game. Dedicated servers use Max players.").min(1.0),
+    s("ServerPlayerMaxNum", K::Int, "32", G::Server, "Max players",
+        "Players who can be online at the same time.").min(1.0),
+    b("bIsPvP", "False", G::Pvp, "PvP mode", "Turns on player-versus-player rules."),
+    b("bEnablePlayerToPlayerDamage", "False", G::Pvp, "Player damage to players",
+        "Players can hurt other players."),
+    b("bEnableFriendlyFire", "False", G::Pvp, "Friendly fire", "Guild members can hurt each other."),
+    b("bAdditionalDropItemWhenPlayerKillingInPvPMode", "False", G::Pvp, "Extra drop on PvP kills",
+        "A player killed in PvP drops a bonus item."),
+    s("AdditionalDropItemWhenPlayerKillingInPvPMode", K::Str, "\"PlayerDropItem\"", G::Pvp,
+        "PvP kill drop item", "Item ID of the bonus drop."),
+    s("AdditionalDropItemNumWhenPlayerKillingInPvPMode", K::Int, "1", G::Pvp, "PvP kill drop amount",
+        "How many of the bonus item drop.").min(0.0),
+    b("bDisplayPvPItemNumOnWorldMap_BaseCamp", "False", G::Pvp, "Show bases' PvP items on the map",
+        "The world map shows how many PvP-only items each base holds."),
+    b("bDisplayPvPItemNumOnWorldMap_Player", "False", G::Pvp, "Show players' PvP items on the map",
+        "The world map shows player locations and their PvP-only items."),
+    b("bEnableFastTravel", "True", G::Players, "Fast travel",
+        "Teleport between bases and Great Eagle Statues."),
+    b("bEnableFastTravelOnlyBaseCamp", "False", G::Players, "Fast travel to bases only",
+        "Fast travel works only between bases."),
+    b("bIsStartLocationSelectByMap", "False", G::Players, "Choose start location",
+        "New players pick where they start on the map."),
+    b("bEnableInvaderEnemy", "True", G::World, "Base raids", "Enemy raids attack player bases."),
+    s("SupplyDropSpan", K::Int, "180", G::World, "Meteorite and supply drop interval",
+        "Minutes between meteorites and supply drops.").min(1.0).unit("min"),
+    b("EnablePredatorBossPal", "True", G::World, "Predator Pals",
+        "Aggressive predator Pals roam the world."),
+    b("bExistPlayerAfterLogout", "False", G::Players, "Characters stay after logout",
+        "Logged-out players sleep where they logged off."),
+    b("bAllowEnhanceStat_Health", "True", G::Players, "Stat points: Health",
+        "Players may spend stat points on max HP."),
+    b("bAllowEnhanceStat_Attack", "True", G::Players, "Stat points: Attack",
+        "Players may spend stat points on attack."),
+    b("bAllowEnhanceStat_Stamina", "True", G::Players, "Stat points: Stamina",
+        "Players may spend stat points on stamina."),
+    b("bAllowEnhanceStat_Weight", "True", G::Players, "Stat points: Carry weight",
+        "Players may spend stat points on carry weight."),
+    b("bAllowEnhanceStat_WorkSpeed", "True", G::Players, "Stat points: Work speed",
+        "Players may spend stat points on work speed."),
+    b("bIsMultiplay", "False", G::Advanced, "Multiplayer flag", "Set by the game. Leave it as is."),
+    s("ServerName", K::Str, "\"Default Palworld Server\"", G::Server, "Server name",
+        "Shown in the server browser and the in-game list."),
+    s("ServerDescription", K::Str, "\"\"", G::Server, "Server description",
+        "Shown under the name in the server browser."),
+    s("AdminPassword", K::Str, "\"\"", G::Access, "Admin password",
+        "Unlocks admin commands and the REST API. The panel generates one.").secret(),
+    s("ServerPassword", K::Str, "\"\"", G::Access, "Join password",
+        "Players must enter this to join. Leave blank for a public server.").secret(),
+    s("PublicPort", K::Int, "8211", G::Server, "Public port",
+        "Port shown in the community server list (not the port the server listens on). Set from the instance's port or its public-port launch option at every start.")
+        .range(1.0, 65535.0),
+    s("PublicIP", K::Str, "\"\"", G::Server, "Public IP",
+        "IP shown in the community server list. Blank lets the game detect it."),
+    b("RCONEnabled", "False", G::Network, "RCON", "Legacy remote console. The panel uses the REST API instead."),
+    s("RCONPort", K::Int, "25575", G::Network, "RCON port", "TCP port for RCON.").range(1.0, 65535.0),
+    b("RESTAPIEnabled", "False", G::Network, "REST API",
+        "The panel needs this for players, saves and clean shutdowns, and turns it back on at every start."),
+    s("RESTAPIPort", K::Int, "8212", G::Network, "REST API port",
+        "TCP port for the REST API. Internal only: never port-forward it.").range(1.0, 65535.0),
+    s("Region", K::Str, "\"\"", G::Server, "Region", "Optional region tag for the server list."),
+    b("bUseAuth", "True", G::Access, "Authentication",
+        "Server-side authentication. The panel keeps it on."),
+    s("BanListURL", K::Str, "\"https://b.palworldgame.com/api/banlist.txt\"", G::Access, "Ban list URL",
+        "Shared ban list the server downloads. Pocketpair's list by default."),
+    b("bShowPlayerList", "False", G::Server, "Player list in the ESC menu",
+        "Players can see who is online from the ESC menu."),
+    s("ChatPostLimitPerMinute", K::Int, "30", G::Server, "Chat messages per minute",
+        "Per-player chat rate limit.").min(1.0).unit("/min"),
+    s("CrossplayPlatforms", K::List, "(Steam,Xbox,PS5,Mac)", G::Server, "Allowed platforms",
+        "Platforms whose players may join.").choices(PLATFORMS, PLATFORMS),
+    b("bAllowClientMod", "True", G::Server, "Allow modded clients",
+        "Players running client-side mods may join."),
+    s("LogFormatType", K::Enum, "Text", G::Network, "Log format", "Format of the server log.")
+        .choices(&["Text", "Json"], &["Text", "JSON"]),
+    b("bIsShowJoinLeftMessage", "True", G::Server, "Join and leave messages",
+        "Announce players joining and leaving in chat."),
+    s("AutoSaveSpan", K::Float, "30.000000", G::Performance, "Auto-save interval",
+        "Seconds between world saves.").min(1.0).unit("s"),
+    b("bIsUseBackupSaveData", "True", G::Network, "Rolling world backups",
+        "Keeps the game's own backups in the world folder. Adds disk load."),
+    s("ServerReplicatePawnCullDistance", K::Float, "15000.000000", G::Performance, "Pal sync distance",
+        "How far from a player Pals are kept in sync, from 5000 to 15000 cm. Lower saves bandwidth and CPU.")
+        .range(5000.0, 15000.0).unit("cm").perf(),
+    s("ItemContainerForceMarkDirtyInterval", K::Float, "1.000000", G::Advanced, "Container re-sync interval",
+        "Seconds between forced re-syncs while a container is open.").min(0.0).unit("s"),
+    s("PlayerDataPalStorageUpdateCheckTickInterval", K::Float, "1.000000", G::Advanced,
+        "Pal storage sync check", "Seconds between Pal storage sync checks.").min(0.0).unit("s"),
+    s("DenyTechnologyList", K::List, "", G::World, "Disabled technologies",
+        "Technology IDs players cannot unlock, for example PALBOX or RepairBench."),
+    b("bAllowGlobalPalboxExport", "True", G::Players, "Global Palbox: save Pals",
+        "Players may store Pals in the Global Palbox, shared across worlds."),
+    b("bAllowGlobalPalboxImport", "False", G::Players, "Global Palbox: bring Pals in",
+        "Players may bring Pals from the Global Palbox into this world."),
+    b("bEnableAimAssistPad", "True", G::Players, "Aim assist (controller)", "Aim assist for gamepads."),
+    b("bEnableAimAssistKeyboard", "False", G::Players, "Aim assist (keyboard and mouse)",
+        "Aim assist for keyboard and mouse."),
+    b("bEnableVoiceChat", "False", G::Players, "Voice chat", "In-game proximity voice chat."),
+    s("VoiceChatMaxVolumeDistance", K::Float, "3000.000000", G::Players, "Voice full-volume distance",
+        "Within this distance, voices play at full volume.").min(0.0).unit("cm"),
+    s("VoiceChatZeroVolumeDistance", K::Float, "15000.000000", G::Players, "Voice cut-off distance",
+        "Beyond this distance, voices are silent.").min(0.0).unit("cm"),
 ];
 
 pub fn def(key: &str) -> Option<&'static Def> {
@@ -994,17 +430,33 @@ pub fn def(key: &str) -> Option<&'static Def> {
 /// One world setting as the UI renders it.
 #[derive(Serialize)]
 pub struct SettingView {
-    pub key: &'static str,
+    pub key: String,
     pub kind: ValueKind,
     pub group: Group,
+    /// Friendly name.
+    pub label: &'static str,
     pub description: &'static str,
+    /// The default as display text (kept for the CLI).
     pub default: String,
+    /// The default in the same typed form as `value`, for "reset".
+    pub default_value: Value,
+    /// `value` differs from the game's default.
+    pub modified: bool,
+    pub unit: &'static str,
+    /// Raising it costs server performance (official docs).
+    pub perf: bool,
+    pub secret: bool,
+    /// Not in the schema: preserved from the file, editable only as raw text.
+    pub unknown: bool,
+    /// Offer "reset to default" (false for managed and per-instance keys).
+    pub resettable: bool,
     /// Raw value as written in the file ("" when absent → the default).
     pub raw: String,
     pub value: Value,
     pub min: Option<f64>,
     pub max: Option<f64>,
     pub choices: Option<&'static [&'static str]>,
+    pub choice_labels: Option<&'static [&'static str]>,
     /// Re-pinned by the panel on every start; editing is possible but the
     /// panel will restore these values at next start.
     pub managed: bool,
@@ -1165,7 +617,15 @@ impl WorldSettings {
         }
         text.push_str(TUPLE_KEY);
         text.push_str("=(");
-        text.push_str(&ueini::format_tuple(&self.entries));
+        // Always `Key=Value`, even when the value is empty: the game writes
+        // `DenyTechnologyList=` that way, and a bare `Key` is not valid here.
+        let tuple = self
+            .entries
+            .iter()
+            .map(|e| format!("{}={}", e.key, e.raw))
+            .collect::<Vec<_>>()
+            .join(",");
+        text.push_str(&tuple);
         text.push_str(")\n");
         text
     }
@@ -1176,40 +636,126 @@ impl WorldSettings {
         let mut out = Vec::new();
         for defn in DEFS {
             let raw = self.get(defn.key).unwrap_or(defn.default).to_owned();
+            let value = parse_typed(defn.key, &raw);
+            let default_value = parse_typed(defn.key, defn.default);
+            let managed = MANAGED_KEYS.contains(&defn.key) || INSTANCE_SET_KEYS.contains(&defn.key);
             out.push(SettingView {
-                key: defn.key,
+                key: defn.key.to_owned(),
                 kind: defn.kind,
                 group: defn.group,
+                label: defn.label,
                 description: defn.description,
                 default: display_default(defn),
-                value: parse_typed(defn.key, &raw),
+                modified: value != default_value,
+                default_value,
+                unit: defn.unit,
+                perf: defn.perf,
+                secret: defn.secret,
+                unknown: false,
+                resettable: !managed && !NO_RESET_KEYS.contains(&defn.key),
+                value,
                 raw,
                 min: defn.min,
                 max: defn.max,
                 choices: (!defn.choices.is_empty()).then_some(defn.choices),
-                managed: MANAGED_KEYS.contains(&defn.key),
+                choice_labels: (!defn.choice_labels.is_empty()).then_some(defn.choice_labels),
+                managed,
             });
         }
-        let known: std::collections::HashSet<&str> = DEFS.iter().map(|d| d.key).collect();
         for e in &self.entries {
-            if !known.contains(e.key.as_str()) {
+            if def(&e.key).is_none() {
                 out.push(SettingView {
-                    key: "",
+                    key: e.key.clone(),
                     kind: ValueKind::Str,
-                    group: Group::World,
-                    description: "Unknown setting preserved from the file.",
+                    group: Group::Advanced,
+                    label: "",
+                    description: "Not a setting this panel knows (possibly from an older or newer game version). Kept as is; edit it in Raw INI.",
                     default: String::new(),
-                    raw: format!("{}={}", e.key, e.raw),
+                    default_value: Value::Null,
+                    modified: false,
+                    unit: "",
+                    perf: false,
+                    secret: false,
+                    unknown: true,
+                    resettable: false,
                     value: json!(e.raw),
+                    raw: e.raw.clone(),
                     min: None,
                     max: None,
                     choices: None,
+                    choice_labels: None,
                     managed: false,
                 });
             }
         }
         out
     }
+
+    /// Every value in the file that the game would choke on, as readable
+    /// messages. One bad value makes the game ignore the WHOLE file, so a
+    /// raw save with any of these is refused.
+    pub fn problems(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter_map(|e| {
+                let defn = def(&e.key)?;
+                check_raw(defn, &e.raw)
+                    .err()
+                    .map(|err| format!("{} ({}): {err}", defn.label, defn.key))
+            })
+            .collect()
+    }
+}
+
+/// Validate a value exactly as it appears in the file.
+fn check_raw(defn: &Def, raw: &str) -> anyhow::Result<()> {
+    let t = raw.trim();
+    let value = match defn.kind {
+        ValueKind::Bool => {
+            anyhow::ensure!(
+                t.eq_ignore_ascii_case("true") || t.eq_ignore_ascii_case("false"),
+                "'{t}' is not True or False"
+            );
+            return Ok(());
+        }
+        ValueKind::Int => json!(
+            t.parse::<i64>()
+                .map_err(|_| anyhow::anyhow!("'{t}' is not a whole number"))?
+        ),
+        ValueKind::Float => json!(
+            t.parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| anyhow::anyhow!("'{t}' is not a number"))?
+        ),
+        ValueKind::Str => {
+            if t.starts_with('"') || t.ends_with('"') {
+                anyhow::ensure!(
+                    t.len() >= 2 && t.starts_with('"') && t.ends_with('"') && !t[1..t.len() - 1].contains('"'),
+                    "unbalanced quotes"
+                );
+            } else {
+                anyhow::ensure!(
+                    !t.contains([',', '(', ')']),
+                    "text containing , ( or ) must be in double quotes"
+                );
+            }
+            return Ok(());
+        }
+        ValueKind::Enum => json!(t),
+        ValueKind::List => {
+            if t.is_empty() {
+                return Ok(());
+            }
+            anyhow::ensure!(
+                t.starts_with('(') && t.ends_with(')'),
+                "a list must be written as (A,B,…)"
+            );
+            json!(ueini::parse_list(t))
+        }
+    };
+    // Range and choice checks are shared with typed writes.
+    format_typed(defn, &value).map(|_| ())
 }
 
 fn display_default(defn: &Def) -> String {
@@ -1270,15 +816,16 @@ fn format_typed(defn: &Def, value: &Value) -> anyhow::Result<String> {
         ValueKind::Int => {
             let v = value
                 .as_i64()
-                .or_else(|| value.as_str()?.parse().ok())
-                .context("'value' must be an integer")?;
+                .or_else(|| value.as_str()?.trim().parse().ok())
+                .context("'value' must be a whole number")?;
             check(v as f64, defn.key)?;
             Ok(v.to_string())
         }
         ValueKind::Float => {
             let v = value
                 .as_f64()
-                .or_else(|| value.as_str()?.parse().ok())
+                .or_else(|| value.as_str()?.trim().parse().ok())
+                .filter(|v: &f64| v.is_finite())
                 .context("'value' must be a number")?;
             check(v, defn.key)?;
             Ok(format!("{v:.6}"))
@@ -1309,7 +856,32 @@ fn format_typed(defn: &Def, value: &Value) -> anyhow::Result<String> {
                         .map(|s| s.split(',').map(str::trim).map(str::to_owned).collect())
                 })
                 .context("'value' must be an array of strings")?;
-            Ok(ueini::format_list(&items))
+            let items: Vec<String> = items
+                .iter()
+                .map(|i| i.trim().trim_matches('"').trim().to_owned())
+                .filter(|i| !i.is_empty())
+                .collect();
+            if !defn.choices.is_empty() {
+                if let Some(bad) = items.iter().find(|i| !defn.choices.contains(&i.as_str())) {
+                    bail!("{} accepts only: {} (got '{bad}')", defn.key, defn.choices.join(", "));
+                }
+                Ok(ueini::format_list(&items))
+            } else if items.is_empty() {
+                // The game's own form for an empty list.
+                Ok(String::new())
+            } else {
+                // Free-form IDs (DenyTechnologyList) are written quoted, as in
+                // the official example ("PALBOX","RepairBench").
+                anyhow::ensure!(
+                    items.iter().all(|i| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
+                    "{} items must be IDs made of letters, digits and _",
+                    defn.key
+                );
+                Ok(format!(
+                    "({})",
+                    items.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(",")
+                ))
+            }
         }
     }
 }
@@ -1318,6 +890,11 @@ fn format_typed(defn: &Def, value: &Value) -> anyhow::Result<String> {
 /// page: `WorldOption.sav` silently overrides every value here.
 pub fn warnings(document: &WorldSettings, world_option_present: bool) -> Vec<String> {
     let mut out = Vec::new();
+    for p in document.problems() {
+        out.push(format!(
+            "Invalid value: {p}. The game ignores the whole file while any value is invalid."
+        ));
+    }
     if world_option_present {
         out.push(
             "WorldOption.sav exists in the active world — the game uses it \
@@ -1423,8 +1000,10 @@ mod tests {
         );
         let reparsed = WorldSettings::parse(&text);
         assert_eq!(reparsed.to_ini_text(), text, "round trip is stable");
-        // A couple of psp defaults survive.
-        assert_eq!(reparsed.get("DeathPenalty"), Some("All"));
+        // The game's own defaults.
+        assert_eq!(reparsed.get("DeathPenalty"), Some("Item"));
+        assert_eq!(reparsed.get("BaseCampWorkerMaxNum"), Some("15"));
+        assert!(reparsed.problems().is_empty(), "{:?}", reparsed.problems());
         assert_eq!(reparsed.get("bEnableInvaderEnemy"), Some("True"));
         assert_eq!(
             reparsed.get("ServerName"),
@@ -1445,8 +1024,12 @@ mod tests {
         assert_eq!(doc.get("ServerPlayerMaxNum"), Some("16"));
         doc.set("CrossplayPlatforms", &json!(["Steam"])).unwrap();
         assert_eq!(doc.get("CrossplayPlatforms"), Some("(Steam)"));
-        // Out of range and bad enum are refused.
-        assert!(doc.set_float("ExpRate", 99.0).is_err());
+        // Multipliers have no invented ceiling (the game accepts them)…
+        doc.set_float("ExpRate", 99.0).unwrap();
+        assert_eq!(doc.get("ExpRate"), Some("99.000000"));
+        // …but never go negative, and documented limits hold.
+        assert!(doc.set_float("ExpRate", -1.0).is_err());
+        assert!(doc.set_float("FishingDifficultyRate", 1.5).is_err());
         assert!(doc.set("DeathPenalty", &json!("Never")).is_err());
         assert!(doc.set("NotASetting", &json!(1)).is_err());
         assert!(doc.set("ServerPlayerMaxNum", &json!("fast")).is_err());
@@ -1487,6 +1070,100 @@ mod tests {
                 .iter()
                 .any(|s| s.contains("RESTAPIEnabled"))
         );
+    }
+
+    #[test]
+    fn worker_and_guild_base_caps_follow_the_official_docs() {
+        let mut doc = WorldSettings::defaults();
+        // The old schema capped workers at 20; the official limit is 50.
+        doc.set_int("BaseCampWorkerMaxNum", 50).unwrap();
+        assert!(doc.set_int("BaseCampWorkerMaxNum", 51).is_err());
+        assert!(doc.set_int("BaseCampWorkerMaxNum", 0).is_err());
+        doc.set_int("BaseCampMaxNumInGuild", 10).unwrap();
+        assert!(doc.set_int("BaseCampMaxNumInGuild", 11).is_err());
+        assert!(doc.set_float("ServerReplicatePawnCullDistance", 4000.0).is_err());
+        doc.set_float("ServerReplicatePawnCullDistance", 5000.0).unwrap();
+    }
+
+    #[test]
+    fn every_game_key_is_known_with_its_shipped_default() {
+        // Spot checks against DefaultPalWorldSettings.ini v1.0.2.
+        for (key, default) in [
+            ("PalEggDefaultHatchingTime", "1.000000"),
+            ("bIsStartLocationSelectByMap", "False"),
+            ("bAllowClientMod", "True"),
+            ("ChatPostLimitPerMinute", "30"),
+            ("GuildRejoinCooldownMinutes", "0"),
+            ("RespawnPenaltyDurationThreshold", "0.000000"),
+            ("BanListURL", "\"https://b.palworldgame.com/api/banlist.txt\""),
+            ("MonsterFarmActionSpeedRate", "1.000000"),
+            ("LogFormatType", "Text"),
+            ("PhysicsActiveDropItemMaxNum", "-1"),
+            ("VoiceChatZeroVolumeDistance", "15000.000000"),
+        ] {
+            assert_eq!(def(key).map(|d| d.default), Some(default), "{key}");
+        }
+        // Not a real game key: it was invented by an older schema.
+        assert!(def("ServerReplicatePawnCullDistanceInBaseCamp").is_none());
+        assert_eq!(DEFS.len(), 121);
+        for d in DEFS {
+            assert!(!d.label.is_empty() && !d.description.is_empty(), "{}", d.key);
+            let parsed = WorldSettings::parse(&format!(
+                "[{SECTION}]\nOptionSettings=({}={})\n",
+                d.key, d.default
+            ));
+            assert!(parsed.problems().is_empty(), "{}: {:?}", d.key, parsed.problems());
+        }
+    }
+
+    #[test]
+    fn lists_render_the_way_the_game_writes_them() {
+        let mut doc = WorldSettings::defaults();
+        let text = doc.to_ini_text();
+        assert!(text.contains(",DenyTechnologyList=,"), "empty list keeps its '='");
+        assert!(!text.contains(",DenyTechnologyList,"));
+        doc.set("DenyTechnologyList", &json!(["PALBOX", "RepairBench"])).unwrap();
+        assert_eq!(doc.get("DenyTechnologyList"), Some("(\"PALBOX\",\"RepairBench\")"));
+        assert_eq!(doc.typed("DenyTechnologyList"), Some(json!(["PALBOX", "RepairBench"])));
+        assert!(doc.set("DenyTechnologyList", &json!(["bad id"])).is_err());
+        assert!(doc.set("CrossplayPlatforms", &json!(["Steam", "Switch"])).is_err());
+        doc.set("CrossplayPlatforms", &json!(["Steam", "PS5"])).unwrap();
+        assert_eq!(doc.get("CrossplayPlatforms"), Some("(Steam,PS5)"));
+    }
+
+    #[test]
+    fn raw_values_the_game_would_reject_are_reported() {
+        let text = "[/Script/Pal.PalGameWorldSettings]\nOptionSettings=(ExpRate=fast,bIsPvP=yes,DeathPenalty=Never,BaseCampWorkerMaxNum=80,ServerName=\"ok\",ServerDescription=a,b,CrossplayPlatforms=(Steam,Xbox),Mystery=1)\n";
+        let doc = WorldSettings::parse(text);
+        let problems = doc.problems();
+        for needle in ["ExpRate", "bIsPvP", "DeathPenalty", "BaseCampWorkerMaxNum"] {
+            assert!(problems.iter().any(|p| p.contains(needle)), "{needle}: {problems:?}");
+        }
+        assert!(!problems.iter().any(|p| p.contains("ServerName") || p.contains("CrossplayPlatforms")));
+        // Unknown keys are not errors; they are shown and preserved.
+        assert!(!problems.iter().any(|p| p.contains("Mystery")));
+        let view = doc.describe();
+        let unknown = view.iter().filter(|v| v.unknown).map(|v| v.key.as_str()).collect::<Vec<_>>();
+        assert!(unknown.contains(&"Mystery"), "{unknown:?}");
+        assert!(warnings(&doc, false).iter().any(|w| w.contains("ExpRate")));
+    }
+
+    #[test]
+    fn describe_marks_modified_values_and_carries_typed_defaults() {
+        let mut doc = WorldSettings::defaults();
+        doc.set_float("ExpRate", 2.0).unwrap();
+        let view = doc.describe();
+        let exp = view.iter().find(|v| v.key == "ExpRate").unwrap();
+        assert!(exp.modified);
+        assert_eq!(exp.default_value, json!(1.0));
+        assert_eq!(exp.label, "XP gain");
+        let port = view.iter().find(|v| v.key == "PublicPort").unwrap();
+        assert!(port.managed && !port.resettable);
+        let name = view.iter().find(|v| v.key == "ServerName").unwrap();
+        assert!(!name.managed && !name.resettable);
+        let pvp = view.iter().find(|v| v.key == "bIsPvP").unwrap();
+        assert!(!pvp.modified);
+        assert_eq!(pvp.default_value, json!(false));
     }
 
     #[test]

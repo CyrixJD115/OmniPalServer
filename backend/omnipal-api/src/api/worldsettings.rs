@@ -78,6 +78,17 @@ pub(super) async fn save_raw(s: &AppState, svc: &Arc<Instance>, b: &Value) -> Re
         ));
     }
     settings::validate_for_start(&doc).map_err(|e| ApiError::bad(e.to_string()))?;
+    // One bad value makes the game ignore the whole file: refuse it here
+    // instead of letting the server silently start on defaults.
+    let problems = doc.problems();
+    if !problems.is_empty() {
+        return Err(ApiError::bad(format!(
+            "Not saved, {} invalid value{}: {}",
+            problems.len(),
+            if problems.len() == 1 { "" } else { "s" },
+            problems.join("; ")
+        )));
+    }
     let _lock = s.edits.lock().await;
     atomic_write_shared(
         &svc.paths.palworld_settings_path(),
@@ -111,6 +122,36 @@ pub(super) async fn set_key(
     )
     .await?;
     let mut v = success(format!("'{key}' updated"));
+    v["restart_required"] = json!(running(svc));
+    Ok(v)
+}
+
+/// `PUT /worldsettings` with `{"values": {key: value, …}}`: several typed
+/// updates in one write. All or nothing: one invalid value saves none.
+pub(super) async fn set_many(s: &AppState, svc: &Arc<Instance>, b: &Value) -> Result<Value> {
+    let values = b
+        .get("values")
+        .and_then(Value::as_object)
+        .filter(|m| !m.is_empty())
+        .ok_or_else(|| ApiError::bad("'values' must be a non-empty object"))?;
+    let _lock = s.edits.lock().await;
+    let mut doc = read_doc(svc);
+    let mut errors = Vec::new();
+    for (key, value) in values {
+        if let Err(e) = doc.set(key, value) {
+            errors.push(e.to_string());
+        }
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::bad(format!("Nothing saved: {}", errors.join("; "))));
+    }
+    atomic_write_shared(
+        &svc.paths.palworld_settings_path(),
+        doc.to_ini_text().as_bytes(),
+    )
+    .await?;
+    let n = values.len();
+    let mut v = success(format!("{n} setting{} saved", if n == 1 { "" } else { "s" }));
     v["restart_required"] = json!(running(svc));
     Ok(v)
 }

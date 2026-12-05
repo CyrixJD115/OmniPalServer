@@ -1,15 +1,19 @@
 <script lang="ts">
   /**
-   * World settings: PalWorldSettings.ini as typed, grouped entries with
-   * defaults, validation, warnings (WorldOption.sav override, REST pins),
-   * and a raw editor. An Engine.ini tab covers tick-rate/netcode tuning.
+   * World settings: PalWorldSettings.ini as friendly, grouped entries
+   * (plain-English names, the right control per type, per-line reset to the
+   * game's default, one "Save all"), warnings (WorldOption.sav override,
+   * invalid values, REST pins) and a raw editor. An Engine.ini tab covers
+   * tick-rate/netcode tuning.
    */
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { userPermissions } from '$stores/auth';
   import { activeInstanceId } from '$stores/instances';
-  import type { WorldSettingEntry, EngineEntry } from '$types/index';
-  import { FileCode, Save, RefreshCw, TriangleAlert, Lock, Loader2 } from '@lucide/svelte';
+  import type { WorldSettingEntry, WorldSettingGroup, EngineEntry } from '$types/index';
+  import { FileCode, Save, RefreshCw, TriangleAlert, Loader2, Undo2, Search } from '@lucide/svelte';
+  import WorldSettingRow from '$lib/components/worldsettings/WorldSettingRow.svelte';
+  import { GROUPS, groupLabel, filterEntries, sameValue, validate, differsFromDefault } from '$lib/worldsettings';
 
   type Tab = 'world' | 'raw' | 'engine';
   let tab = $state<Tab>('world');
@@ -22,10 +26,13 @@
   let rawText = $state('');
   let rawDraft = $state('');
   let engineRawDraft = $state('');
+  let engineRawText = $state('');
   let loading = $state(true);
   let saving = $state<string | null>(null);
   let filter = $state('');
-  let groupFilter = $state<'all' | WorldSettingEntry['group']>('all');
+  let groupFilter = $state<'all' | WorldSettingGroup>('all');
+  let changedOnly = $state(false);
+  let showKeys = $state(false);
   let dirtyValues = $state<Record<string, unknown>>({});
 
   const canEdit = $derived($userPermissions.includes('PROPERTIES_EDIT'));
@@ -54,6 +61,7 @@
       rawText = raw;
       rawDraft = raw;
       engineRawDraft = engine.raw;
+      engineRawText = engine.raw;
       dirtyValues = {};
     } catch (e: any) {
       if (mine === epoch) addToast(`Failed to load settings: ${e.message}`, 'error');
@@ -62,38 +70,45 @@
     }
   }
 
-  const groups: Array<{ id: 'all' | WorldSettingEntry['group']; label: string }> = [
-    { id: 'all', label: 'All' },
-    { id: 'server', label: 'Server' },
-    { id: 'access', label: 'Access' },
-    { id: 'world', label: 'World' },
-    { id: 'rates', label: 'Rates' },
-    { id: 'players', label: 'Players' },
-    { id: 'pvp', label: 'PvP' },
-    { id: 'network', label: 'Network' },
-  ];
-
-  const shown = $derived.by(() => {
-    const q = filter.trim().toLowerCase();
-    return entries.filter(
-      (e) =>
-        (groupFilter === 'all' || e.group === groupFilter) &&
-        (!q || e.key.toLowerCase().includes(q) || e.description.toLowerCase().includes(q)),
+  const shown = $derived(
+    filterEntries(entries, dirtyValues, { query: filter, group: groupFilter, changedOnly }),
+  );
+  /** Section headings only when every group is listed. */
+  const sections = $derived.by(() => {
+    if (groupFilter !== 'all') return [{ id: groupFilter, items: shown }];
+    return GROUPS.map((g) => ({ id: g.id, items: shown.filter((e) => e.group === g.id) })).filter(
+      (sec) => sec.items.length > 0,
     );
   });
+  const groupCounts = $derived(
+    Object.fromEntries(GROUPS.map((g) => [g.id, entries.filter((e) => e.group === g.id).length])),
+  );
+  const changedCount = $derived(entries.filter((e) => differsFromDefault(e, dirtyValues)).length);
   const dirtyCount = $derived(Object.keys(dirtyValues).length);
+  const invalidCount = $derived(
+    entries.filter((e) => e.key in dirtyValues && validate(e, dirtyValues[e.key])).length,
+  );
 
-  function isChanged(e: WorldSettingEntry): boolean {
-    return e.key in dirtyValues;
+  /** Record an edit; going back to the saved value drops it. */
+  function edit(key: string, value: unknown) {
+    const entry = entries.find((e) => e.key === key);
+    if (!entry) return;
+    const next = { ...dirtyValues };
+    if (sameValue(value, entry.value)) delete next[key];
+    else next[key] = value;
+    dirtyValues = next;
   }
 
-  async function saveKey(entry: WorldSettingEntry) {
-    const value = dirtyValues[entry.key];
-    if (value === undefined) return;
-    saving = entry.key;
+  async function saveAll() {
+    if (!dirtyCount) return;
+    if (invalidCount) {
+      addToast(`Fix ${invalidCount} invalid value${invalidCount === 1 ? '' : 's'} first`, 'error');
+      return;
+    }
+    saving = 'world';
     try {
-      const r = await api.saveWorldSetting(entry.key, value);
-      addToast(r.message, 'success');
+      const r = await api.saveWorldSettings(dirtyValues);
+      addToast(r.restart_required ? `${r.message}. Restart the server to apply.` : r.message, 'success');
       await load(epoch);
     } catch (e: any) {
       addToast(e.message.replace(/^API Error \d+: /, ''), 'error');
@@ -126,10 +141,6 @@
     saving = null;
   }
 
-  // Typed rendering of one setting's editor by kind.
-  function inputClass(e: WorldSettingEntry): string {
-    return `input w-full text-xs py-1.5 font-mono ${isChanged(e) ? 'ring-1 ring-pal-400/70' : ''}`;
-  }
 </script>
 
 <div class="space-y-4">
@@ -176,66 +187,71 @@
   {#if loading}
     <div class="card h-64 flex items-center justify-center text-deep-400 text-xs"><Loader2 size={16} class="inline animate-spin" /> Loading…</div>
   {:else if tab === 'world'}
-    <div class="card">
-      <div class="flex flex-wrap items-center gap-2 mb-3">
-        <input bind:value={filter} class="input w-64 text-xs py-1.5" placeholder="Filter settings…" />
-        <select bind:value={groupFilter} class="input w-36 text-xs py-1.5" aria-label="Group">
-          {#each groups as g (g.id)}<option value={g.id}>{g.label}</option>{/each}
-        </select>
-        <span class="flex-1"></span>
-        {#if dirtyCount}<span class="text-[10px] text-yellow-300 uppercase tracking-wider">{dirtyCount} unsaved</span>{/if}
-      </div>
-      <div class="space-y-2">
-        {#each shown as e (e.key)}
-          <div class="flex flex-wrap items-center gap-2 p-2 pal-slot">
-            <div class="min-w-0 flex-1 basis-64">
-              <p class="text-xs font-mono text-strong flex items-center gap-1.5">
-                {e.key}
-                {#if e.managed}<Lock size={10} class="text-yellow-400" title="Managed by the panel (re-pinned at start)" />{/if}
-                {#if isChanged(e)}<span class="text-[9px] text-yellow-300 uppercase">edited</span>{/if}
-              </p>
-              <p class="text-[10px] text-deep-400 truncate" title={e.description}>{e.description}</p>
-            </div>
-            <div class="flex items-center gap-2 min-w-0 basis-72">
-              {#if e.kind === 'bool'}
-                <button onclick={() => (dirtyValues[e.key] = !(e.value as boolean) || isChanged(e) ? !(dirtyValues[e.key] ?? e.value as boolean) : true)}
-                        class="text-xs px-3 py-1.5 border {isChanged(e) ? 'border-pal-400/70 text-pal-300' : (e.value ? 'border-teal-500/40 text-teal-300' : 'border-deep-600/40 text-deep-300')}"
-                        title="Click to toggle (True/False)">
-                  {isChanged(e) ? (dirtyValues[e.key] ? 'True' : 'False') : ((e.value as boolean) ? 'True' : 'False')}
-                </button>
-              {:else if e.kind === 'enum' && e.choices}
-                <select class={inputClass(e)} value={String(e.value)}
-                        onchange={(ev) => (dirtyValues[e.key] = (ev.currentTarget as HTMLSelectElement).value)}>
-                  {#each e.choices as c (c)}<option value={c}>{c}</option>{/each}
-                </select>
-              {:else if e.kind === 'list'}
-                <input class={inputClass(e)} value={(e.value as string[]).join(',')}
-                       onchange={(ev) => (dirtyValues[e.key] = (ev.currentTarget as HTMLInputElement).value.split(',').map((s) => s.trim()).filter(Boolean))} />
-              {:else if e.kind === 'int'}
-                <input type="number" class={inputClass(e)} value={Number(e.value)}
-                       min={e.min ?? undefined} max={e.max ?? undefined}
-                       oninput={(ev) => (dirtyValues[e.key] = Number((ev.currentTarget as HTMLInputElement).value))} />
-              {:else if e.kind === 'float'}
-                <input type="number" step="0.000001" class={inputClass(e)} value={Number(e.value)}
-                       min={e.min ?? undefined} max={e.max ?? undefined}
-                       oninput={(ev) => (dirtyValues[e.key] = Number((ev.currentTarget as HTMLInputElement).value))} />
-              {:else}
-                <input class={inputClass(e)} value={String(e.value)}
-                       oninput={(ev) => (dirtyValues[e.key] = (ev.currentTarget as HTMLInputElement).value)} />
-              {/if}
-              <span class="text-[10px] text-deep-500 whitespace-nowrap">default {e.default || '—'}</span>
-              {#if canEdit}
-                <button onclick={() => saveKey(e)} disabled={!isChanged(e) || saving !== null}
-                        class="btn-ghost p-1.5 text-teal-300 disabled:opacity-30" title="Save {e.key}">
-                  {#if saving === e.key}<Loader2 size={13} class="animate-spin" />{:else}<Save size={13} />{/if}
-                </button>
-              {/if}
-            </div>
+    <div class="space-y-3">
+      <div class="card !p-3 space-y-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="relative flex-1 min-w-[12rem]">
+            <Search size={13} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-deep-500 pointer-events-none" />
+            <input bind:value={filter} class="input w-full text-xs py-1.5 pl-8" placeholder="Search settings…" aria-label="Search settings" />
           </div>
-        {:else}
-          <p class="text-deep-400 text-center py-6 text-xs">No settings match.</p>
-        {/each}
+          <label class="flex items-center gap-1.5 text-xs text-deep-300 cursor-pointer">
+            <input type="checkbox" bind:checked={changedOnly} class="accent-pal-500" />
+            Changed only{changedCount ? ` (${changedCount})` : ''}
+          </label>
+          <label class="flex items-center gap-1.5 text-xs text-deep-300 cursor-pointer">
+            <input type="checkbox" bind:checked={showKeys} class="accent-pal-500" />
+            Show ini names
+          </label>
+        </div>
+        <div class="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1 sm:flex-wrap sm:overflow-visible sm:pb-0" role="tablist" aria-label="Sections">
+          <button role="tab" aria-selected={groupFilter === 'all'} onclick={() => (groupFilter = 'all')}
+                  class="shrink-0 text-[11px] px-2.5 py-1 border uppercase tracking-wider {groupFilter === 'all' ? 'border-pal-500/70 bg-pal-500/15 text-strong' : 'border-deep-600/50 text-deep-400 hover:text-deep-200'}">
+            All
+          </button>
+          {#each GROUPS as g (g.id)}
+            {#if groupCounts[g.id]}
+              <button role="tab" aria-selected={groupFilter === g.id} onclick={() => (groupFilter = g.id)}
+                      class="shrink-0 text-[11px] px-2.5 py-1 border uppercase tracking-wider {groupFilter === g.id ? 'border-pal-500/70 bg-pal-500/15 text-strong' : 'border-deep-600/50 text-deep-400 hover:text-deep-200'}">
+                {g.label}
+              </button>
+            {/if}
+          {/each}
+        </div>
       </div>
+
+      {#if dirtyCount && canEdit}
+        <div class="sticky top-0 z-10 card !p-2.5 border-pal-500/50 flex flex-wrap items-center gap-2">
+          <span class="text-xs text-strong">{dirtyCount} unsaved change{dirtyCount === 1 ? '' : 's'}</span>
+          {#if invalidCount}<span class="text-xs text-red-400">· {invalidCount} invalid</span>{/if}
+          <span class="flex-1"></span>
+          <button onclick={() => (dirtyValues = {})} disabled={saving !== null}
+                  class="btn-ghost text-xs px-3 py-1.5 flex items-center gap-1.5"><Undo2 size={13} /> Discard</button>
+          <button onclick={saveAll} disabled={saving !== null || invalidCount > 0}
+                  class="btn-primary text-xs px-4 py-1.5 flex items-center gap-1.5 disabled:opacity-40">
+            {#if saving === 'world'}<Loader2 size={13} class="animate-spin" />{:else}<Save size={13} />{/if} Save all
+          </button>
+        </div>
+      {/if}
+
+      {#each sections as sec (sec.id)}
+        <section class="space-y-2">
+          {#if groupFilter === 'all'}
+            <h2 class="text-[11px] font-bold uppercase tracking-widest text-deep-300 pt-2">{groupLabel(sec.id)}</h2>
+          {/if}
+          {#each sec.items as e (e.key)}
+            <WorldSettingRow entry={e} edits={dirtyValues} {canEdit} {showKeys} onedit={edit} />
+          {/each}
+        </section>
+      {:else}
+        <p class="card text-deep-400 text-center py-6 text-xs">
+          {changedOnly ? 'Every setting is at its default.' : 'No settings match.'}
+        </p>
+      {/each}
+      <p class="text-[10px] text-deep-500 px-1">
+        Names, defaults and limits follow the game's own DefaultPalWorldSettings.ini and the official configuration
+        docs (docs.palworldgame.com). Settings marked <span class="text-amber-300">perf</span> cost server performance
+        when raised.
+      </p>
     </div>
   {:else if tab === 'raw'}
     <div class="card space-y-3">
@@ -260,10 +276,6 @@
     <div class="card space-y-3">
       <div class="flex items-center justify-between">
         <h2 class="card-header !mb-0">Engine.ini — tick rate &amp; netcode</h2>
-        {#if canEdit}
-          <button onclick={saveEngineRaw} disabled={saving !== null || engineRawDraft === engineRawDraft && false}
-                  hidden aria-hidden="true"></button>
-        {/if}
       </div>
       <div class="space-y-2">
         {#each engineEntries as e (e.section + '/' + e.key)}
@@ -298,7 +310,7 @@
         <textarea bind:value={engineRawDraft} rows="12" spellcheck="false"
                   class="input w-full font-mono text-xs leading-relaxed mt-2" aria-label="Engine.ini contents"></textarea>
         {#if canEdit}
-          <button onclick={saveEngineRaw} disabled={saving !== null || engineRawDraft === rawDraft}
+          <button onclick={saveEngineRaw} disabled={saving !== null || engineRawDraft === engineRawText}
                   class="btn-primary text-xs px-4 py-1.5 mt-2 flex items-center gap-1.5 disabled:opacity-40">
             <Save size={13} /> {saving === 'engine' ? 'Saving…' : 'Save Engine.ini'}
           </button>

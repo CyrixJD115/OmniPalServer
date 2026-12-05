@@ -270,6 +270,10 @@ pub(super) async fn dispatch_authenticated(
             )
                 .into_response());
         }
+        ["worldsettings"] if write => {
+            s.require_for(u, "PROPERTIES_EDIT", svc).await?;
+            super::worldsettings::set_many(s, svc, b).await?
+        }
         ["worldsettings", "raw"] if write => {
             s.require_for(u, "PROPERTIES_EDIT", svc).await?;
             super::worldsettings::save_raw(s, svc, b).await?

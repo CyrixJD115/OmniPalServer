@@ -78,6 +78,14 @@ pub(super) fn audit_action(
             optional_string(b, "value", "").into(),
             "properties",
         ),
+        ["worldsettings"] if *method != Method::GET => (
+            "worldsettings.update_many".into(),
+            b["values"]
+                .as_object()
+                .map(|m| m.keys().cloned().collect::<Vec<_>>().join(","))
+                .unwrap_or_default(),
+            "properties",
+        ),
         ["worldsettings"] => ("worldsettings.view".into(), detail, "properties"),
         ["engine", "raw"] => ("engine.raw_update".into(), detail, "properties"),
         ["engine"] => ("engine.update".into(), detail, "properties"),
