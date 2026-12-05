@@ -293,7 +293,7 @@ pub(super) async fn dispatch_authenticated(
         }
         ["mods"] if read => {
             s.require_for(u, "MODS_VIEW", svc).await?;
-            super::mods::list(s, svc).await?
+            super::mods::list(svc).await?
         }
         ["mods", "enable"] if create => {
             s.require_for(u, "MODS_MANAGE", svc).await?;

@@ -122,7 +122,7 @@ pub struct LaunchContext {
     pub autostart: bool,
     pub docker: DockerConfig,
     pub palworld: PalworldInstanceConfig,
-    /// Paths of this instance (server/, mods/, backups/, …).
+    /// Paths of this instance (game/, backups/, …).
     pub paths: InstancePaths,
     /// Panel-level config for docker image / psp build context.
     pub global: GlobalLaunch,

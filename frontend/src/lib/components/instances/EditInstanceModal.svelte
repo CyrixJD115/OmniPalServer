@@ -70,7 +70,7 @@
               <span class="text-[11px]">Force re-download on next start</span>
             </label>
           </div>
-          <p class="text-[10px] text-deep-500 pl-6">Version changes reinstall on the next start (the old files are backed up inside the game volume). Native mods like PalZones need UE4SS v4.0.0 or newer.</p>
+          <p class="text-[10px] text-deep-500 pl-6">Version changes reinstall on the next start (the old files are backed up inside the server files). Native mods like PalZones need UE4SS v4.0.0 or newer.</p>
         {/if}
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" bind:checked={editForm.autostart} class="accent-pal-500" /> Start when the panel starts

@@ -33,10 +33,10 @@
   let restartNeeded = $state(false);
   let uploading = $state(false);
 
-  // Which tree is browsed: '' = the panel-owned instance directory,
-  // 'game' = the game volume (omnipal-<id>-game, mounted at /palworld in
-  // the container — UE4SS core, PalDefender, Win64-level files).
-  let root = $state<'' | 'game'>('');
+  // Which tree is browsed: 'game' = the server files (instances/<id>/game,
+  // the whole of /palworld in the container, laid out like a bare-metal
+  // server); '' = the panel's own files (backups, logs, panel state).
+  let root = $state<'' | 'game'>('game');
   function switchRoot(next: '' | 'game') {
     if (root === next) return;
     const mine = ++epoch;
@@ -72,7 +72,7 @@
 
   const crumbs = $derived.by(() => {
     const c = breadcrumbs(path);
-    if (root === 'game' && c.length > 0) c[0] = { name: 'game volume', path: '' };
+    if (root === 'game' && c.length > 0) c[0] = { name: 'server files', path: '' };
     return c;
   });
 
@@ -367,18 +367,18 @@
     <div class="flex border-2 border-deep-600/40 overflow-hidden shrink-0" role="tablist" aria-label="File tree">
       <button
         role="tab"
-        aria-selected={root === ''}
-        onclick={() => switchRoot('')}
-        class={"px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors " + (root === '' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
-        title="The panel-owned instance directory: Pal/Saved, UE4SS Lua mods, LogicMods, nativemods, steamapps, backups"
-      >Panel files</button>
-      <button
-        role="tab"
         aria-selected={root === 'game'}
         onclick={() => switchRoot('game')}
-        class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors border-l-2 border-deep-600/40 " + (root === 'game' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
-        title="The game volume (omnipal-<id>-game, /palworld in the container): UE4SS core, PalDefender, d3d9.dll, engine binaries — everything at the Win64 level"
-      >Game volume</button>
+        class={"px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors " + (root === 'game' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
+        title="The whole server install (/palworld in the container), laid out exactly like a bare-metal dedicated server: Pal/Saved, Pal/Binaries/Win64 (UE4SS, PalDefender, Mods), LogicMods, steamapps"
+      >Server files</button>
+      <button
+        role="tab"
+        aria-selected={root === ''}
+        onclick={() => switchRoot('')}
+        class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors border-l-2 border-deep-600/40 " + (root === '' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
+        title="The panel's own files for this instance: backups and logs"
+      >Panel files</button>
     </div>
     <div class="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto">
       {#each crumbs as crumb, i}
@@ -435,7 +435,7 @@
   <div class="flex flex-wrap items-center gap-3 text-[10px] uppercase tracking-wider text-deep-400">
     {#if root === 'game'}
       <span class="text-deep-300 normal-case tracking-normal">
-        Game volume root (/palworld in the container) — UE4SS core, PalDefender and other Win64-level files live under <span class="font-mono text-pal-300">Pal/Binaries/Win64</span>. Works while the server is stopped too.
+        Server root (/palworld in the container) — saves under <span class="font-mono text-pal-300">Pal/Saved/SaveGames</span>, UE4SS and PalDefender under <span class="font-mono text-pal-300">Pal/Binaries/Win64</span>.
       </span>
     {/if}
     {#if serverRunning}

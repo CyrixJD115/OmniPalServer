@@ -4,7 +4,7 @@
 //! `palworld::ue4ss`.
 
 use omnipal_core::error::{ApiError, Result};
-use omnipal_server::{docker_files, instances::Instance, palworld::ue4ss, server::Status};
+use omnipal_server::{instances::Instance, palworld::ue4ss, server::Status};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -40,26 +40,17 @@ fn native_mods(svc: &Instance) -> Vec<Value> {
     out
 }
 
-/// The UE4SS runtime version actually installed in the game volume (the
-/// `.ue4ss-version` marker the container installer writes), or None when it
-/// cannot be reached/read — pre-marker installs (≤ 3.0.1 era) and Docker
-/// being unreachable all land here as `None`.
-async fn installed_ue4ss_runtime(s: &AppState, svc: &Instance) -> Option<String> {
-    let backend = docker_files::GameBackend::resolve(&s.config, &svc.record()).await;
-    let target = backend.target(&docker_files::validate_rel(".ue4ss-version").ok()?);
-    let out = backend
-        .run(backend.plain_argv("/bin/cat", &["--", &target]))
-        .await
-        .ok()?;
-    if out.code != 0 {
-        return None;
-    }
-    let version = out.stdout.trim().to_owned();
+/// The UE4SS runtime version actually installed (the `.ue4ss-version`
+/// marker the container installer writes at the game root), or None for
+/// pre-marker installs (≤ 3.0.1 era) and instances never started.
+fn installed_ue4ss_runtime(svc: &Instance) -> Option<String> {
+    let version = std::fs::read_to_string(svc.paths.game.join(".ue4ss-version")).ok()?;
+    let version = version.trim().to_owned();
     (!version.is_empty() && version.len() <= 32).then_some(version)
 }
 
 /// `GET /mods`
-pub(super) async fn list(s: &AppState, svc: &Arc<Instance>) -> Result<Value> {
+pub(super) async fn list(svc: &Arc<Instance>) -> Result<Value> {
     let record = svc.record();
     let mods = tokio::task::spawn_blocking({
         let mods_dir = svc.paths.mods.clone();
@@ -68,12 +59,12 @@ pub(super) async fn list(s: &AppState, svc: &Arc<Instance>) -> Result<Value> {
     .await
     .map_err(|e| anyhow::anyhow!("serialize: {e}"))?;
     let logic = ue4ss::list_files(&svc.paths.logicmods, &[".pak"]);
-    let runtime_version = installed_ue4ss_runtime(s, svc).await;
+    let runtime_version = installed_ue4ss_runtime(svc);
     Ok(json!({
         "ue4ss": {
             "enabled": record.palworld.enable_ue4ss,
             "version": record.palworld.ue4ss_version,
-            // What the game volume actually carries (None = unknown/pre-marker).
+            // What the server files actually carry (None = unknown/pre-marker).
             "runtime_version": runtime_version,
             "installed": ue4ss::ue4ss_installed(&svc.paths.mods),
             "mods": serde_json::to_value(&mods).map_err(|e| anyhow::anyhow!("serialize: {e}"))?,

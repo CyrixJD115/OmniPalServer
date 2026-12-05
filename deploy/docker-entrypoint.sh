@@ -2,9 +2,8 @@
 # OmniPal panel entrypoint.
 #
 # Mirrors psp-palworld-server's own init.sh: when started as root, map the
-# unprivileged `omni` user onto PUID/PGID (so the bind-mounted game
-# directories — Pal/Saved, Mods, LogicMods, nativemods, steamapps — stay
-# writable by both the panel and the game container, which receives the same
+# unprivileged `omni` user onto PUID/PGID (so each instance's bind-mounted
+# game/ tree stays writable by both the panel and the game container, which receives the same
 # PUID/PGID), give it access to the host Docker socket, then drop to it for
 # the panel itself. Non-root starts run the command directly.
 set -e

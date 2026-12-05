@@ -4,7 +4,6 @@
 //! whitelist enforcer.
 pub mod backups;
 pub mod docker;
-pub mod docker_files;
 pub mod instances;
 mod journal;
 pub mod metrics;

@@ -49,7 +49,7 @@ async fn latest_build() -> Value {
 /// `GET /server/version`: installed build (bind-mounted Steam manifest),
 /// latest public build, and whether they differ.
 pub(super) async fn version_status(svc: &Arc<Instance>) -> Result<Value> {
-    let installed = version::installed(&svc.paths.root);
+    let installed = version::installed(&svc.paths.game);
     let latest = latest_build().await;
     let update_available = match (
         installed.manifest_id.as_deref(),

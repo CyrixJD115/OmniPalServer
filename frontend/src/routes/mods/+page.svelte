@@ -96,7 +96,7 @@
   }
 
   const running = $derived($serverStatus.status === 'running');
-  // The UE4SS runtime the game volume actually carries, when known: the
+  // The UE4SS runtime the server files actually carry, when known: the
   // container installer writes `.ue4ss-version`. A pre-marker runtime is a
   // ≤ 3.0.1-era install — exactly the case where modern native mods fail
   // with an undiagnosable missing-import abort.

@@ -34,7 +34,6 @@ pub(super) struct RunSpec {
     /// Publish the ports on this IP only; None = every interface.
     pub bind_ip: Option<String>,
     pub mounts: Vec<String>,
-    pub volume: String,
     pub env: Vec<(String, String)>,
     pub stop_grace: u64,
 }
@@ -44,7 +43,7 @@ pub(super) struct RunSpec {
 /// the one value that may never pass through: psp's init.sh refuses to run
 /// the game as PUID/PGID 0 and exits, which with the container restart
 /// policy becomes a crash loop — map it to the conventional 1000 pair.
-fn panel_uid_gid() -> (u32, u32) {
+pub fn panel_uid_gid() -> (u32, u32) {
     #[cfg(unix)]
     {
         sanitize_uid_gid(
@@ -101,8 +100,7 @@ pub(super) fn container_env(ctx: &LaunchContext, update: UpdateMode) -> Containe
 /// Full `docker run` argv for an instance. Detached: the daemon owns the
 /// container; the panel reads its logs and talks to the game through
 /// `docker exec rest-cli`. The image is the vendored psp-palworld-server
-/// build; game files live in the named volume, the four panel-owned
-/// directories plus `steamapps/` are bind-mounted from the instance dir.
+/// build; the instance's `game/` directory is the whole of `/palworld`.
 pub(super) fn docker_run_args(
     config: &Config,
     settings: &ServerSettings,
@@ -119,10 +117,13 @@ pub(super) fn docker_run_args(
     // UPDATE_ON_BOOT=false leaves start.sh without a server binary, the
     // container exits instantly and the restart policy crash-loops it. The
     // first start always installs.
+    // A manifest without the server binary (an install that never
+    // finished) is not an install either.
+    let installed = crate::palworld::version::installed(&ctx.paths.game).build_id;
     let update = effective_update_mode(
-        crate::palworld::version::installed(&ctx.paths.root)
-            .build_id
-            .as_deref(),
+        installed
+            .as_deref()
+            .filter(|_| ctx.paths.server_exe_path().is_file()),
         update,
     );
     let env = container_env(ctx, update);
@@ -148,7 +149,6 @@ pub(super) fn docker_run_args(
         query_port: ctx.query_port,
         bind_ip: ctx.docker.bind_ip.clone(),
         mounts,
-        volume: docker::game_volume(&ctx.instance_id),
         env: pairs.into_iter().collect(),
         stop_grace: stop_grace(settings),
     };
@@ -210,8 +210,6 @@ pub(super) fn run_args(spec: &RunSpec) -> Vec<std::ffi::OsString> {
         args.push("-p".into());
         args.push(format!("{}{}:{}/udp", prefix, spec.query_port, spec.query_port).into());
     }
-    args.push("-v".into());
-    args.push(format!("{}:/palworld", spec.volume).into());
     for mount in &spec.mounts {
         args.push("-v".into());
         args.push(mount.clone().into());
@@ -300,8 +298,7 @@ mod docker_args_tests {
             game_port: 8211,
             query_port: 27015,
             bind_ip: None,
-            mounts: vec!["/data/instances/t/server:/palworld/Pal/Saved".into()],
-            volume: "omnipal-test-game".into(),
+            mounts: vec!["/data/instances/t/game:/palworld".into()],
             env: vec![
                 ("PORT".into(), "8211".into()),
                 ("ADMIN_PASSWORD".into(), "secret".into()),
@@ -337,8 +334,9 @@ mod docker_args_tests {
         assert!(args.contains(&"27015:27015/udp".to_string()));
         // No REST port is ever published.
         assert!(!args.iter().any(|a| a.contains("8212")));
-        assert!(args.contains(&"omnipal-test-game:/palworld".to_string()));
-        assert!(args.contains(&"/data/instances/t/server:/palworld/Pal/Saved".to_string()));
+        assert!(args.contains(&"/data/instances/t/game:/palworld".to_string()));
+        // One tree: nothing is mounted over a part of /palworld.
+        assert_eq!(args.iter().filter(|a| *a == "-v").count(), 1);
         assert!(args.contains(&"PORT=8211".to_string()));
         assert!(args.contains(&"ADMIN_PASSWORD=secret".to_string()));
         // Image is the last argument and nothing follows: the image's own

@@ -17,12 +17,11 @@ The panel builds this tree into the `omnipal-palworld:psp-<commit>` image
 (see `Config::DEFAULT_DOCKER_IMAGE` in `omnipal-core`) whenever the image is
 missing, then runs one container per instance:
 
-- game files (SteamCMD download, Proton prefix, UE4SS runtime) in the
-  `omnipal-<id>-game` Docker volume mounted at `/palworld`;
-- the panel-owned directories bind-mounted exactly like psp's own
-  `docker-compose.yml`: `Pal/Saved`, `Pal/Binaries/Win64/Mods`,
-  `Pal/Content/Paks/LogicMods`, `nativemods` (plus `steamapps` so the panel
-  can read the install manifest);
+- the instance's `instances/<id>/game/` directory bind-mounted as the whole
+  of `/palworld` — one tree with the bare-metal layout (`Pal/Saved`,
+  `Pal/Binaries/Win64`, `Mods`, `LogicMods`, `nativemods`, `steamapps`),
+  nothing mounted over parts of it; the Proton prefix stays in the
+  container layer;
 - `DISABLE_GENERATE_SETTINGS=true` + `DISABLE_GENERATE_ENGINE=true` — the
   panel writes `PalWorldSettings.ini` / `Engine.ini` itself;
 - in-game control through the image's own `rest-cli` via `docker exec`.

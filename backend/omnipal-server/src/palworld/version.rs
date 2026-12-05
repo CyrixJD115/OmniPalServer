@@ -21,7 +21,8 @@ pub struct InstalledVersion {
 }
 
 /// Parse the ACF manifest Steam writes next to the game files. Bind-mounted
-/// at `instances/<id>/steamapps/appmanifest_2394010.acf`.
+/// at `instances/<id>/game/steamapps/appmanifest_2394010.acf`; pass the
+/// instance's `game/` directory.
 pub fn installed(server_dir_steamapps: &Path) -> InstalledVersion {
     let text = std::fs::read_to_string(
         server_dir_steamapps

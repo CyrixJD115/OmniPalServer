@@ -6,16 +6,16 @@
   import { FolderTree, Info } from '@lucide/svelte';
 
   const canWrite = $derived($userPermissions.includes('FILES_WRITE'));
-  // The explorer roots at the instance directory; these are the folders
-  // that mean something to the game container (the rest is panel state).
-  const layout: Array<{ dir: string; mounts: string; note: string }> = [
-    { dir: 'server/', mounts: '/palworld/Pal/Saved', note: 'PalWorldSettings.ini, Engine.ini, SaveGames/<world>/, game logs' },
-    { dir: 'mods/', mounts: '/palworld/Pal/Binaries/Win64/Mods', note: 'UE4SS script mods + mods.txt' },
-    { dir: 'logicmods/', mounts: '/palworld/Pal/Content/Paks/LogicMods', note: 'UE4SS Blueprint mods (.pak)' },
-    { dir: 'nativemods/', mounts: '/palworld/nativemods', note: 'native / proxy-DLL mods, synced into Win64 on boot' },
-    { dir: 'steamapps/', mounts: '/palworld/steamapps', note: 'Steam install manifest (build id)' },
-    { dir: 'backups/', mounts: '—', note: 'compressed archives the panel makes (.trash, .pre-restore)' },
-    { dir: 'Game volume', mounts: '/palworld (whole game volume)', note: 'switch the explorer to “Game volume”: UE4SS core (UE4SS.dll, UE4SS-settings.ini), PalDefender/, d3d9.dll — everything at the Win64 level and above' },
+  // "Server files" is the whole of /palworld — the same tree a bare-metal
+  // dedicated server has. These are the folders in it that matter most.
+  const layout: Array<{ dir: string; note: string }> = [
+    { dir: 'Pal/Saved/Config/WindowsServer/', note: 'PalWorldSettings.ini, Engine.ini' },
+    { dir: 'Pal/Saved/SaveGames/', note: 'one folder per world (Level.sav, Players/, backup/)' },
+    { dir: 'Pal/Binaries/Win64/', note: 'server executable, UE4SS core (UE4SS.dll, UE4SS-settings.ini), PalDefender/, d3d9.dll' },
+    { dir: 'Pal/Binaries/Win64/Mods/', note: 'UE4SS script mods + mods.txt' },
+    { dir: 'Pal/Content/Paks/LogicMods/', note: 'UE4SS Blueprint mods (.pak)' },
+    { dir: 'nativemods/', note: 'native / proxy-DLL mods, synced into Win64 on boot' },
+    { dir: 'steamapps/', note: 'Steam install manifest (build id)' },
   ];
 </script>
 
@@ -29,14 +29,13 @@
 
   <details class="card !p-3 text-xs">
     <summary class="cursor-pointer flex items-center gap-2 text-deep-300 hover:text-deep-100 select-none">
-      <Info size={14} class="text-pal-400" /> What lives in this instance directory
+      <Info size={14} class="text-pal-400" /> What lives in the server files
     </summary>
     <div class="mt-2 overflow-x-auto">
       <table class="w-full text-[11px]">
         <thead>
           <tr class="text-deep-400 uppercase tracking-wider text-[10px] border-b border-deep-600/30">
             <th class="text-left py-1 pr-3 font-medium">Folder</th>
-            <th class="text-left py-1 pr-3 font-medium">In the game container</th>
             <th class="text-left py-1 font-medium">Contains</th>
           </tr>
         </thead>
@@ -44,15 +43,14 @@
           {#each layout as row (row.dir)}
             <tr class="border-b border-deep-700/20 last:border-0">
               <td class="py-1 pr-3 font-mono text-pal-300">{row.dir}</td>
-              <td class="py-1 pr-3 font-mono text-deep-300">{row.mounts}</td>
               <td class="py-1 text-deep-400">{row.note}</td>
             </tr>
           {/each}
         </tbody>
       </table>
       <p class="text-[10px] text-deep-500 mt-2">
-        Edits under server/, mods/, logicmods/, nativemods/ and the game volume need a server restart to take effect.
-        Panel state (server_settings.yaml, whitelist.yaml, players.json, bans.yaml) is edited through its own pages, not here.
+        Server files are the whole of /palworld in the game container, one tree exactly like a bare-metal server. Edits there take effect on the next server start.
+        Panel files hold the panel's own backups and logs; panel state (server_settings.yaml, whitelist.yaml, players.json, bans.yaml) is edited through its own pages.
       </p>
     </div>
   </details>

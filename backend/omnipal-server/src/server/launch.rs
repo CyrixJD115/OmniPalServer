@@ -238,6 +238,30 @@ pub(super) async fn launch(
         }
         _ => {
             docker::rm(&container).await;
+            // Instances from before the single game/ tree kept the install
+            // in a named volume: bring it over once, then drop the volume.
+            if crate::docker::volume_exists(&crate::docker::legacy_game_volume(&ctx.instance_id))
+                .await
+            {
+                console
+                    .publish(
+                        "[LOCAL] Moving the old game volume into this instance's game/ folder \
+                         (one-time; server binaries, UE4SS, PalDefender)…"
+                            .into(),
+                        "panel",
+                        false,
+                    )
+                    .await;
+                crate::docker::import_legacy_volume(&ctx.instance_id, &ctx.paths, &image).await?;
+                console
+                    .publish(
+                        "[LOCAL] Game volume imported; every server file now lives in game/."
+                            .into(),
+                        "panel",
+                        false,
+                    )
+                    .await;
+            }
             let args = docker_run_args(config, settings, ctx, update.clone())?;
             let output = tokio::time::timeout(
                 Duration::from_secs(120),

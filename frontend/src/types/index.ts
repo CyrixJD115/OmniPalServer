@@ -466,8 +466,8 @@ export interface FolderEntry {
 
 export interface ExplorerListing {
   path: string;
-  /** Which tree this listing came from: 'panel' (instance dir) or 'game'
-   * (the game volume, omnipal-<id>-game). */
+  /** Which tree this listing came from: 'panel' (the panel's own files) or
+   * 'game' (the server files, instances/<id>/game = /palworld). */
   root?: string;
   entries: ExplorerEntry[];
   truncated: boolean;

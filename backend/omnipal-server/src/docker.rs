@@ -143,8 +143,8 @@ pub async fn rm(container: &str) {
     .await;
 }
 
-/// Remove the instance's game-files named volume (best effort; fails when
-/// the volume is still mounted by a running container).
+/// Remove a Docker named volume (best effort; fails when the volume is
+/// still mounted by a container).
 pub async fn remove_volume(volume: &str) {
     let _ = tokio::time::timeout(
         DOCKER_TIMEOUT,
@@ -158,11 +158,73 @@ pub async fn remove_volume(volume: &str) {
     .await;
 }
 
-/// The Docker named volume holding one instance's game files (SteamCMD
-/// download, Proton prefix, UE4SS runtime). Game files stay in a volume, not
-/// a bind mount, exactly like psp-palworld-server recommends.
-pub fn game_volume(instance_id: &str) -> String {
+/// Whether a Docker named volume exists.
+pub async fn volume_exists(volume: &str) -> bool {
+    tokio::time::timeout(
+        DOCKER_TIMEOUT,
+        tokio::process::Command::new("docker")
+            .args(["volume", "inspect", volume])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status(),
+    )
+    .await
+    .is_ok_and(|s| s.is_ok_and(|s| s.success()))
+}
+
+/// The named volume older panels kept the game install in, with the
+/// panel-owned directories bind-mounted over parts of it. Current instances
+/// keep the whole install in `instances/<id>/game/`; this name only exists
+/// to import and then remove that old volume.
+pub fn legacy_game_volume(instance_id: &str) -> String {
     format!("omnipal-{}-game", instance_id)
+}
+
+/// Copy an old instance's game volume (server binaries, UE4SS, PalDefender
+/// and anything else at the Win64 level) into its `game/` directory, then
+/// drop the volume. Files already in `game/` win — they are the panel-owned
+/// directories migrated from the old bind mounts, which the volume only
+/// ever held as empty mountpoints. No-op when no such volume exists.
+/// The container must be stopped (the caller is about to `docker run`).
+pub async fn import_legacy_volume(
+    instance_id: &str,
+    paths: &InstancePaths,
+    image: &str,
+) -> anyhow::Result<bool> {
+    let volume = legacy_game_volume(instance_id);
+    if !volume_exists(&volume).await {
+        return Ok(false);
+    }
+    tokio::fs::create_dir_all(&paths.game).await?;
+    let (uid, gid) = crate::server::panel_uid_gid();
+    let output = tokio::time::timeout(
+        Duration::from_secs(30 * 60),
+        tokio::process::Command::new("docker")
+            .args(["run", "--rm", "-u", &format!("{uid}:{gid}"), "-v"])
+            .arg(format!("{volume}:/from:ro"))
+            .arg("-v")
+            .arg(format!("{}:/to", host_side_path(&paths.game).display()))
+            .args(["--entrypoint", "/bin/sh", image, "-c"])
+            // --skip-old-files: never replace what game/ already holds.
+            .arg("tar -C /from -cf - . | tar -C /to -xf - --skip-old-files --no-same-owner")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output(),
+    )
+    .await
+    .context("importing the old game volume timed out")?
+    .context("failed to run docker for the game volume import")?;
+    if !output.status.success() {
+        bail!(
+            "copying volume {volume} into {} failed: {}",
+            paths.game.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    remove_volume(&volume).await;
+    Ok(true)
 }
 
 /// `docker logs -f` reader argv: streams the container's console output
@@ -179,8 +241,9 @@ pub fn logs_argv(container: &str, tail: u64) -> Vec<std::ffi::OsString> {
     ]
 }
 
-/// Every file Docker sees for one instance: the game volume plus the four
-/// panel-owned bind mounts (same layout as psp's own compose file).
+/// Every file Docker sees for one instance: `game/` as the whole of
+/// `/palworld` (one tree, laid out like a bare-metal server — no overlay
+/// mounts hiding parts of it), plus any operator extras.
 pub fn mount_args(
     paths: &InstancePaths,
     allow_host_mounts: bool,
@@ -190,28 +253,10 @@ pub fn mount_args(
     // inside the panel container: a literal "/data/instances/..." would
     // point at an empty host directory (or silently mint a blank world).
     // Translate the panel-visible paths into their host-side locations.
-    let mut mounts = vec![
-        format!(
-            "{}:/palworld/Pal/Saved",
-            host_side_path(&paths.server).display()
-        ),
-        format!(
-            "{}:/palworld/Pal/Binaries/Win64/Mods",
-            host_side_path(&paths.mods).display()
-        ),
-        format!(
-            "{}:/palworld/Pal/Content/Paks/LogicMods",
-            host_side_path(&paths.logicmods).display()
-        ),
-        format!(
-            "{}:/palworld/nativemods",
-            host_side_path(&paths.nativemods).display()
-        ),
-        format!(
-            "{}:/palworld/steamapps",
-            host_side_path(&paths.steamapps).display()
-        ),
-    ];
+    let mut mounts = vec![format!(
+        "{}:/palworld",
+        host_side_path(&paths.game).display()
+    )];
     for spec in extra {
         let parts: Vec<&str> = spec.split(':').collect();
         anyhow::ensure!(
@@ -529,23 +574,10 @@ mod tests {
     }
 
     #[test]
-    fn mounts_match_the_psp_compose_layout() {
+    fn the_whole_game_tree_is_one_mount() {
         let paths = InstancePaths::new(std::path::Path::new("/data"), "pals");
         let mounts = mount_args(&paths, false, &[]).unwrap();
-        assert!(mounts.contains(&"/data/instances/pals/server:/palworld/Pal/Saved".to_string()));
-        assert!(
-            mounts.contains(
-                &"/data/instances/pals/mods:/palworld/Pal/Binaries/Win64/Mods".to_string()
-            )
-        );
-        assert!(mounts.contains(
-            &"/data/instances/pals/logicmods:/palworld/Pal/Content/Paks/LogicMods".to_string()
-        ));
-        assert!(
-            mounts.contains(&"/data/instances/pals/nativemods:/palworld/nativemods".to_string())
-        );
-        // steamapps is exposed so the panel can read the appmanifest.
-        assert!(mounts.contains(&"/data/instances/pals/steamapps:/palworld/steamapps".to_string()));
+        assert_eq!(mounts, vec!["/data/instances/pals/game:/palworld".to_string()]);
         // Host mounts need the opt-in.
         assert!(
             mount_args(
@@ -564,7 +596,7 @@ mod tests {
 
     #[test]
     fn volumes_and_logs_argv() {
-        assert_eq!(game_volume("pals"), "omnipal-pals-game");
+        assert_eq!(legacy_game_volume("pals"), "omnipal-pals-game");
         let argv = logs_argv("omnipal-pals", 200);
         let plain: Vec<String> = argv
             .iter()

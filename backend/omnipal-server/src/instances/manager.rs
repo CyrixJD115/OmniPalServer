@@ -537,7 +537,9 @@ impl InstanceManager {
             {
                 tracing::warn!(%e, dir = %root.display(), "instance data cleanup failed");
             }
-            crate::docker::remove_volume(&crate::docker::game_volume(id)).await;
+            // Instances that predate the single game/ tree may still own a
+            // never-imported game volume.
+            crate::docker::remove_volume(&crate::docker::legacy_game_volume(id)).await;
         }
         Ok(())
     }

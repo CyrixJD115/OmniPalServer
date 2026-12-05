@@ -41,12 +41,53 @@ pub(super) fn server_paths(paths: &InstancePaths) -> ServerPaths {
     }
 }
 
+/// Move a pre-`game/` instance (panel dirs bind-mounted over a named
+/// volume) into the single `game/` tree. A container still running on the
+/// old mounts is stopped first — its bind sources are about to move, and a
+/// daemon-side revive would mount fresh empty directories in their place —
+/// and the caller restarts it on the new layout. Returns whether it was
+/// running. Runs before anything else can write into `game/`.
+async fn migrate_legacy_layout(id: &str, paths: &InstancePaths) -> bool {
+    if paths.legacy_dirs().is_empty() {
+        return false;
+    }
+    let container = container_name(id);
+    let was_running = crate::docker::state(&container).await.as_deref() == Some("running");
+    if was_running {
+        tracing::info!(instance = %id, "stopping the container to move it onto the single game/ tree");
+        let grace = std::fs::read_to_string(&paths.settings_path)
+            .ok()
+            .and_then(|t| serde_yaml::from_str::<ServerSettings>(&t).ok())
+            .unwrap_or_default();
+        let _ = crate::docker::set_restart_policy(&container, "no").await;
+        if let Err(e) =
+            crate::docker::stop(&container, grace.stop_timeout + grace.kill_timeout).await
+        {
+            tracing::error!(instance = %id, %e, "could not stop the container; layout migration postponed");
+            return false;
+        }
+    }
+    // The old container's mounts point at the old paths: never let docker
+    // start it again.
+    crate::docker::rm(&container).await;
+    let moving = paths.clone();
+    match tokio::task::spawn_blocking(move || moving.migrate_legacy_layout()).await {
+        Ok(Ok(moved)) => {
+            tracing::info!(instance = %id, ?moved, "moved instance files into game/")
+        }
+        Ok(Err(e)) => tracing::error!(instance = %id, %e, "instance layout migration failed"),
+        Err(e) => tracing::error!(instance = %id, %e, "instance layout migration panicked"),
+    }
+    was_running
+}
+
 /// Build every service for one instance from its record.
 pub(super) async fn build_instance(
     config: &Arc<Config>,
     record: InstanceRecord,
 ) -> anyhow::Result<Arc<Instance>> {
     let paths = record.paths(&config.data_dir);
+    let restart_after_migration = migrate_legacy_layout(&record.id, &paths).await;
     paths.ensure_dirs().await?;
     // Seed the supervisor settings file once so the file always exists.
     if !paths.settings_path.exists() {
@@ -124,6 +165,12 @@ pub(super) async fn build_instance(
         }
         Ok(_) => {}
         Err(e) => tracing::debug!(%e, "container adoption skipped"),
+    }
+    if restart_after_migration {
+        // Its game volume is imported into game/ as part of this start.
+        if let Err(e) = instance.server.action("start").await {
+            tracing::error!(instance = %instance.record().id, %e, "restart after layout migration failed");
+        }
     }
     Ok(instance)
 }

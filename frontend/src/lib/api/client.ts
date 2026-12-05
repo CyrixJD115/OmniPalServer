@@ -403,9 +403,8 @@ export const api = {
     request<{ base: string; dirs: Array<{ name: string; path: string }> }>(`/backups/folders${base ? `?base=${encodeURIComponent(base)}` : ''}`),
 
   // Instance file explorer (instance id in the path). `root` selects the
-  // tree: '' = the panel-owned instance dir, 'game' = the game volume
-  // (omnipal-<id>-game, /palworld in the container — UE4SS core,
-  // PalDefender, Win64-level files).
+  // tree: '' = the panel's own files (backups, logs), 'game' = the server
+  // files (instances/<id>/game, the whole of /palworld in the container).
   listExplorer: (instanceId: string, path = '', root = '') => {
     const usp = new URLSearchParams();
     if (path) usp.set('path', path);

@@ -94,7 +94,7 @@ impl ServerManager {
             .map_or(0.0, |i| i.elapsed().as_secs_f64());
         // Installed build id from the bind-mounted Steam manifest (cheap file
         // read; empty when the server has never been installed).
-        s.build_id = version::installed(&launch.paths.root).build_id;
+        s.build_id = version::installed(&launch.paths.game).build_id;
         s
     }
     /// The docker container this instance owns.

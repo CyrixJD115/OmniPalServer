@@ -96,7 +96,7 @@
   const ue4ssEnabled = $derived($activeInstance?.palworld?.enable_ue4ss === true);
   const tabs = $derived([
     { id: 'console' as const, label: 'Console', icon: TerminalSquare, count: null as number | null },
-    // UE4SS writes UE4SS.log into the game volume whenever it is enabled.
+    // UE4SS writes UE4SS.log into the server files whenever it is enabled.
     ...(ue4ssEnabled
       ? [{ id: 'ue4ss' as const, label: 'UE4SS', icon: ScrollText, count: null as number | null }]
       : []),
@@ -105,7 +105,7 @@
   ]);
 
   // ---- UE4SS.log / PalDefender log streams (polled file tails) ----
-  // The game writes both into the game volume; the files/tail endpoint
+  // The game writes both into the server files; the files/tail endpoint
   // reads the last N bytes through docker, so no PTY or extra stream is
   // needed. Content REPLACES each poll: stateless, no offset math.
   let logTab = $state<'ue4ss' | 'paldefender'>('ue4ss');
@@ -228,7 +228,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
         <h2 class="card-header !mb-0 flex items-center gap-2">
           {#if tab === 'ue4ss'}<ScrollText size={13} class="text-pal-400" /> UE4SS.log{:else}<ShieldCheck size={13} class="text-teal-400" /> PalDefender log{/if}
-          <span class="text-[10px] normal-case tracking-normal text-deep-400 font-sans">game volume · {logMeta?.path ?? (tab === 'ue4ss' ? 'Pal/Binaries/Win64/UE4SS.log' : 'PalDefender/Logs (newest)')}</span>
+          <span class="text-[10px] normal-case tracking-normal text-deep-400 font-sans">server files · {logMeta?.path ?? (tab === 'ue4ss' ? 'Pal/Binaries/Win64/UE4SS.log' : 'PalDefender/Logs (newest)')}</span>
         </h2>
         <div class="flex items-center gap-2 text-[10px] text-deep-400">
           {#if logMeta?.truncated}<span>showing the last {Math.round((logMeta.size > 49152 ? 49152 : logMeta.size) / 1024)} KiB</span>{/if}

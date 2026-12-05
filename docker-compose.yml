@@ -44,7 +44,8 @@ services:
       # image and creates/attaches game containers.
       - /var/run/docker.sock:/var/run/docker.sock
       # One volume for everything the panel persists (instances, accounts,
-      # logs, cache). Game files live in per-instance volumes the panel makes.
+      # logs, cache), including each instance's game/ tree, which the panel
+      # bind-mounts as /palworld in that instance's game container.
       - omnipal-data:/data
 volumes:
   omnipal-data:
