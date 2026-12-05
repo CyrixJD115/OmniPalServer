@@ -110,7 +110,7 @@ ban-list checks). Facts only; cite the original pages if in doubt.
 
 ## Whitelist
 - No native whitelist. Options: join password, kick-on-join bots (REST poll,
-  small race window), PalDefender (standalone DLL, `nativemods/PalDefender/`
+  small race window), PalDefender (standalone DLL loose in `Pal/Binaries/Win64`, config in `Win64/PalDefender/`
   with `Config.json` `useWhitelist` + `WhiteList.json`; also Discord logs,
   anti-cheat). Panel implements the REST poll approach.
 
@@ -119,7 +119,7 @@ ban-list checks). Facts only; cite the original pages if in doubt.
   supercronic, DepotDownloader; scripts in `/home/steam/server`; `init.sh`
   handles PUID/PGID via usermod then `su steam`; `start.sh`: installs via
   SteamCMD (`+@sSteamCmdForcePlatformType windows`), installs UE4SS if
-  enabled, syncs nativemods, builds `STARTARGS` from env, generates
+  enabled, derives proxy-DLL overrides from Win64, builds `STARTARGS` from env, generates
   PalWorldSettings.ini/Engine.ini UNLESS `DISABLE_GENERATE_SETTINGS=true` /
   `DISABLE_GENERATE_ENGINE=true` (panel sets both), writes crontab from
   BACKUP_/AUTO_UPDATE_/AUTO_REBOOT_ env, runs supercronic, launches

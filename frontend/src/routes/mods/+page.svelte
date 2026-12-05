@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * Mods: UE4SS script mods (Mods/ + mods.txt), logic mods (.pak in
-   * LogicMods/) and native/proxy DLL mods (nativemods/). Uploads are
+   * Mods: UE4SS script mods (Win64/Mods/ + mods.txt), logic mods (.pak in
+   * LogicMods/) and native/proxy DLL mods (loose in Win64/). Uploads are
    * auto-classified server-side; toggles rewrite mods.txt.
    */
   import { api } from '$lib/api/client';
@@ -212,8 +212,8 @@
     <div class="card">
       {#if native.length === 0}
         <p class="text-deep-400 text-center py-6 text-xs">
-          No native mods. Proxy-DLL mods (e.g. PalDefender) are synced from <code>nativemods/</code> into <code>Win64/</code> on boot,
-          with WINEDLLOVERRIDES for the known proxy names (d3d9, d3d11, dinput8, dxgi, winhttp, version, winmm, xinput1_3).
+          No native mods. Proxy-DLL mods (e.g. PalDefender) live directly in <code>Pal/Binaries/Win64/</code>, like on a bare-metal server;
+          the server loads the known proxy names (d3d9, d3d11, dinput8, dxgi, winhttp, version, winmm, xinput1_3) on start.
         </p>
       {:else}
         {#each native as m (m.name)}

@@ -29,7 +29,6 @@ mod supervisor;
 mod types;
 
 pub use console::{Console, Replay};
-pub use docker::panel_uid_gid;
 pub use helpers::{detect_level, now};
 pub use launch::generated_admin_password;
 pub use manager::ServerManager;

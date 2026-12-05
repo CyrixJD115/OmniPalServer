@@ -1,7 +1,7 @@
 //! Docker plumbing shared by the supervisor and the metrics loop:
 //! container state inspection, the stop/kill ladder, image builds from the
-//! vendored psp-palworld-server tree, container `exec`, named-volume
-//! cleanup, and the console bridge (`docker logs -f`).
+//! vendored psp-palworld-server tree, container `exec`, the instance's
+//! `/palworld` mount, and the console bridge (`docker logs -f`).
 //!
 //! Supervision split: the container's restart policy (`--restart
 //! unless-stopped`) owns keeping the server alive across crashes, reboots,
@@ -141,90 +141,6 @@ pub async fn rm(container: &str) {
             .status(),
     )
     .await;
-}
-
-/// Remove a Docker named volume (best effort; fails when the volume is
-/// still mounted by a container).
-pub async fn remove_volume(volume: &str) {
-    let _ = tokio::time::timeout(
-        DOCKER_TIMEOUT,
-        tokio::process::Command::new("docker")
-            .args(["volume", "rm", "-f", volume])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-    )
-    .await;
-}
-
-/// Whether a Docker named volume exists.
-pub async fn volume_exists(volume: &str) -> bool {
-    tokio::time::timeout(
-        DOCKER_TIMEOUT,
-        tokio::process::Command::new("docker")
-            .args(["volume", "inspect", volume])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-    )
-    .await
-    .is_ok_and(|s| s.is_ok_and(|s| s.success()))
-}
-
-/// The named volume older panels kept the game install in, with the
-/// panel-owned directories bind-mounted over parts of it. Current instances
-/// keep the whole install in `instances/<id>/game/`; this name only exists
-/// to import and then remove that old volume.
-pub fn legacy_game_volume(instance_id: &str) -> String {
-    format!("omnipal-{}-game", instance_id)
-}
-
-/// Copy an old instance's game volume (server binaries, UE4SS, PalDefender
-/// and anything else at the Win64 level) into its `game/` directory, then
-/// drop the volume. Files already in `game/` win — they are the panel-owned
-/// directories migrated from the old bind mounts, which the volume only
-/// ever held as empty mountpoints. No-op when no such volume exists.
-/// The container must be stopped (the caller is about to `docker run`).
-pub async fn import_legacy_volume(
-    instance_id: &str,
-    paths: &InstancePaths,
-    image: &str,
-) -> anyhow::Result<bool> {
-    let volume = legacy_game_volume(instance_id);
-    if !volume_exists(&volume).await {
-        return Ok(false);
-    }
-    tokio::fs::create_dir_all(&paths.game).await?;
-    let (uid, gid) = crate::server::panel_uid_gid();
-    let output = tokio::time::timeout(
-        Duration::from_secs(30 * 60),
-        tokio::process::Command::new("docker")
-            .args(["run", "--rm", "-u", &format!("{uid}:{gid}"), "-v"])
-            .arg(format!("{volume}:/from:ro"))
-            .arg("-v")
-            .arg(format!("{}:/to", host_side_path(&paths.game).display()))
-            .args(["--entrypoint", "/bin/sh", image, "-c"])
-            // --skip-old-files: never replace what game/ already holds.
-            .arg("tar -C /from -cf - . | tar -C /to -xf - --skip-old-files --no-same-owner")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output(),
-    )
-    .await
-    .context("importing the old game volume timed out")?
-    .context("failed to run docker for the game volume import")?;
-    if !output.status.success() {
-        bail!(
-            "copying volume {volume} into {} failed: {}",
-            paths.game.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    remove_volume(&volume).await;
-    Ok(true)
 }
 
 /// `docker logs -f` reader argv: streams the container's console output
@@ -596,7 +512,6 @@ mod tests {
 
     #[test]
     fn volumes_and_logs_argv() {
-        assert_eq!(legacy_game_volume("pals"), "omnipal-pals-game");
         let argv = logs_argv("omnipal-pals", 200);
         let plain: Vec<String> = argv
             .iter()

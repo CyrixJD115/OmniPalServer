@@ -7,8 +7,9 @@
 //!
 //! The list persists per instance in `whitelist.yaml` so it survives
 //! container rebuilds. For a hardened, in-server alternative see
-//! PalDefender (`nativemods/PalDefender/WhiteList.json` + `useWhitelist`
-//! in its `Config.json`) — editable through the Files page when installed.
+//! PalDefender (`Pal/Binaries/Win64/PalDefender/WhiteList.json` +
+//! `useWhitelist` in its `Config.json`) — editable through the Files page
+//! when installed.
 
 use omnipal_core::files::atomic_write;
 use serde::{Deserialize, Serialize};

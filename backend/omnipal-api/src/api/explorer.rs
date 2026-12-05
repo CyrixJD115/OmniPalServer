@@ -1,24 +1,17 @@
 //! Instance-scoped file explorer: confined list/download/upload/edit/mkdir/
-//! rename/delete over TWO views of the instance directory:
-//!
-//! - `?root=game` — the SERVER FILES: `instances/<id>/game/`, which is the
-//!   whole of `/palworld` in the game container. One tree, laid out exactly
-//!   like a bare-metal dedicated server (`Pal/Saved/SaveGames`,
-//!   `Pal/Binaries/Win64` with UE4SS and PalDefender, `Mods/`,
-//!   `LogicMods/`, `steamapps/`, …). What is listed here is what the game
-//!   sees, running or stopped.
-//! - default (`root` absent) — the PANEL FILES: `instances/<id>/` minus
-//!   `game/` (backups, console journals, panel state). The `game/` subtree
-//!   is only reachable through the server-files view, so one file never has
-//!   two explorer paths.
+//! rename/delete over ONE tree — the server install, `instances/<id>/game/`,
+//! which is the whole of `/palworld` in the game container. It is laid out
+//! exactly like a bare-metal `PalServer/` folder (`Pal/Saved/SaveGames`,
+//! `Pal/Binaries/Win64` with UE4SS and PalDefender, `Content/Paks/~mods`,
+//! `LogicMods`, `steamapps`, …): what is listed is what the game sees,
+//! running or stopped. The panel's own state (settings, whitelist, ledgers,
+//! backups, logs) sits outside that tree and is managed by its own pages.
 //!
 //! SECURITY: every operation resolves through the ONE shared confinement
 //! helper `omnipal_core::files::safe_path` — absolute paths, `..` segments,
 //! and symlinks (which could bridge outside the root) are all rejected
-//! there. Upload names go through `sanitize_filename`. Files the panel
-//! manages through dedicated APIs (instance settings, whitelist, player and
-//! ban ledgers) are unreachable through the explorer in any direction,
-//! including as part of a recursive delete of an ancestor.
+//! there, so nothing outside the server folder is reachable. Upload names
+//! go through `sanitize_filename`.
 use axum::{
     body::Body,
     extract::Multipart,
@@ -27,7 +20,7 @@ use axum::{
 };
 use omnipal_core::{
     error::{ApiError, Result},
-    files::{atomic_write, atomic_write_shared, safe_path, sanitize_filename},
+    files::{atomic_write_shared, safe_path, sanitize_filename},
 };
 use omnipal_server::instances::Instance;
 use serde_json::{Value, json};
@@ -44,92 +37,15 @@ use crate::auth::User;
 pub(super) const MAX_LIST_ENTRIES: usize = 2000;
 /// Hard upload cap for one explorer file.
 pub(super) const MAX_UPLOAD_BYTES: u64 = 100 * 1024 * 1024;
-/// Panel-managed files the explorer must never read, write, move, or delete
-/// (directly or inside a recursive delete of an ancestor). Relative to the
-/// instance root, `/`-separated.
-const PROTECTED: [&str; 5] = [
-    "server_settings.yaml",
-    "backup_settings.yaml",
-    "whitelist.yaml",
-    "players.json",
-    "bans.yaml",
-];
-/// The instance-root entry that IS the server-files view.
-const GAME_DIR: &str = "game";
 
-/// Which tree an explorer request addresses: the panel's own files
-/// (default) or the server install (`?root=game`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Root {
-    Panel,
-    Game,
+/// Confine `rel` under the server folder.
+async fn confine(svc: &Instance, rel: &str) -> Result<PathBuf> {
+    safe_path(&svc.paths.game, FsPath::new(rel)).await
 }
 
-fn parse_root(q: &HashMap<String, String>) -> Root {
-    match q.get("root").map(String::as_str) {
-        Some("game") => Root::Game,
-        _ => Root::Panel,
-    }
-}
-
-fn root_name(root: Root) -> &'static str {
-    match root {
-        Root::Panel => "panel",
-        Root::Game => "game",
-    }
-}
-
-/// The directory a root's relative paths resolve against.
-fn root_dir(svc: &Instance, root: Root) -> PathBuf {
-    match root {
-        Root::Panel => svc.paths.root.clone(),
-        Root::Game => svc.paths.game.clone(),
-    }
-}
-
-/// Refuse a path that would touch a panel-managed file directly or as part
-/// of an ancestor (panel root only), or reach the server install through
-/// the panel view. An empty relative path (the root itself) matches too.
-fn guard(root: Root, rel: &str) -> Result<()> {
-    if root == Root::Game {
-        return Ok(());
-    }
-    let norm = rel.replace('\\', "/");
-    let norm = norm.trim_matches('/');
-    for p in PROTECTED {
-        if norm.is_empty() || norm == p || p.starts_with(&format!("{norm}/")) {
-            return Err(ApiError::forbidden(
-                "That path is managed by a dedicated panel API and cannot be touched here",
-            ));
-        }
-    }
-    if norm == GAME_DIR || norm.starts_with(&format!("{GAME_DIR}/")) {
-        return Err(ApiError::bad(
-            "Server files are browsed in the Server files view (root=game)",
-        ));
-    }
-    Ok(())
-}
-
-/// Confine `rel` under the root's directory.
-async fn confine(svc: &Instance, root: Root, rel: &str) -> Result<PathBuf> {
-    safe_path(&root_dir(svc, root), FsPath::new(rel)).await
-}
-
-/// The game reads the whole install at boot: changes there take effect on
-/// the next start. Panel files never need one.
-fn restart_hint(root: Root) -> bool {
-    root == Root::Game
-}
-
-/// Write one file: the server tree keeps the game's normal permissions,
-/// panel files stay private.
-async fn write_file(root: Root, target: &FsPath, bytes: &[u8]) -> anyhow::Result<()> {
-    match root {
-        Root::Game => atomic_write_shared(target, bytes).await,
-        Root::Panel => atomic_write(target, bytes).await,
-    }
-}
+/// The game reads its install at boot: changes take effect on the next
+/// start.
+const RESTART_HINT: bool = true;
 
 async fn exists(p: &FsPath) -> Result<bool> {
     Ok(tokio::fs::try_exists(p)
@@ -147,33 +63,24 @@ fn modified_secs(m: &std::fs::Metadata) -> u64 {
 
 /// GET /instances/{id}/files?path=... — one directory listing, dirs first,
 /// names ascending, capped at [`MAX_LIST_ENTRIES`] with a `truncated` flag.
-/// `?root=game` lists the server install instead of the panel files.
 pub(super) async fn list(
     _s: &AppState,
     svc: &Instance,
     q: &HashMap<String, String>,
 ) -> Result<Value> {
     let rel = q.get("path").map(String::as_str).unwrap_or("");
-    let root = parse_root(q);
-    if !rel.is_empty() {
-        guard(root, rel)?;
-    }
-    let dir = confine(svc, root, rel).await?;
+    let dir = confine(svc, rel).await?;
     if !exists(&dir).await? {
         return Err(ApiError::missing("Directory not found"));
     }
     if !tokio::fs::metadata(&dir).await?.is_dir() {
         return Err(ApiError::bad("Not a directory"));
     }
-    let hide_game = root == Root::Panel && rel.trim_matches('/').is_empty();
     let mut entries = Vec::new();
     let mut read = tokio::fs::read_dir(&dir).await?;
     let mut truncated = false;
     while let Some(entry) = read.next_entry().await? {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if hide_game && name == GAME_DIR {
-            continue;
-        }
         if entries.len() >= MAX_LIST_ENTRIES {
             truncated = true;
             break;
@@ -189,7 +96,7 @@ pub(super) async fn list(
     });
     Ok(json!({
         "path": rel,
-        "root": root_name(root),
+        "root": "game",
         "entries": entries.iter().map(|(is_dir, name, size, modified)| json!({
             "name": name,
             "is_dir": is_dir,
@@ -201,7 +108,7 @@ pub(super) async fn list(
 }
 
 /// GET /instances/{id}/files/raw?path=... — stream one file out as a
-/// download. Protected files are refused like every other operation.
+/// download.
 pub(super) async fn raw_download(
     _s: &AppState,
     svc: &Instance,
@@ -210,9 +117,7 @@ pub(super) async fn raw_download(
     let Some(rel) = q.get("path").map(String::as_str).filter(|p| !p.is_empty()) else {
         return Err(ApiError::bad("'path' is required"));
     };
-    let root = parse_root(q);
-    guard(root, rel)?;
-    let target = confine(svc, root, rel).await?;
+    let target = confine(svc, rel).await?;
     let meta = tokio::fs::metadata(&target).await?;
     if !meta.is_file() {
         return Err(ApiError::bad("Not a regular file"));
@@ -235,7 +140,7 @@ pub(super) async fn raw_download(
 }
 
 /// PUT /instances/{id}/files/raw?path=... — save text content to one file
-/// (atomic replacement; refuses directories and protected files).
+/// (atomic replacement; refuses directories).
 pub(super) async fn raw_save(
     s: &AppState,
     svc: &Arc<Instance>,
@@ -245,19 +150,17 @@ pub(super) async fn raw_save(
     let Some(rel) = q.get("path").map(String::as_str).filter(|p| !p.is_empty()) else {
         return Err(ApiError::bad("'path' is required"));
     };
-    let root = parse_root(q);
-    guard(root, rel)?;
     let content = b["content"]
         .as_str()
         .ok_or_else(|| ApiError::bad("'content' must be a string"))?;
-    let target = confine(svc, root, rel).await?;
+    let target = confine(svc, rel).await?;
     if exists(&target).await? && tokio::fs::metadata(&target).await?.is_dir() {
         return Err(ApiError::bad("That path is a directory"));
     }
     let _lock = s.edits.lock().await;
-    write_file(root, &target, content.as_bytes()).await?;
+    atomic_write_shared(&target, content.as_bytes()).await?;
     let mut v = success(format!("Saved '{rel}'"));
-    v["restart_required"] = json!(restart_hint(root));
+    v["restart_required"] = json!(RESTART_HINT);
     Ok(v)
 }
 
@@ -282,10 +185,8 @@ pub(super) async fn upload(
             clean
         )
     };
-    let root = parse_root(q);
-    guard(root, &rel)?;
     let overwrite = matches!(q.get("overwrite").map(String::as_str), Some("1" | "true"));
-    let target = confine(svc, root, &rel).await?;
+    let target = confine(svc, &rel).await?;
     if !overwrite && exists(&target).await? {
         return Err(ApiError::conflict(format!(
             "'{clean}' already exists in that directory — pass ?overwrite=true to replace it"
@@ -293,7 +194,7 @@ pub(super) async fn upload(
     }
     {
         let _lock = s.edits.lock().await;
-        write_file(root, &target, &bytes).await?;
+        atomic_write_shared(&target, &bytes).await?;
     }
     s.audit(u, "files.upload", &rel, "files").await.ok();
     let mut v = json!({
@@ -301,7 +202,7 @@ pub(super) async fn upload(
         "message": format!("Uploaded '{clean}'"),
         "filename": clean,
     });
-    v["restart_required"] = json!(restart_hint(root));
+    v["restart_required"] = json!(RESTART_HINT);
     Ok(data_response(v))
 }
 
@@ -315,9 +216,7 @@ pub(super) async fn mkdir(
     let Some(rel) = q.get("path").map(String::as_str).filter(|p| !p.is_empty()) else {
         return Err(ApiError::bad("'path' is required"));
     };
-    let root = parse_root(q);
-    guard(root, rel)?;
-    let target = confine(svc, root, rel).await?;
+    let target = confine(svc, rel).await?;
     if exists(&target).await? {
         return Err(ApiError::conflict(format!("'{rel}' already exists")));
     }
@@ -326,22 +225,17 @@ pub(super) async fn mkdir(
     Ok(success(format!("Created '{rel}'")))
 }
 
-/// POST /instances/{id}/files/rename — move {from} to {to} within one
-/// tree; both confined, the destination must not exist, and a directory
+/// POST /instances/{id}/files/rename — move {from} to {to}; both confined, the destination must not exist, and a directory
 /// cannot be moved into its own subtree.
 pub(super) async fn rename(
     s: &AppState,
     svc: &Arc<Instance>,
-    q: &HashMap<String, String>,
     b: &Value,
 ) -> Result<Value> {
     let from_rel = value_rel(b, "from")?;
     let to_rel = value_rel(b, "to")?;
-    let root = parse_root(q);
-    guard(root, &from_rel)?;
-    guard(root, &to_rel)?;
-    let from = confine(svc, root, &from_rel).await?;
-    let to = confine(svc, root, &to_rel).await?;
+    let from = confine(svc, &from_rel).await?;
+    let to = confine(svc, &to_rel).await?;
     if !exists(&from).await? {
         return Err(ApiError::missing("Source not found"));
     }
@@ -357,13 +251,12 @@ pub(super) async fn rename(
     }
     tokio::fs::rename(&from, &to).await?;
     let mut v = success(format!("Renamed '{from_rel}' to '{to_rel}'"));
-    v["restart_required"] = json!(restart_hint(root));
+    v["restart_required"] = json!(RESTART_HINT);
     Ok(v)
 }
 
 /// DELETE /instances/{id}/files?path=... — delete one file or an EMPTY
-/// directory. Non-empty directories require `?recursive=true&confirm=true`;
-/// anything that would take a panel-managed file with it is refused.
+/// directory. Non-empty directories require `?recursive=true&confirm=true`.
 pub(super) async fn delete(
     s: &AppState,
     svc: &Arc<Instance>,
@@ -374,9 +267,7 @@ pub(super) async fn delete(
             "'path' is required; the root itself cannot be deleted",
         ));
     };
-    let root = parse_root(q);
-    guard(root, rel)?;
-    let target = confine(svc, root, rel).await?;
+    let target = confine(svc, rel).await?;
     if !exists(&target).await? {
         return Err(ApiError::missing("Path not found"));
     }
@@ -406,7 +297,7 @@ pub(super) async fn delete(
         tokio::fs::remove_file(&target).await?;
     }
     let mut v = success(format!("Deleted '{rel}'"));
-    v["restart_required"] = json!(restart_hint(root));
+    v["restart_required"] = json!(RESTART_HINT);
     Ok(v)
 }
 
@@ -460,11 +351,6 @@ pub(super) async fn tail(
     svc: &Instance,
     q: &HashMap<String, String>,
 ) -> Result<Value> {
-    if parse_root(q) != Root::Game {
-        return Err(ApiError::bad(
-            "'root=game' is required — panel files are read through /files/raw",
-        ));
-    }
     let bytes = q
         .get("bytes")
         .and_then(|b| b.parse::<u64>().ok())
@@ -473,7 +359,7 @@ pub(super) async fn tail(
     let rel = match q.get("latest_dir").filter(|d| !d.is_empty()) {
         Some(dir) => {
             let dir_rel = dir.replace('\\', "/").trim_matches('/').to_owned();
-            let abs = confine(svc, Root::Game, &dir_rel).await?;
+            let abs = confine(svc, &dir_rel).await?;
             let Some(name) = newest_log(&abs).await? else {
                 return Err(ApiError::missing("No log files in that directory yet"));
             };
@@ -490,7 +376,7 @@ pub(super) async fn tail(
             rel.to_owned()
         }
     };
-    let target = confine(svc, Root::Game, &rel).await?;
+    let target = confine(svc, &rel).await?;
     let meta = match tokio::fs::metadata(&target).await {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -539,22 +425,4 @@ fn content_disposition(name: &str) -> String {
         }
     }
     format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn panel_view_cannot_reach_protected_files_or_the_game_tree() {
-        assert!(guard(Root::Panel, "").is_err());
-        assert!(guard(Root::Panel, "whitelist.yaml").is_err());
-        assert!(guard(Root::Panel, "game").is_err());
-        assert!(guard(Root::Panel, "game/Pal/Saved").is_err());
-        assert!(guard(Root::Panel, "backups/a.tar.zst").is_ok());
-        assert!(guard(Root::Panel, "gamelog.txt").is_ok());
-        // The server view has no panel-managed files in it.
-        assert!(guard(Root::Game, "Pal/Saved/SaveGames").is_ok());
-        assert!(guard(Root::Game, "").is_ok());
-    }
 }

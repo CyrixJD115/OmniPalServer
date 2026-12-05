@@ -87,9 +87,10 @@ not need to be reachable from anything but the container itself.
 └── instances/<id>/
     ├── game/                 # == /palworld — the whole server install, same layout as bare metal:
     │   ├── Pal/Saved/        #    Config/WindowsServer/*.ini, SaveGames/<world>/
-    │   ├── Pal/Binaries/Win64/          # server exe, UE4SS, PalDefender, Mods/ (UE4SS mods)
-    │   ├── Pal/Content/Paks/LogicMods/  # .pak mods
-    │   ├── nativemods/       #    native/proxy DLL mods
+    │   ├── Pal/Binaries/Win64/          # server exe, UE4SS (flat), native mods (PalDefender)
+    │   ├── Pal/Binaries/Win64/Mods/     # UE4SS Lua mods + mods.txt
+    │   ├── Pal/Content/Paks/~mods/      # .pak asset mods
+    │   ├── Pal/Content/Paks/LogicMods/  # UE4SS Blueprint .pak mods
     │   └── steamapps/        #    appmanifest (build id)
     ├── backups/              # compressed archives the panel makes
     ├── server_settings.yaml  # supervisor settings (auto-restart, grace periods)
@@ -101,9 +102,7 @@ not need to be reachable from anything but the container itself.
 
 Each instance's `game/` directory is bind-mounted as the whole of `/palworld` in its game
 container: one tree, no overlay mounts, so the panel's Server files view is exactly what the game
-sees (the Proton prefix stays in the container's own layer). Instances from older panels, which
-kept the install in an `omnipal-<id>-game` volume with panel folders mounted over it, are moved
-into `game/` automatically: the folders on panel start, the volume on the next server start.
+sees (the Proton prefix stays in the container's own layer).
 The panel passes its own uid/gid to game containers as `PUID/PGID` so the bind-mounted tree
 stays writable by both sides. A root-run panel maps those to 1000 (the game image refuses to run
 as root), and bind-mount sources are translated to their host-side locations when the panel itself

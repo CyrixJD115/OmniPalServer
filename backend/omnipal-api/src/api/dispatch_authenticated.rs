@@ -510,7 +510,7 @@ pub(super) async fn dispatch_authenticated(
         ["instances", id, "files", "rename"] if create => {
             let instance = s.resolve_instance(Some(id), u).await?;
             s.require_for(u, "FILES_WRITE", &instance).await?;
-            explorer::rename(s, &instance, q, b).await?
+            explorer::rename(s, &instance, b).await?
         }
         ["instances", id, "files"] if delete => {
             let instance = s.resolve_instance(Some(id), u).await?;

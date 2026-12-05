@@ -43,7 +43,7 @@ pub(super) struct RunSpec {
 /// the one value that may never pass through: psp's init.sh refuses to run
 /// the game as PUID/PGID 0 and exits, which with the container restart
 /// policy becomes a crash loop — map it to the conventional 1000 pair.
-pub fn panel_uid_gid() -> (u32, u32) {
+fn panel_uid_gid() -> (u32, u32) {
     #[cfg(unix)]
     {
         sanitize_uid_gid(

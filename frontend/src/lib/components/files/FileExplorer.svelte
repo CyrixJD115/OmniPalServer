@@ -33,19 +33,10 @@
   let restartNeeded = $state(false);
   let uploading = $state(false);
 
-  // Which tree is browsed: 'game' = the server files (instances/<id>/game,
+  // The one tree the explorer shows: the server folder (instances/<id>/game,
   // the whole of /palworld in the container, laid out like a bare-metal
-  // server); '' = the panel's own files (backups, logs, panel state).
-  let root = $state<'' | 'game'>('game');
-  function switchRoot(next: '' | 'game') {
-    if (root === next) return;
-    const mine = ++epoch;
-    root = next;
-    path = '';
-    pathInput = '';
-    closeEditor();
-    void load(mine, '');
-  }
+  // PalServer/ install).
+  const root = 'game';
 
   // Inline editor state. `pretty` holds the parsed view (null → raw only);
   // `viewMode` switches between the rendered document and the raw editor.
@@ -72,7 +63,7 @@
 
   const crumbs = $derived.by(() => {
     const c = breadcrumbs(path);
-    if (root === 'game' && c.length > 0) c[0] = { name: 'server files', path: '' };
+    if (c.length > 0) c[0] = { name: 'PalServer', path: '' };
     return c;
   });
 
@@ -362,24 +353,8 @@
 <svelte:window onkeydown={onEditorKeydown} />
 
 <div class="space-y-3">
-  <!-- toolbar: root switch / breadcrumbs / path jump / actions -->
+  <!-- toolbar: breadcrumbs / path jump / actions -->
   <div class="flex flex-wrap items-center gap-2">
-    <div class="flex border-2 border-deep-600/40 overflow-hidden shrink-0" role="tablist" aria-label="File tree">
-      <button
-        role="tab"
-        aria-selected={root === 'game'}
-        onclick={() => switchRoot('game')}
-        class={"px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors " + (root === 'game' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
-        title="The whole server install (/palworld in the container), laid out exactly like a bare-metal dedicated server: Pal/Saved, Pal/Binaries/Win64 (UE4SS, PalDefender, Mods), LogicMods, steamapps"
-      >Server files</button>
-      <button
-        role="tab"
-        aria-selected={root === ''}
-        onclick={() => switchRoot('')}
-        class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors border-l-2 border-deep-600/40 " + (root === '' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
-        title="The panel's own files for this instance: backups and logs"
-      >Panel files</button>
-    </div>
     <div class="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto">
       {#each crumbs as crumb, i}
         {#if i > 0}<span class="text-deep-500 text-xs">/</span>{/if}
@@ -433,11 +408,9 @@
 
   <!-- status line: live indicator + caps + restart banner -->
   <div class="flex flex-wrap items-center gap-3 text-[10px] uppercase tracking-wider text-deep-400">
-    {#if root === 'game'}
-      <span class="text-deep-300 normal-case tracking-normal">
-        Server root (/palworld in the container) — saves under <span class="font-mono text-pal-300">Pal/Saved/SaveGames</span>, UE4SS and PalDefender under <span class="font-mono text-pal-300">Pal/Binaries/Win64</span>.
-      </span>
-    {/if}
+    <span class="text-deep-300 normal-case tracking-normal">
+      The server folder, /palworld in the container — saves under <span class="font-mono text-pal-300">Pal/Saved/SaveGames</span>, UE4SS and PalDefender under <span class="font-mono text-pal-300">Pal/Binaries/Win64</span>.
+    </span>
     {#if serverRunning}
       <span class="flex items-center gap-1.5 text-teal-400">
         <span class="status-dot running"></span> Server running — files are live
@@ -454,7 +427,7 @@
     <div class="flex items-center justify-between gap-3 border border-yellow-500/40 bg-yellow-500/5 px-3 py-2">
       <p class="flex items-center gap-2 text-xs text-yellow-300">
         <TriangleAlert size={14} class="shrink-0" />
-        Changes under server/ (Pal/Saved), mods/, logicmods/ or nativemods/ need a server restart to take effect.
+        The server reads its files at startup — restart it for this change to take effect.
       </p>
       <button onclick={() => (restartNeeded = false)} class="text-yellow-400 hover:text-yellow-300 text-xs uppercase tracking-wider">
         <Check size={14} />

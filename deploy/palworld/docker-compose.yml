@@ -33,8 +33,6 @@ services:
       # Bind mounts for mod access via File Explorer
       - ./mods:/palworld/Pal/Binaries/Win64/Mods/
       - ./logicmods:/palworld/Pal/Content/Paks/LogicMods/
-      # Bind mount for native/proxy DLL mods (PalDefender, etc.) — synced into Win64 on boot
-      - ./nativemods:/palworld/nativemods/
       # Bind mount for save data access
       - ./saves:/palworld/Pal/Saved/
 

@@ -1,18 +1,24 @@
 //! UE4SS mod management for the Windows Palworld server that psp runs under
 //! GE-Proton.
 //!
-//! Layout (inside the game container, mounted from the instance dir):
+//! Layout (the instance's `game/` tree == `/palworld` in the container).
+//! UE4SS is installed FLAT into `Win64` — the nested `Win64/ue4ss/` layout
+//! UE4SS v4 defaults to crashes the server under Wine
+//! (RE-UE4SS issue #1189), and UE4SS still supports the flat layout:
 //!
 //! ```text
-//! Mods/                 ← instance `mods/`  → /palworld/Pal/Binaries/Win64/Mods
-//! ├── mods.txt          one `ModName : 1` (enabled) or `ModName : 0` line
-//! │                     per mod; `;` comments a line out entirely
-//! ├── <LuaMod>/scripts/main.lua
-//! ├── BPModLoaderMod/…
-//! ├── savefile-mod/…
-//! └── shared/UEHelpers/…   (libraries — never listed as mods)
-//! LogicMods/            ← instance `logicmods/` → .pak Blueprint mods
-//! nativemods/           ← instance `nativemods/` → DLLs synced into Win64/
+//! Pal/Binaries/Win64/
+//! ├── dwmapi.dll, UE4SS.dll, UE4SS-settings.ini   (UE4SS core)
+//! ├── Mods/
+//! │   ├── mods.txt      one `ModName : 1` (enabled) or `ModName : 0` line
+//! │   │                 per mod; `;` comments a line out entirely
+//! │   ├── <LuaMod>/scripts/main.lua
+//! │   ├── BPModLoaderMod/…
+//! │   └── shared/UEHelpers/…   (libraries — never listed as mods)
+//! └── d3d9.dll, PalDefender.dll, PalDefender/      (native mods, see
+//!                                                    `native_mods`)
+//! Pal/Content/Paks/LogicMods/   .pak Blueprint mods (UE4SS BPModLoader)
+//! Pal/Content/Paks/~mods/       .pak asset mods (loaded by the engine)
 //! ```
 //!
 //! The `mods.txt` grammar is verified against UE4SS's parser
@@ -308,8 +314,9 @@ pub fn list_files(dir: &Path, extensions: &[&str]) -> Vec<Value> {
     out
 }
 
-/// Proxy DLL names UE4SS / PalDefender-style mods hijack; psp's native-mod
-/// sync turns these into `WINEDLLOVERRIDES` entries.
+/// Proxy DLL names native mods hijack; the game image turns the ones present
+/// in `Win64` into `WINEDLLOVERRIDES` entries (keep in step with
+/// `deploy/palworld/scripts/native_mods.sh`).
 pub const PROXY_DLLS: &[&str] = &[
     "d3d9",
     "d3d11",
@@ -326,11 +333,9 @@ pub fn is_proxy_dll(name: &str) -> bool {
     PROXY_DLLS.iter().any(|p| lower == format!("{p}.dll"))
 }
 
-/// Whether the UE4SS runtime itself is present in `win64_dir` (the image's
-/// Win64 is inside the named volume, so this can only be checked by an exec
-/// into the container — here we only look at the panel-visible Mods mount).
-pub fn ue4ss_installed(mods_dir: &Path) -> bool {
-    mods_dir.join("mods.txt").is_file()
+/// Whether the UE4SS runtime itself is present in `win64_dir`.
+pub fn ue4ss_installed(win64_dir: &Path) -> bool {
+    win64_dir.join("UE4SS.dll").is_file()
 }
 
 /// What a zip contains, decided before extracting anywhere.
@@ -340,7 +345,7 @@ pub enum ModKind {
     Script,
     /// Blueprint `.pak` mod → `LogicMods/`
     Logic,
-    /// Native/proxy DLL mod → `nativemods/`
+    /// Native/proxy DLL mod → `Pal/Binaries/Win64/`
     Native,
     /// Anything else — refuse rather than guess.
     Unknown(String),
@@ -464,7 +469,7 @@ fn extract_zip<R: std::io::Read + std::io::Seek>(
 pub fn install_archive(
     mods_dir: &Path,
     logicmods_dir: &Path,
-    nativemods_dir: &Path,
+    win64_dir: &Path,
     filename: &str,
     bytes: Vec<u8>,
 ) -> anyhow::Result<Value> {
@@ -511,14 +516,25 @@ pub fn install_archive(
             (mods_dir.to_path_buf(), wrap)
         }
         ModKind::Logic => (logicmods_dir.to_path_buf(), None),
-        ModKind::Native => (nativemods_dir.to_path_buf(), None),
+        ModKind::Native => (win64_dir.to_path_buf(), None),
         ModKind::Unknown(reason) => anyhow::bail!("Cannot classify {stem}.zip: {reason}"),
     };
     tokio::task::block_in_place(|| {
         std::fs::create_dir_all(&dest)?;
         let flatten: &[&str] = if is_logic { &[".pak"] } else { &[] };
         let (files, bytes) = extract_zip(cursor, &dest, MAX_ARCHIVE, wrap.as_deref(), flatten)?;
+        // The top-level entries the archive created in `dest`.
+        let top_level: std::collections::BTreeSet<String> = match &wrap {
+            Some(w) => [w.clone()].into(),
+            None => names
+                .iter()
+                .filter_map(|n| n.trim_start_matches("./").split('/').next())
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        };
         Ok(json!({
+            "top_level": top_level,
             "kind": match kind { ModKind::Script => "script", ModKind::Logic => "logic", ModKind::Native => "native", _ => "unknown" },
             "destination": dest.display().to_string(),
             "wrapped_in": wrap,
@@ -675,7 +691,10 @@ mod tests {
         assert!(my.enabled && my.has_scripts && my.order == Some(0));
         let unlisted = mods_list.iter().find(|m| m.name == "Unlisted").unwrap();
         assert!(!unlisted.enabled && !unlisted.listed);
-        assert!(ue4ss_installed(mods));
+        // Installed means the runtime is in Win64, not that mods.txt exists.
+        assert!(!ue4ss_installed(dir.path()));
+        std::fs::write(dir.path().join("UE4SS.dll"), b"x").unwrap();
+        assert!(ue4ss_installed(dir.path()));
     }
 
     #[tokio::test]
@@ -717,7 +736,7 @@ mod tests {
         let (mods, logic, native) = (
             dir.path().join("mods"),
             dir.path().join("logicmods"),
-            dir.path().join("nativemods"),
+            dir.path().join("Win64"),
         );
         for d in [&mods, &logic, &native] {
             std::fs::create_dir_all(d).unwrap();

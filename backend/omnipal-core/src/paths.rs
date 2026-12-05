@@ -13,15 +13,17 @@
 //! ├── cache/             # generated docker build contexts
 //! └── instances/<id>/    # one Palworld dedicated server each
 //!     ├── game/          # == /palworld — the WHOLE server install, laid out
-//!     │   │              #    exactly like a bare-metal dedicated server:
+//!     │   │              #    exactly like a bare-metal `PalServer/` folder:
 //!     │   ├── Pal/Saved/                    (Config/WindowsServer, SaveGames)
-//!     │   ├── Pal/Binaries/Win64/           (server exe, UE4SS, PalDefender)
-//!     │   ├── Pal/Binaries/Win64/Mods/      (UE4SS script mods + mods.txt)
-//!     │   ├── Pal/Content/Paks/LogicMods/   (.pak)
-//!     │   ├── nativemods/                   (native/proxy DLL mods)
+//!     │   ├── Pal/Binaries/Win64/           (server exe, UE4SS core, native
+//!     │   │                                  mods such as PalDefender)
+//!     │   ├── Pal/Binaries/Win64/Mods/      (UE4SS Lua mods + mods.txt)
+//!     │   ├── Pal/Content/Paks/~mods/       (.pak asset mods)
+//!     │   ├── Pal/Content/Paks/LogicMods/   (UE4SS Blueprint .pak mods)
 //!     │   └── steamapps/                    (Steam appmanifest)
 //!     ├── backups/       # panel-made archives
-//!     ├── server_settings.yaml, backup_settings.yaml, whitelist.yaml, players.json
+//!     ├── server_settings.yaml, backup_settings.yaml, whitelist.yaml,
+//!     │   players.json, native_mods.json
 //!     └── logs/console/  # console journal
 //! ```
 //!
@@ -109,8 +111,14 @@ pub struct InstancePaths {
     pub mods: PathBuf,
     /// UE4SS logic mods (`.pak`).
     pub logicmods: PathBuf,
-    /// Native / proxy-DLL mods, synced into `Win64/` by the game container.
-    pub nativemods: PathBuf,
+    /// `Pal/Binaries/Win64`: the server executable, the (flat) UE4SS core,
+    /// and native / proxy-DLL mods such as PalDefender.
+    pub win64: PathBuf,
+    /// `Pal/Content/Paks/~mods`: plain `.pak` asset mods (no UE4SS needed).
+    pub pakmods: PathBuf,
+    /// Which `Win64/` entries were installed as native mods through the
+    /// mods page (panel state; the game never reads it).
+    pub native_manifest_path: PathBuf,
     pub backups: PathBuf,
     pub logs: PathBuf,
     pub console: PathBuf,
@@ -122,27 +130,20 @@ pub struct InstancePaths {
     pub steamapps: PathBuf,
 }
 
-/// Where each pre-`game/` directory moved to, relative to the instance root.
-/// Older panels bind-mounted these over a named volume; see
-/// [`InstancePaths::legacy_dirs`].
-const LEGACY_MOVES: [(&str, &str); 5] = [
-    ("server", "game/Pal/Saved"),
-    ("mods", "game/Pal/Binaries/Win64/Mods"),
-    ("logicmods", "game/Pal/Content/Paks/LogicMods"),
-    ("nativemods", "game/nativemods"),
-    ("steamapps", "game/steamapps"),
-];
 
 impl InstancePaths {
     pub fn new(data_dir: &Path, id: &str) -> Self {
         let root = data_dir.join("instances").join(id);
         let logs = root.join("logs");
         let game = root.join("game");
+        let win64 = game.join("Pal").join("Binaries").join("Win64");
+        let paks = game.join("Pal").join("Content").join("Paks");
         Self {
             server: game.join("Pal").join("Saved"),
-            mods: game.join("Pal").join("Binaries").join("Win64").join("Mods"),
-            logicmods: game.join("Pal").join("Content").join("Paks").join("LogicMods"),
-            nativemods: game.join("nativemods"),
+            mods: win64.join("Mods"),
+            logicmods: paks.join("LogicMods"),
+            pakmods: paks.join("~mods"),
+            win64,
             steamapps: game.join("steamapps"),
             game,
             backups: root.join("backups"),
@@ -151,6 +152,7 @@ impl InstancePaths {
             backup_settings_path: root.join("backup_settings.yaml"),
             whitelist_path: root.join("whitelist.yaml"),
             players_path: root.join("players.json"),
+            native_manifest_path: root.join("native_mods.json"),
             logs,
             root,
         }
@@ -177,59 +179,14 @@ impl InstancePaths {
     }
     /// The dedicated server executable; present once SteamCMD finished.
     pub fn server_exe_path(&self) -> PathBuf {
-        self.game
-            .join("Pal")
-            .join("Binaries")
-            .join("Win64")
-            .join("PalServer-Win64-Shipping-Cmd.exe")
+        self.win64.join("PalServer-Win64-Shipping-Cmd.exe")
+    }
+    /// The UE4SS version marker the container installer writes next to
+    /// `UE4SS.dll`.
+    pub fn ue4ss_version_marker(&self) -> PathBuf {
+        self.win64.join(".ue4ss-version")
     }
 
-    /// Pre-`game/` directories still sitting at the instance root, paired
-    /// with where they belong now. Empty once the instance is migrated.
-    pub fn legacy_dirs(&self) -> Vec<(PathBuf, PathBuf)> {
-        LEGACY_MOVES
-            .iter()
-            .map(|(old, new)| (self.root.join(old), self.root.join(new)))
-            .filter(|(old, _)| old.is_dir())
-            .collect()
-    }
-
-    /// Move the pre-`game/` layout into `game/` (rename, same filesystem:
-    /// nothing is copied, nothing is deleted). A destination that already
-    /// holds files is never overwritten: that source is left where it is
-    /// and reported, so a human decides. Returns the directories moved.
-    pub fn migrate_legacy_layout(&self) -> anyhow::Result<Vec<String>> {
-        let mut moved = Vec::new();
-        for (old, new) in self.legacy_dirs() {
-            if new.exists() {
-                let empty = std::fs::read_dir(&new)
-                    .with_context(|| format!("read {}", new.display()))?
-                    .next()
-                    .is_none();
-                if !empty {
-                    anyhow::bail!(
-                        "both {} and {} hold files; merge them by hand",
-                        old.display(),
-                        new.display()
-                    );
-                }
-                std::fs::remove_dir(&new)
-                    .with_context(|| format!("remove empty {}", new.display()))?;
-            }
-            if let Some(parent) = new.parent() {
-                std::fs::create_dir_all(parent)
-                    .with_context(|| format!("create {}", parent.display()))?;
-            }
-            std::fs::rename(&old, &new)
-                .with_context(|| format!("move {} -> {}", old.display(), new.display()))?;
-            moved.push(format!(
-                "{} -> {}",
-                old.strip_prefix(&self.root).unwrap_or(&old).display(),
-                new.strip_prefix(&self.root).unwrap_or(&new).display()
-            ));
-        }
-        Ok(moved)
-    }
 
     /// Create every directory the panel writes to for this instance.
     pub async fn ensure_dirs(&self) -> anyhow::Result<()> {
@@ -240,9 +197,10 @@ impl InstancePaths {
             &self.game,
             &self.config_dir(),
             &self.save_games_dir(),
+            &self.win64,
             &self.mods,
+            &self.pakmods,
             &self.logicmods,
-            &self.nativemods,
             &self.steamapps,
             &self.backups,
             &self.console,
@@ -261,7 +219,6 @@ pub mod container {
     pub const SAVED: &str = "/palworld/Pal/Saved";
     pub const MODS: &str = "/palworld/Pal/Binaries/Win64/Mods";
     pub const LOGICMODS: &str = "/palworld/Pal/Content/Paks/LogicMods";
-    pub const NATIVEMODS: &str = "/palworld/nativemods";
     pub const BACKUPS: &str = "/palworld/backups";
 }
 
@@ -292,7 +249,16 @@ mod tests {
             p.logicmods,
             Path::new("/data/instances/pals/game/Pal/Content/Paks/LogicMods")
         );
-        assert_eq!(p.nativemods, Path::new("/data/instances/pals/game/nativemods"));
+        assert_eq!(p.win64, Path::new("/data/instances/pals/game/Pal/Binaries/Win64"));
+        assert_eq!(
+            p.pakmods,
+            Path::new("/data/instances/pals/game/Pal/Content/Paks/~mods")
+        );
+        assert_eq!(
+            p.ue4ss_version_marker(),
+            Path::new("/data/instances/pals/game/Pal/Binaries/Win64/.ue4ss-version")
+        );
+        assert!(!p.native_manifest_path.starts_with(&p.game));
         assert_eq!(
             p.palworld_settings_path(),
             Path::new(
@@ -314,50 +280,6 @@ mod tests {
         assert!(!p.settings_path.starts_with(&p.game));
     }
 
-    #[test]
-    fn legacy_layout_moves_into_the_game_tree() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = InstancePaths::new(dir.path(), "x");
-        let old_save = p.root.join("server/SaveGames/0/W/Level.sav");
-        std::fs::create_dir_all(old_save.parent().unwrap()).unwrap();
-        std::fs::write(&old_save, b"world").unwrap();
-        std::fs::create_dir_all(p.root.join("mods")).unwrap();
-        std::fs::write(p.root.join("mods/mods.txt"), b"A : 1").unwrap();
-        std::fs::create_dir_all(p.root.join("steamapps")).unwrap();
-        // A fresh-but-empty destination (ensure_dirs ran first) is fine.
-        std::fs::create_dir_all(&p.logicmods).unwrap();
-        std::fs::create_dir_all(p.root.join("logicmods")).unwrap();
-        std::fs::write(p.root.join("logicmods/A.pak"), b"pak").unwrap();
-        assert_eq!(p.legacy_dirs().len(), 4);
-
-        let moved = p.migrate_legacy_layout().unwrap();
-        assert_eq!(moved.len(), 4);
-        assert!(p.legacy_dirs().is_empty());
-        assert_eq!(
-            std::fs::read(p.save_games_dir().join("0/W/Level.sav")).unwrap(),
-            b"world"
-        );
-        assert_eq!(std::fs::read(p.mods_txt_path()).unwrap(), b"A : 1");
-        assert_eq!(std::fs::read(p.logicmods.join("A.pak")).unwrap(), b"pak");
-        assert!(p.steamapps.is_dir());
-        // Idempotent.
-        assert!(p.migrate_legacy_layout().unwrap().is_empty());
-    }
-
-    #[test]
-    fn legacy_migration_never_overwrites_a_populated_destination() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = InstancePaths::new(dir.path(), "x");
-        std::fs::create_dir_all(p.root.join("server")).unwrap();
-        std::fs::write(p.root.join("server/old.txt"), b"old").unwrap();
-        std::fs::create_dir_all(&p.server).unwrap();
-        std::fs::write(p.server.join("new.txt"), b"new").unwrap();
-        assert!(p.migrate_legacy_layout().is_err());
-        // Both copies untouched.
-        assert!(p.root.join("server/old.txt").is_file());
-        assert!(p.server.join("new.txt").is_file());
-    }
-
     #[tokio::test]
     async fn ensure_dirs_creates_the_instance_tree() {
         let dir = tempfile::tempdir().unwrap();
@@ -368,7 +290,8 @@ mod tests {
             p.save_games_dir(),
             p.mods.clone(),
             p.logicmods.clone(),
-            p.nativemods.clone(),
+            p.win64.clone(),
+            p.pakmods.clone(),
             p.steamapps.clone(),
             p.backups.clone(),
             p.console.clone(),

@@ -5,7 +5,8 @@
 //! - engine: `Engine.ini` (tick rate / netcode tuning)
 //! - [`flags`]: server launch arguments
 //! - [`rest`]: the game REST API via the container's own `rest-cli`
-//! - [`ue4ss`]: UE4SS script mods, logic mods (`.pak`), native DLL mods
+//! - [`ue4ss`]: UE4SS script mods and logic mods (`.pak`), archive installs
+//! - [`native_mods`]: native / proxy-DLL mods living in `Win64`
 //! - [`saves`]: save worlds under `Pal/Saved/SaveGames/`
 //! - [`whitelist`]: panel-side whitelist enforcement (kick on join)
 //! - [`version`]: installed/latest server build facts
@@ -16,6 +17,7 @@ pub mod container_env;
 pub mod engine;
 pub mod flags;
 pub mod gvas;
+pub mod native_mods;
 pub mod rest;
 pub mod saves;
 pub mod settings;

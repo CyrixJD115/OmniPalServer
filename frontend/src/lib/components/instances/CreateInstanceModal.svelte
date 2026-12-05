@@ -87,7 +87,7 @@
       </div>
       <div>
         <label for="ci-mounts" class="text-[10px] uppercase tracking-wider text-deep-400">Extra bind mounts (one host:container[:opts] per line)</label>
-        <textarea id="ci-mounts" bind:value={form.mounts} rows="2" placeholder="/mnt/pal/mods:/palworld/nativemods" class="input w-full text-xs mt-1 font-mono"></textarea>
+        <textarea id="ci-mounts" bind:value={form.mounts} rows="2" placeholder="/mnt/pal/shared:/palworld/shared:ro" class="input w-full text-xs mt-1 font-mono"></textarea>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>

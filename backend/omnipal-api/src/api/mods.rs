@@ -1,10 +1,15 @@
-//! Mod endpoints: UE4SS script mods (`Mods/` + `mods.txt`), logic mods
-//! (`.pak` in `LogicMods/`), and native/proxy DLL mods (`nativemods/`).
+//! Mod endpoints: UE4SS script mods (`Win64/Mods/` + `mods.txt`), logic
+//! mods (`.pak` in `LogicMods/`), and native/proxy DLL mods (loose in
+//! `Pal/Binaries/Win64`, see `palworld::native_mods`).
 //! Archive uploads are classified before anything is extracted; see
 //! `palworld::ue4ss`.
 
 use omnipal_core::error::{ApiError, Result};
-use omnipal_server::{instances::Instance, palworld::ue4ss, server::Status};
+use omnipal_server::{
+    instances::Instance,
+    palworld::{native_mods, ue4ss},
+    server::Status,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -16,35 +21,25 @@ use crate::auth::User;
 pub(super) const MAX_MOD_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 fn native_mods(svc: &Instance) -> Vec<Value> {
-    let mut out = ue4ss::list_files(
-        &svc.paths.nativemods,
-        &[".dll", ".ini", ".json", ".cfg", ".txt"],
-    );
-    // PalDefender-style mods ship a config folder next to their DLL.
-    if let Ok(entries) = std::fs::read_dir(&svc.paths.nativemods) {
-        for entry in entries.flatten() {
-            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if let Ok(meta) = entry.metadata() {
-                    out.push(json!({
-                        "name": name,
-                        "is_dir": true,
-                        "size_bytes": 0,
-                        "modified": meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()),
-                    }));
-                }
-            }
-        }
-    }
-    out.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    out
+    native_mods::list(&svc.paths.win64, &svc.paths.native_manifest_path)
+        .into_iter()
+        .filter_map(|name| {
+            let meta = std::fs::metadata(svc.paths.win64.join(&name)).ok()?;
+            Some(json!({
+                "name": name,
+                "is_dir": meta.is_dir(),
+                "size_bytes": if meta.is_dir() { 0 } else { meta.len() },
+                "modified": meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs_f64()),
+            }))
+        })
+        .collect()
 }
 
 /// The UE4SS runtime version actually installed (the `.ue4ss-version`
-/// marker the container installer writes at the game root), or None for
+/// marker the container installer writes next to `UE4SS.dll`), or None for
 /// pre-marker installs (≤ 3.0.1 era) and instances never started.
 fn installed_ue4ss_runtime(svc: &Instance) -> Option<String> {
-    let version = std::fs::read_to_string(svc.paths.game.join(".ue4ss-version")).ok()?;
+    let version = std::fs::read_to_string(svc.paths.ue4ss_version_marker()).ok()?;
     let version = version.trim().to_owned();
     (!version.is_empty() && version.len() <= 32).then_some(version)
 }
@@ -66,7 +61,7 @@ pub(super) async fn list(svc: &Arc<Instance>) -> Result<Value> {
             "version": record.palworld.ue4ss_version,
             // What the server files actually carry (None = unknown/pre-marker).
             "runtime_version": runtime_version,
-            "installed": ue4ss::ue4ss_installed(&svc.paths.mods),
+            "installed": ue4ss::ue4ss_installed(&svc.paths.win64),
             "mods": serde_json::to_value(&mods).map_err(|e| anyhow::anyhow!("serialize: {e}"))?,
         },
         "logic": logic,
@@ -124,12 +119,24 @@ pub(super) async fn delete(
             .await
             .is_ok(),
         "native" => {
-            let path = svc.paths.nativemods.join(name);
-            if path.is_dir() {
+            // Only entries the native-mod rules recognise: Win64 also holds
+            // the game's own binaries and the UE4SS core.
+            if !native_mods::list(&svc.paths.win64, &svc.paths.native_manifest_path)
+                .iter()
+                .any(|n| n == name)
+            {
+                return Err(ApiError::missing("Native mod not found"));
+            }
+            let path = svc.paths.win64.join(name);
+            let removed = if path.is_dir() {
                 tokio::fs::remove_dir_all(&path).await.is_ok()
             } else {
                 tokio::fs::remove_file(&path).await.is_ok()
+            };
+            if removed {
+                native_mods::forget(&svc.paths.native_manifest_path, name)?;
             }
+            removed
         }
         _ => return Err(ApiError::bad("'kind' must be script, logic, or native")),
     };
@@ -158,7 +165,7 @@ pub(super) async fn upload(
         let (mods, logic, native) = (
             svc.paths.mods.clone(),
             svc.paths.logicmods.clone(),
-            svc.paths.nativemods.clone(),
+            svc.paths.win64.clone(),
         );
         let clean = clean.to_owned();
         move || ue4ss::install_archive(&mods, &logic, &native, &clean, bytes)
@@ -166,6 +173,14 @@ pub(super) async fn upload(
     .await
     .map_err(|e| anyhow::anyhow!("serialize: {e}"))?
     .map_err(|e| ApiError::bad(format!("{e:#}")))?;
+    if report["kind"] == "native" {
+        let names = report["top_level"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| n.as_str().map(str::to_owned));
+        native_mods::record(&svc.paths.native_manifest_path, names)?;
+    }
     s.audit(
         u,
         "mods.upload",

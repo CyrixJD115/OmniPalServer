@@ -6,15 +6,17 @@
   import { FolderTree, Info } from '@lucide/svelte';
 
   const canWrite = $derived($userPermissions.includes('FILES_WRITE'));
-  // "Server files" is the whole of /palworld — the same tree a bare-metal
-  // dedicated server has. These are the folders in it that matter most.
+  // The explorer shows one tree: the server folder, laid out exactly like a
+  // bare-metal Palworld dedicated server (PalServer/). These are the places
+  // in it that matter for settings, saves and mods.
   const layout: Array<{ dir: string; note: string }> = [
-    { dir: 'Pal/Saved/Config/WindowsServer/', note: 'PalWorldSettings.ini, Engine.ini' },
-    { dir: 'Pal/Saved/SaveGames/', note: 'one folder per world (Level.sav, Players/, backup/)' },
-    { dir: 'Pal/Binaries/Win64/', note: 'server executable, UE4SS core (UE4SS.dll, UE4SS-settings.ini), PalDefender/, d3d9.dll' },
-    { dir: 'Pal/Binaries/Win64/Mods/', note: 'UE4SS script mods + mods.txt' },
-    { dir: 'Pal/Content/Paks/LogicMods/', note: 'UE4SS Blueprint mods (.pak)' },
-    { dir: 'nativemods/', note: 'native / proxy-DLL mods, synced into Win64 on boot' },
+    { dir: 'Pal/Saved/Config/WindowsServer/', note: 'PalWorldSettings.ini, Engine.ini, GameUserSettings.ini' },
+    { dir: 'Pal/Saved/SaveGames/0/<world>/', note: 'one folder per world: Level.sav, LevelMeta.sav, Players/, backup/' },
+    { dir: 'Pal/Binaries/Win64/', note: 'server executable, UE4SS core (dwmapi.dll, UE4SS.dll, UE4SS-settings.ini, UE4SS.log)' },
+    { dir: 'Pal/Binaries/Win64/Mods/', note: 'UE4SS Lua mods (<Mod>/Scripts/main.lua) + mods.txt' },
+    { dir: 'Pal/Binaries/Win64/ (native mods)', note: 'proxy-DLL mods sit loose here, e.g. PalDefender: d3d9.dll, PalDefender.dll, PalDefender/ (config, logs)' },
+    { dir: 'Pal/Content/Paks/~mods/', note: '.pak asset mods (keep each .pak with its .ucas/.utoc)' },
+    { dir: 'Pal/Content/Paks/LogicMods/', note: 'UE4SS Blueprint mods (.pak, loaded by BPModLoaderMod)' },
     { dir: 'steamapps/', note: 'Steam install manifest (build id)' },
   ];
 </script>
@@ -29,7 +31,7 @@
 
   <details class="card !p-3 text-xs">
     <summary class="cursor-pointer flex items-center gap-2 text-deep-300 hover:text-deep-100 select-none">
-      <Info size={14} class="text-pal-400" /> What lives in the server files
+      <Info size={14} class="text-pal-400" /> Where things live in the server folder
     </summary>
     <div class="mt-2 overflow-x-auto">
       <table class="w-full text-[11px]">
@@ -49,8 +51,9 @@
         </tbody>
       </table>
       <p class="text-[10px] text-deep-500 mt-2">
-        Server files are the whole of /palworld in the game container, one tree exactly like a bare-metal server. Edits there take effect on the next server start.
-        Panel files hold the panel's own backups and logs; panel state (server_settings.yaml, whitelist.yaml, players.json, bans.yaml) is edited through its own pages.
+        This is /palworld in the game container: one tree, exactly like a bare-metal PalServer folder. The server reads it at startup, so edits take effect on the next start.
+        UE4SS is installed flat into Win64 (its Lua mods in Win64/Mods rather than Win64/ue4ss/Mods) because the nested layout crashes the server under Wine.
+        Backups, logs and panel settings are managed on their own pages.
       </p>
     </div>
   </details>

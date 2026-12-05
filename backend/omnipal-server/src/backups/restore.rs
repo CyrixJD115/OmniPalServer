@@ -226,12 +226,34 @@ pub fn restore_extras(
         for (name, target) in [
             ("mods", &paths.mods),
             ("logicmods", &paths.logicmods),
-            ("nativemods", &paths.nativemods),
+            ("pakmods", &paths.pakmods),
         ] {
             let source = staging.join(MODS).join(name);
             if source.is_dir() {
                 swap_dir(target, &source, &keep.join(MODS).join(name))?;
             }
+        }
+        // Native mods: each archived Win64 entry replaces its live twin;
+        // the rest of Win64 (game binaries, UE4SS core) is never touched.
+        let native = staging.join(MODS).join("native");
+        if let Ok(entries) = std::fs::read_dir(&native) {
+            let mut restored = Vec::new();
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let live = paths.win64.join(&name);
+                let kept = keep.join(MODS).join("native").join(&name);
+                if entry.file_type()?.is_dir() {
+                    swap_dir(&live, &entry.path(), &kept)?;
+                } else {
+                    if live.is_file() {
+                        std::fs::create_dir_all(kept.parent().context("no parent")?)?;
+                        std::fs::copy(&live, &kept)?;
+                    }
+                    copy_over(&entry.path(), &live)?;
+                }
+                restored.push(name.to_string_lossy().into_owned());
+            }
+            crate::palworld::native_mods::record(&paths.native_manifest_path, restored)?;
         }
     }
     Ok(())
@@ -429,13 +451,16 @@ mod tests {
         write(&paths.root.join("bans.yaml"), b"old-bans");
         write(&paths.mods.join("mods.txt"), b"OldMod");
         write(&paths.logicmods.join("Old.pak"), b"old-pak");
-        write(&paths.nativemods.join("old.dll"), b"old-dll");
+        write(&paths.win64.join("PalServer-Win64-Shipping-Cmd.exe"), b"game");
+        write(&paths.win64.join("d3d9.dll"), b"old-proxy");
 
         let staging = dir.path().join("staging");
         write(&staging.join("Panel/whitelist.yaml"), b"new-whitelist");
         write(&staging.join("Panel/bans.yaml"), b"new-bans");
         write(&staging.join("Mods/mods/mods.txt"), b"NewMod");
         write(&staging.join("Mods/logicmods/New.pak"), b"new-pak");
+        write(&staging.join("Mods/native/d3d9.dll"), b"new-proxy");
+        write(&staging.join("Mods/native/PalDefender/Config.json"), b"{}");
 
         // Panel only: mods untouched.
         restore_extras(&staging, &paths, &dir.path().join("keep-1"), true, false).unwrap();
@@ -453,11 +478,15 @@ mod tests {
             "replaced, not overlaid"
         );
         assert!(paths.logicmods.join("New.pak").is_file());
+        // Native entries replace their live twins; game binaries stay.
+        assert_eq!(read(&paths.win64.join("d3d9.dll")), b"new-proxy");
+        assert_eq!(read(&paths.win64.join("PalDefender/Config.json")), b"{}");
         assert_eq!(
-            read(&paths.nativemods.join("old.dll")),
-            b"old-dll",
+            read(&paths.win64.join("PalServer-Win64-Shipping-Cmd.exe")),
+            b"game",
             "not in the archive"
         );
+        assert_eq!(read(&keep.join("Mods/native/d3d9.dll")), b"old-proxy");
         assert_eq!(read(&keep.join("Mods/mods/mods.txt")), b"OldMod");
         assert_eq!(read(&keep.join("Mods/logicmods/Old.pak")), b"old-pak");
 

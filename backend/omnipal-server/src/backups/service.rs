@@ -370,10 +370,24 @@ impl Backups {
                 &[],
             ));
             plan.push(Section::tree(
-                self.paths.nativemods.clone(),
-                format!("{}/nativemods", archive::MODS),
+                self.paths.pakmods.clone(),
+                format!("{}/pakmods", archive::MODS),
                 &[],
             ));
+            // Native mods live loose in Win64 among the game's binaries:
+            // archive each one by name.
+            for name in crate::palworld::native_mods::list(
+                &self.paths.win64,
+                &self.paths.native_manifest_path,
+            ) {
+                let source = self.paths.win64.join(&name);
+                let prefix = format!("{}/native/{name}", archive::MODS);
+                plan.push(if source.is_dir() {
+                    Section::tree(source, prefix, &[])
+                } else {
+                    Section::file(source, prefix)
+                });
+            }
         }
         plan
     }

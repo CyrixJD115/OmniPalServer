@@ -19,7 +19,8 @@ missing, then runs one container per instance:
 
 - the instance's `instances/<id>/game/` directory bind-mounted as the whole
   of `/palworld` — one tree with the bare-metal layout (`Pal/Saved`,
-  `Pal/Binaries/Win64`, `Mods`, `LogicMods`, `nativemods`, `steamapps`),
+  `Pal/Binaries/Win64` with native mods loose in it, `Mods`, `~mods`,
+  `LogicMods`, `steamapps`),
   nothing mounted over parts of it; the Proton prefix stays in the
   container layer;
 - `DISABLE_GENERATE_SETTINGS=true` + `DISABLE_GENERATE_ENGINE=true` — the
