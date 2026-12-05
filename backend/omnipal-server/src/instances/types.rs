@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(record.palworld.query_port, 27016);
         assert!(!record.palworld.flags.multithreading);
         assert!(record.palworld.enable_ue4ss);
-        assert_eq!(record.palworld.ue4ss_version, "3.0.1");
+        assert_eq!(record.palworld.ue4ss_version, "4.0.0");
         // Older/leaner records deserialize with defaults.
         let minimal: InstanceRecord =
             serde_yaml::from_str("id: a\nname: A\nowner: o\ncreated_at: 'x'\n").unwrap();

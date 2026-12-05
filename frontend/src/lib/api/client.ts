@@ -276,7 +276,7 @@ export const api = {
 
   // Mods
   getMods: () =>
-    request<{ ue4ss: { enabled: boolean; version: string; installed: boolean; mods: Ue4ssMod[] }; logic: LogicMod[]; native: NativeMod[]; proxy_dlls: string[]; running: boolean }>('/mods'),
+    request<{ ue4ss: { enabled: boolean; version: string; runtime_version: string | null; installed: boolean; mods: Ue4ssMod[] }; logic: LogicMod[]; native: NativeMod[]; proxy_dlls: string[]; running: boolean }>('/mods'),
   enableMod: (name: string, enabled: boolean) =>
     request<{ success: boolean; message: string; restart_required?: boolean }>('/mods/enable', {
       method: 'POST',
@@ -468,6 +468,26 @@ export const api = {
     );
     if (!res.ok) throw new Error(`API Error ${res.status}`);
     saveBlob(path.split('/').pop() ?? 'download', await res.blob());
+  },
+  /** Tail the last `bytes` of one game-volume file (lossy text) — the
+   * Console page's UE4SS / PalDefender log streams. */
+  tailExplorer: async (instanceId: string, path: string, bytes = 32768) => {
+    const res = await fetch(
+      `${API_BASE}/instances/${encodeURIComponent(instanceId)}/files/tail?root=game&path=${encodeURIComponent(path)}&bytes=${bytes}`,
+      { headers: rawHeaders() },
+    );
+    if (!res.ok) throw new Error(`API Error ${res.status}: ${await res.text()}`);
+    return res.json() as Promise<{ path: string; size: number; bytes: number; truncated: boolean; content: string }>;
+  },
+  /** Tail the newest *.log directly inside a game-volume directory
+   * (PalDefender's Logs/). 404s when nothing has logged yet. */
+  tailExplorerLatest: async (instanceId: string, dir: string, bytes = 32768) => {
+    const res = await fetch(
+      `${API_BASE}/instances/${encodeURIComponent(instanceId)}/files/tail?root=game&latest_dir=${encodeURIComponent(dir)}&bytes=${bytes}`,
+      { headers: rawHeaders() },
+    );
+    if (!res.ok) throw new Error(`API Error ${res.status}: ${await res.text()}`);
+    return res.json() as Promise<{ path: string; size: number; bytes: number; truncated: boolean; content: string }>;
   },
 
   // Roles

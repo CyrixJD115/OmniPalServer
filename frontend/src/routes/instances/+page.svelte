@@ -55,6 +55,8 @@
     multithreading: true,
     community: false,
     enableUe4ss: true,
+    ue4ssVersion: '',
+    ue4ssForceUpdate: false,
     access: [],
   });
   let accessUser = $state('');
@@ -151,6 +153,8 @@
       multithreading: i.palworld?.flags?.multithreading ?? true,
       community: i.palworld?.flags?.community ?? false,
       enableUe4ss: i.palworld?.enable_ue4ss ?? true,
+      ue4ssVersion: i.palworld?.ue4ss_version ?? '',
+      ue4ssForceUpdate: i.palworld?.ue4ss_force_update ?? false,
       access: [...i.access],
     };
   }
@@ -225,16 +229,26 @@
     const multithreading = editForm.multithreading;
     const community = editForm.community;
     const enableUe4ss = editForm.enableUe4ss;
+    const ue4ssVersion = editForm.ue4ssVersion.trim();
+    const ue4ssForceUpdate = editForm.ue4ssForceUpdate;
     if (
       queryPort !== o.query_port ||
       multithreading !== (o.palworld?.flags?.multithreading ?? true) ||
       community !== (o.palworld?.flags?.community ?? false) ||
-      enableUe4ss !== (o.palworld?.enable_ue4ss ?? true)
+      enableUe4ss !== (o.palworld?.enable_ue4ss ?? true) ||
+      ue4ssVersion !== (o.palworld?.ue4ss_version ?? '') ||
+      ue4ssForceUpdate !== (o.palworld?.ue4ss_force_update ?? false)
     ) {
       body.palworld = {
         query_port: queryPort || undefined,
         flags: { multithreading, community },
         enable_ue4ss: enableUe4ss,
+        ...(ue4ssVersion && ue4ssVersion !== (o.palworld?.ue4ss_version ?? '')
+          ? { ue4ss_version: ue4ssVersion, ue4ss_force_update: true }
+          : {}),
+        ...(ue4ssForceUpdate !== (o.palworld?.ue4ss_force_update ?? false)
+          ? { ue4ss_force_update: ue4ssForceUpdate }
+          : {}),
       };
     }
 

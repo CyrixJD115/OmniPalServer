@@ -15,7 +15,7 @@
 
   type Tab = 'script' | 'logic' | 'native';
   let tab = $state<Tab>('script');
-  let ue4ss = $state<{ enabled: boolean; version: string; installed: boolean; mods: Ue4ssMod[] } | null>(null);
+  let ue4ss = $state<{ enabled: boolean; version: string; runtime_version: string | null; installed: boolean; mods: Ue4ssMod[] } | null>(null);
   let logic = $state<LogicMod[]>([]);
   let native = $state<NativeMod[]>([]);
   let loading = $state(true);
@@ -96,6 +96,25 @@
   }
 
   const running = $derived($serverStatus.status === 'running');
+  // The UE4SS runtime the game volume actually carries, when known: the
+  // container installer writes `.ue4ss-version`. A pre-marker runtime is a
+  // ≤ 3.0.1-era install — exactly the case where modern native mods fail
+  // with an undiagnosable missing-import abort.
+  const runtimeNote = $derived.by(() => {
+    if (!ue4ss) return null;
+    if (!ue4ss.installed) return null;
+    const configured = ue4ss.version;
+    if (!ue4ss.runtime_version) {
+      return { stale: parseInt(configured) >= 4, text: `runtime version unknown (pre-marker install, likely v3.0.1)` };
+    }
+    if (ue4ss.runtime_version !== configured) {
+      return { stale: true, text: `runtime is v${ue4ss.runtime_version} but this instance is set to v${configured} — restart with UE4SS force-update (or next start) to switch` };
+    }
+    if (parseInt(ue4ss.runtime_version) < 4 && ue4ss.mods.length >= 0) {
+      return { stale: true, text: `v${ue4ss.runtime_version} cannot load modern native mods (PalZones-style DLLs need v4.0.0+) — set the UE4SS version to 4.0.0 and restart` };
+    }
+    return { stale: false, text: `runtime v${ue4ss.runtime_version}` };
+  });
   const tabs = $derived([
     { id: 'script' as const, label: 'UE4SS', count: ue4ss?.mods.length ?? 0 },
     { id: 'logic' as const, label: 'Logic (.pak)', count: logic.length },
@@ -111,6 +130,11 @@
       <p class="text-[11px] text-deep-400 mt-1">
         {ue4ss?.installed ? `UE4SS v${ue4ss.version}` : 'UE4SS not installed (installs on next start when enabled)'} · restart to apply changes
       </p>
+      {#if runtimeNote}
+        <p class="text-[11px] mt-1 flex items-center gap-1.5 {runtimeNote.stale ? 'text-yellow-400' : 'text-teal-400'}">
+          <Info size={12} class="shrink-0" /> {runtimeNote.text}
+        </p>
+      {/if}
     </div>
     <div class="flex gap-2">
       <button onclick={() => load(epoch)} class="btn-ghost p-2" title="Refresh"><RefreshCw size={14} /></button>

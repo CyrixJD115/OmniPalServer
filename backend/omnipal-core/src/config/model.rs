@@ -15,8 +15,12 @@ use crate::paths::{self, Layout};
 /// See `deploy/palworld/PSP_SOURCE.md` and `scripts/sync-psp.sh`.
 pub const PSP_COMMIT: &str = "fa0167a";
 /// The game server image the panel builds and runs (one per host, shared by
-/// every instance).
-pub const DEFAULT_DOCKER_IMAGE: &str = concat!("omnipal-palworld:psp-", "fa0167a");
+/// every instance). The `-ue4ss4` suffix marks the vendored tree's UE4SS v4
+/// installer (layout normalisation, MemberVariableLayout.ini, version
+/// marker, mods.txt preservation); changing the vendored scripts MUST bump
+/// the tag so running panels rebuild the game image instead of reusing one
+/// baked from the older tree.
+pub const DEFAULT_DOCKER_IMAGE: &str = concat!("omnipal-palworld:psp-", "fa0167a", "-ue4ss4");
 /// Where the panel image copies the vendored psp-palworld-server tree.
 pub const DEFAULT_PSP_DIR: &str = "/opt/psp-palworld-server";
 

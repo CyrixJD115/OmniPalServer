@@ -661,6 +661,74 @@ fn value_rel(b: &Value, key: &str) -> Result<String> {
     Ok(rel)
 }
 
+/// GET /instances/{id}/files/tail?path=&bytes=&latest_dir= — the last
+/// `bytes` (≤ 256 KiB) of one game-volume file as lossy text. With
+/// `latest_dir=<dir>` the newest `*.log` directly inside that directory is
+/// tailed instead (PalDefender's Logs/). Game root only: this is what makes
+/// UE4SS.log / PalDefender logs visible without host shell access.
+pub(super) async fn tail(s: &AppState, svc: &Instance, q: &HashMap<String, String>) -> Result<Value> {
+    if parse_root(q) != Root::Game {
+        return Err(ApiError::bad(
+            "'root=game' is required — panel-tree files are read through /files/raw",
+        ));
+    }
+    let backend = game_backend(s, svc).await?;
+    let bytes = q
+        .get("bytes")
+        .and_then(|b| b.parse::<u64>().ok())
+        .unwrap_or(32 * 1024)
+        .clamp(64, 256 * 1024);
+    let rel = match q.get("latest_dir").filter(|d| !d.is_empty()) {
+        Some(dir) => {
+            let target = game_target(&backend, &docker_files::validate_rel(dir)?)?;
+            let out = game_shell(&backend, docker_files::templates::NEWEST_LOG, &[&target]).await?;
+            let found = out.stdout.trim();
+            if found.is_empty() {
+                return Err(ApiError::missing("No log files in that directory yet"));
+            }
+            // Echo the panel-relative path, not the container-side one.
+            found
+                .strip_prefix(&format!("{}/", backend.root().trim_end_matches('/')))
+                .unwrap_or(found)
+                .to_owned()
+        }
+        None => {
+            let Some(rel) = q.get("path").map(String::as_str).filter(|p| !p.is_empty()) else {
+                return Err(ApiError::bad("'path' (or 'latest_dir') is required"));
+            };
+            docker_files::validate_rel(rel)?
+        }
+    };
+    let target = game_target(&backend, &rel)?;
+    // Stat first: a missing file is a clean 404, not docker CLI noise.
+    let out = game_shell(&backend, docker_files::templates::STAT, &[&target]).await?;
+    if out.code != 0 {
+        return Err(docker_files::exit_to_api(out.code, &out.stderr));
+    }
+    let size: u64 = out
+        .stdout
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("stat returned a non-numeric size"))?;
+    let out = backend
+        .run(backend.plain_argv(
+            "/usr/bin/tail",
+            &["-c", &bytes.to_string(), "--", &target],
+        ))
+        .await?;
+    if out.code != 0 {
+        return Err(docker_files::exit_to_api(out.code, &out.stderr));
+    }
+    Ok(json!({
+        "root": "game",
+        "path": rel,
+        "size": size,
+        "bytes": bytes,
+        "truncated": size > bytes,
+        "content": out.stdout,
+    }))
+}
+
 /// `Content-Disposition` with an ASCII fallback plus an RFC 5987 encoded
 /// form, so any filename survives any browser.
 fn content_disposition(name: &str) -> String {

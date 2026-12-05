@@ -32,6 +32,8 @@ export interface EditInstanceForm {
   multithreading: boolean;
   community: boolean;
   enableUe4ss: boolean;
+  ue4ssVersion: string;
+  ue4ssForceUpdate: boolean;
   access: AccessEntry[];
 }
 

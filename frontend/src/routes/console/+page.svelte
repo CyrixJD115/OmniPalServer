@@ -10,7 +10,7 @@
   import { addToast } from '$stores/toast';
   import { userPermissions } from '$stores/auth';
   import { activeInstance } from '$stores/instances';
-  import { AlertTriangle, Play, RotateCw, Square, TerminalSquare } from '@lucide/svelte';
+  import { AlertTriangle, Play, RotateCw, Square, TerminalSquare, ScrollText, ShieldCheck } from '@lucide/svelte';
   import Terminal from '$lib/components/terminal/Terminal.svelte';
   import type { ErrorStat } from '$types/index';
 
@@ -23,7 +23,7 @@
     if (typeof localStorage !== 'undefined') localStorage.setItem(key, JSON.stringify(value));
   }
 
-  let tab = $state<'console' | 'errors'>(
+  let tab = $state<'console' | 'errors' | 'ue4ss' | 'paldefender'>(
     loadSetting('op_console_tab', 'console' as string) === 'errors' ? 'errors' : 'console'
   );
   $effect(() => { saveSetting('op_console_tab', tab); });
@@ -92,10 +92,82 @@
     return new Date(ts * 1000).toLocaleTimeString();
   }
 
+  const instanceId = $derived($activeInstance?.id ?? '');
+  const ue4ssEnabled = $derived($activeInstance?.palworld?.enable_ue4ss === true);
   const tabs = $derived([
     { id: 'console' as const, label: 'Console', icon: TerminalSquare, count: null as number | null },
+    // UE4SS writes UE4SS.log into the game volume whenever it is enabled.
+    ...(ue4ssEnabled
+      ? [{ id: 'ue4ss' as const, label: 'UE4SS', icon: ScrollText, count: null as number | null }]
+      : []),
+    { id: 'paldefender' as const, label: 'PalDefender', icon: ShieldCheck, count: null as number | null },
     { id: 'errors' as const, label: 'Errors', icon: AlertTriangle, count: errorCount },
   ]);
+
+  // ---- UE4SS.log / PalDefender log streams (polled file tails) ----
+  // The game writes both into the game volume; the files/tail endpoint
+  // reads the last N bytes through docker, so no PTY or extra stream is
+  // needed. Content REPLACES each poll: stateless, no offset math.
+  let logTab = $state<'ue4ss' | 'paldefender'>('ue4ss');
+  let logContent = $state('');
+  let logMeta = $state<{ size: number; truncated: boolean; path: string } | null>(null);
+  let logError = $state('');
+  let logLoading = $state(false);
+  let logPaneEl: HTMLElement | null = $state(null);
+  let logPoll: ReturnType<typeof setInterval> | undefined;
+  let logEpoch = 0;
+
+  const LOG_TARGETS = {
+    ue4ss: { path: 'Pal/Binaries/Win64/UE4SS.log' },
+    paldefender: { latestDir: 'Pal/Binaries/Win64/PalDefender/Logs' },
+  } as const;
+
+  async function pollLog() {
+    if (!instanceId || document.hidden) return;
+    const mine = ++logEpoch;
+    logLoading = logContent === '';
+    try {
+      const t = LOG_TARGETS[logTab];
+      const res = 'path' in t
+        ? await api.tailExplorer(instanceId, t.path, 48 * 1024)
+        : await api.tailExplorerLatest(instanceId, t.latestDir, 48 * 1024);
+      if (mine !== logEpoch) return;
+      logError = '';
+      logMeta = { size: res.size, truncated: res.truncated, path: res.path };
+      const next = res.content;
+      // Auto-scroll only when the pane already sits at the bottom.
+      const stick = !logPaneEl || logPaneEl.scrollTop + logPaneEl.clientHeight >= logPaneEl.scrollHeight - 24;
+      logContent = next;
+      if (stick) requestAnimationFrame(() => { if (logPaneEl) logPaneEl.scrollTop = logPaneEl.scrollHeight; });
+    } catch (e: any) {
+      if (mine !== logEpoch) return;
+      const msg: string = e.message ?? '';
+      logError = msg.includes('404') || msg.includes('No log files')
+        ? (logTab === 'ue4ss'
+          ? 'UE4SS.log does not exist yet — it appears once UE4SS has loaded (enable UE4SS, restart, load a world).'
+          : 'No PalDefender log yet — PalDefender writes Logs/*.log once it is installed and loaded.')
+        : msg;
+      logContent = '';
+      logMeta = null;
+    } finally {
+      if (mine === logEpoch) logLoading = false;
+    }
+  }
+
+  // Poll only while a log tab is open; switching tabs or instances resets.
+  $effect(() => {
+    if (tab !== 'ue4ss' && tab !== 'paldefender') return;
+    const wasOther = logTab !== (tab === 'ue4ss' ? 'ue4ss' : 'paldefender');
+    logTab = tab === 'ue4ss' ? 'ue4ss' : 'paldefender';
+    if (wasOther) { logContent = ''; logMeta = null; logError = ''; }
+    void pollLog();
+    logPoll = setInterval(pollLog, 2000);
+    return () => { if (logPoll) clearInterval(logPoll); };
+  });
+  $effect(() => {
+    instanceId;
+    logContent = ''; logMeta = null; logError = '';
+  });
 </script>
 
 <div class="space-y-4">
@@ -151,6 +223,30 @@
       canSend={$userPermissions.includes('CONSOLE_SEND')}
       sendPlaceholder="Announce in-game…"
     />
+  {:else if tab === 'ue4ss' || tab === 'paldefender'}
+    <div class="card">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <h2 class="card-header !mb-0 flex items-center gap-2">
+          {#if tab === 'ue4ss'}<ScrollText size={13} class="text-pal-400" /> UE4SS.log{:else}<ShieldCheck size={13} class="text-teal-400" /> PalDefender log{/if}
+          <span class="text-[10px] normal-case tracking-normal text-deep-400 font-sans">game volume · {logMeta?.path ?? (tab === 'ue4ss' ? 'Pal/Binaries/Win64/UE4SS.log' : 'PalDefender/Logs (newest)')}</span>
+        </h2>
+        <div class="flex items-center gap-2 text-[10px] text-deep-400">
+          {#if logMeta?.truncated}<span>showing the last {Math.round((logMeta.size > 49152 ? 49152 : logMeta.size) / 1024)} KiB</span>{/if}
+          <span class="flex items-center gap-1"><span class="status-dot running"></span> polls every 2s</span>
+          <button class="btn-ghost p-1" title="Refresh now" onclick={() => void pollLog()}><RotateCw size={12} /></button>
+        </div>
+      </div>
+      {#if logLoading && !logContent}
+        <div class="py-8 text-center text-xs text-deep-400">Loading log…</div>
+      {:else if logError}
+        <div class="py-8 text-center text-xs text-deep-400 px-4">{logError}</div>
+      {:else}
+        <div
+          bind:this={logPaneEl}
+          class="border-2 border-deep-600/40 bg-black/40 font-mono text-[11px] leading-5 overflow-auto max-h-[55vh] p-3 whitespace-pre-wrap break-all text-deep-200"
+        >{logContent || '…empty'}</div>
+      {/if}
+    </div>
   {:else}
     <div class="card">
       <div class="flex items-center justify-between mb-3">

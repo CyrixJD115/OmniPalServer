@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(env.get("BACKUP_ENABLED").map(String::as_str), Some("false"));
         assert_eq!(env.get("UPDATE_ON_BOOT").map(String::as_str), Some("false"));
         assert_eq!(env.get("ENABLE_UE4SS").map(String::as_str), Some("true"));
-        assert_eq!(env.get("UE4SS_VERSION").map(String::as_str), Some("3.0.1"));
+        assert_eq!(env.get("UE4SS_VERSION").map(String::as_str), Some("4.0.0"));
     }
 
     #[test]

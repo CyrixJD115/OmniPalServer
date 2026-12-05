@@ -84,6 +84,9 @@ if [ -e "$2" ]; then exit 7; fi
 if [ -L "$1" ] || [ ! -d "$1" ]; then exit 0; fi
 if [ -z "$(/bin/ls -A -- "$1")" ]; then exit 9; fi
 exit 8"#;
+    /// The newest *.log directly inside `$1` (mtimed), empty stdout when
+    /// the directory holds none. Used for PalDefender's Logs/ dir.
+    pub const NEWEST_LOG: &str = r#"ls -1t -- "$1"/*.log 2>/dev/null | head -n 1"#;
 }
 
 /// How file operations reach the game volume for one instance.
@@ -622,5 +625,50 @@ mod tests {
         assert_eq!(rm(&["-f", "--", &wl]), 0);
         assert_eq!(rm(&["-rf", "--", &pd]), 0);
         assert!(!dir.path().join("Pal/Binaries/Win64/PalDefender").exists());
+    }
+
+    /// NEWEST_LOG resolves the newest *.log in a directory (PalDefender's
+    /// Logs/), empty stdout when there is none — executed for real.
+    #[test]
+    fn newest_log_template_picks_the_newest_log() {
+        if !std::path::Path::new("/bin/sh").exists() || !std::path::Path::new("/bin/ls").exists() {
+            eprintln!("skipping: /bin/sh or /bin/ls missing");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let logs = dir.path().join("PalDefender/Logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        // Run via the same sh -c invocation shape the backend uses.
+        let sh = |args: &[&str]| {
+            use std::process::{Command, Stdio};
+            let out = Command::new("/bin/sh")
+                .arg("-c")
+                .arg(templates::NEWEST_LOG)
+                .arg("sh")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .unwrap();
+            (
+                out.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+            )
+        };
+        let p = |rel: &str| dir.path().join(rel).to_string_lossy().into_owned();
+        // No logs yet: empty stdout, exit 0.
+        let (c, out) = sh(&[&p("PalDefender/Logs")]);
+        assert_eq!((c, out.trim().is_empty()), (0, true));
+        std::fs::write(logs.join("old.log"), "older").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(logs.join("new.log"), "newer").unwrap();
+        let (c, out) = sh(&[&p("PalDefender/Logs")]);
+        assert_eq!(c, 0);
+        assert!(out.trim().ends_with("new.log"), "{out}");
+        // A logless directory stays empty rather than erroring.
+        std::fs::create_dir_all(dir.path().join("Logs2")).unwrap();
+        let (c, out) = sh(&[&p("Logs2")]);
+        assert_eq!((c, out.trim().is_empty()), (0, true));
     }
 }

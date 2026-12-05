@@ -293,7 +293,7 @@ pub(super) async fn dispatch_authenticated(
         }
         ["mods"] if read => {
             s.require_for(u, "MODS_VIEW", svc).await?;
-            super::mods::list(svc).await?
+            super::mods::list(s, svc).await?
         }
         ["mods", "enable"] if create => {
             s.require_for(u, "MODS_MANAGE", svc).await?;
@@ -491,6 +491,11 @@ pub(super) async fn dispatch_authenticated(
             let instance = s.resolve_instance(Some(id), u).await?;
             s.require_for(u, "FILES_WRITE", &instance).await?;
             explorer::raw_save(s, &instance, q, b).await?
+        }
+        ["instances", id, "files", "tail"] if read => {
+            let instance = s.resolve_instance(Some(id), u).await?;
+            s.require_for(u, "FILES_VIEW", &instance).await?;
+            explorer::tail(s, &instance, q).await?
         }
         ["instances", _id, "files", "upload"] => {
             // Multipart uploads are intercepted in dispatch() before the

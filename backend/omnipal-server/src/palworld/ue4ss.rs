@@ -26,10 +26,14 @@ use serde_json::{Value, json};
 use std::path::Path;
 use zip::ZipArchive;
 
-/// UE4SS release version psp-palworld-server pins and tests against. UE4SS
-/// v4+ moves `UE4SS.dll` into an `ue4ss/` subfolder, which psp's installer
-/// does not expect — do not bump this without updating the vendored scripts.
-pub const DEFAULT_UE4SS_VERSION: &str = "3.0.1";
+/// UE4SS release version new instances install. v4.x (RE-UE4SS) ships its
+/// files under an `ue4ss/` zip folder and needs the Palworld-specific
+/// `MemberVariableLayout.ini` next to UE4SS.dll — the vendored installer
+/// (`deploy/palworld/scripts/ue4ss.sh`) normalises both layouts, drops the
+/// layout file in, and preserves the operator's mods.txt across installs.
+/// Existing instances keep whatever version their record pins; bumping this
+/// only changes fresh installs.
+pub const DEFAULT_UE4SS_VERSION: &str = "4.0.0";
 
 /// Folders inside `Mods/` that are part of UE4SS itself, not user mods.
 const RESERVED: &[&str] = &["shared", "Mods", "."];

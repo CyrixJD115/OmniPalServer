@@ -59,6 +59,19 @@
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" bind:checked={editForm.enableUe4ss} class="accent-pal-500" /> Enable UE4SS
         </label>
+        {#if editForm.enableUe4ss}
+          <div class="flex flex-wrap items-center gap-2 pl-6">
+            <label class="flex items-center gap-2">
+              <span class="text-[10px] uppercase tracking-wider text-deep-400">UE4SS version</span>
+              <input bind:value={editForm.ue4ssVersion} placeholder="4.0.0" class="input w-24 text-xs py-1 font-mono" aria-label="UE4SS version" />
+            </label>
+            <label class="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" bind:checked={editForm.ue4ssForceUpdate} class="accent-pal-500" />
+              <span class="text-[11px]">Force re-download on next start</span>
+            </label>
+          </div>
+          <p class="text-[10px] text-deep-500 pl-6">Version changes reinstall on the next start (the old files are backed up inside the game volume). Native mods like PalZones need UE4SS v4.0.0 or newer.</p>
+        {/if}
         <label class="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" bind:checked={editForm.autostart} class="accent-pal-500" /> Start when the panel starts
         </label>

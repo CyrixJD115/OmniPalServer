@@ -178,8 +178,13 @@ scripts/sync-psp.sh          # re-vendor at the pinned commit
 scripts/sync-psp.sh <sha>    # re-pin to a new upstream commit
 ```
 
-UE4SS stays at the version psp pins (3.0.1) — the vendored installer checks for `UE4SS.dll` in
-`Win64/`, which newer UE4SS zips no longer place there.
+UE4SS: new instances default to **v4.0.0** (`UE4SS v4+` zips ship their files under an
+`ue4ss/` folder — the vendored installer normalises both layouts, drops in the Palworld
+`MemberVariableLayout.ini` v4 needs for native mods, preserves your `mods.txt`, and backs up
+replaced files to `Win64/ue4ss-<old>-backup/`). Pin a different version per instance
+(instances → edit → UE4SS version; a version change force-reinstalls on the next start).
+UE4SS writes its own log to `Pal/Binaries/Win64/UE4SS.log` — the Console page's UE4SS tab
+tails it, and the PalDefender tab tails the newest `PalDefender/Logs/*.log`.
 
 ## API
 
