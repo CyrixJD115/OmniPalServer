@@ -6,6 +6,7 @@
    */
   import { fmtBytes, pd, type PalsFile, type PalsKind } from '$lib/paldefender/api';
   import { activeInstanceId, activePermissions } from '$stores/instances';
+  import { uniqueKeys } from '$lib/keys';
   import { isServerRunning } from '$stores/index';
   import { addToast } from '$stores/toast';
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
@@ -39,19 +40,25 @@
   let flags = $state({ uncapturable: false, disableAI: false });
   let summoned = $state<Record<string, unknown> | null>(null);
 
-  let epoch = 0;
-  async function load(which: PalsKind) {
-    const mine = ++epoch;
+  // Bumped on every instance switch. A load stores its answer only while
+  // it belongs to the current pass, so a list from the previous instance
+  // never lands on the new one.
+  let pass = 0;
+  async function load(which: PalsKind, mine = ++pass) {
     try {
       const r = await pd.pals(which);
-      if (mine === epoch) files = { ...files, [which]: r.files };
+      if (mine === pass) files = { ...files, [which]: r.files };
     } catch (e: any) {
       addToast(`Could not list ${which} files: ${e.message}`, 'error');
     }
   }
   $effect(() => {
     $activeInstanceId;
-    for (const k of KINDS) void load(k.id);
+    // One pass for all three kinds. Each answer is checked against that
+    // same pass: with a counter of its own per call, the first two answers
+    // read as stale and only the kind that happened to load last showed.
+    const mine = ++pass;
+    for (const k of KINDS) void load(k.id, mine);
   });
 
   function startEdit(file?: PalsFile) {
@@ -129,7 +136,15 @@
     busy = false;
   }
 
-  const list = $derived(files[kind]);
+  // File stems are the row keys; two files can differ only in their
+  // extension's case, which gives them one stem between them.
+  function byKey(list: PalsFile[]) {
+    const keys = uniqueKeys(list, (f) => f.name);
+    return list.map((file, i) => ({ file, key: keys[i] }));
+  }
+  const list = $derived(byKey(files[kind]));
+  const templateRows = $derived(byKey(files.template));
+  const giveable = $derived(templateRows.filter((row) => !row.file.example));
   const idle = $derived(!$isServerRunning ? 'Start the server first.' : '');
 </script>
 
@@ -158,7 +173,7 @@
         <p class="text-deep-400 text-center py-6 text-xs">No {kind} files. PalDefender creates its example files the first time the server starts with it.</p>
       {:else}
         <div class="divide-y divide-deep-700/20">
-          {#each list as f (f.name)}
+          {#each list as { file: f, key } (key)}
             <div class="text-xs">
               <button class="w-full flex items-center gap-3 p-2 text-left hover:bg-deep-800/40" onclick={() => (open = open === f.name ? null : f.name)} aria-expanded={open === f.name}>
                 <span class="min-w-0 flex-1">
@@ -207,7 +222,7 @@
       <label class="block text-xs"><span class="block text-deep-400 uppercase tracking-wider mb-1">Player (UserId or PlayerUID)</span>
         <input type="text" bind:value={player} class="input w-full text-xs py-1.5 font-mono" spellcheck="false" placeholder="steam_…" disabled={!canManage} /></label>
       <div class="max-h-36 overflow-y-auto border border-deep-600/40 p-2 space-y-1">
-        {#each files.template as f (f.name)}
+        {#each templateRows as { file: f, key } (key)}
           <label class="flex items-center gap-2 cursor-pointer text-xs {f.example ? 'text-deep-400' : 'text-deep-200'}">
             <input type="checkbox" checked={give.includes(f.name)} onchange={() => toggleGive(f.name)} disabled={!canManage} class="accent-pal-500" />
             <span class="font-mono">{f.name}</span>
@@ -234,7 +249,7 @@
       {#if summonSource === 'template'}
         <select bind:value={summonTemplate} class="input w-full text-xs py-1.5 font-mono" disabled={!canManage} aria-label="Template">
           <option value="" disabled selected>Select a template</option>
-          {#each files.template.filter((f) => !f.example) as f (f.name)}<option value={f.name}>{f.name}</option>{/each}
+          {#each giveable as { file: f, key } (key)}<option value={f.name}>{f.name}</option>{/each}
         </select>
       {:else}
         <label class="block text-xs"><span class="block text-deep-400 uppercase tracking-wider mb-1">Pal ID</span>

@@ -6,6 +6,7 @@
    */
   import { PD_PERMISSIONS, pd, type PdRestStatus } from '$lib/paldefender/api';
   import { activePermissions } from '$stores/instances';
+  import { uniqueKeys } from '$lib/keys';
   import { addToast } from '$stores/toast';
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
   import RestTestCard from './RestTestCard.svelte';
@@ -42,6 +43,14 @@
   $effect(() => { void load(); });
 
   const dirty = $derived(!!rest && (enabled !== rest.enabled || port !== rest.port));
+
+  // Token files are keyed by name, which is the file's stem: a.json and
+  // a.JSON are two tokens with one name between them.
+  const tokenRows = $derived.by(() => {
+    const list = rest?.tokens ?? [];
+    const keys = uniqueKeys(list, (t) => t.name);
+    return list.map((token, i) => ({ token, key: keys[i] }));
+  });
 
   async function save() {
     busy = true;
@@ -149,7 +158,7 @@
         </div>
       {/if}
       <div class="divide-y divide-deep-700/30">
-        {#each rest?.tokens ?? [] as t (t.name)}
+        {#each tokenRows as { token: t, key } (key)}
           <div class="flex items-center gap-3 py-2 text-xs">
             <span class="min-w-0 flex-1">
               <span class="font-medium text-strong">{t.name}{#if t.example}<span class="ml-2 px-1.5 py-0.5 border border-deep-600/40 text-[10px] uppercase tracking-wider text-deep-400" title="The mod generates this file and ignores it">example</span>{/if}</span>

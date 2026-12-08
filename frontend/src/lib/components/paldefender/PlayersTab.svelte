@@ -6,6 +6,7 @@
    */
   import { PD_SEND_TYPES, pd, type PdPlayer } from '$lib/paldefender/api';
   import { activePermissions } from '$stores/instances';
+  import { uniqueKeys } from '$lib/keys';
   import { isServerRunning } from '$stores/index';
   import { addToast } from '$stores/toast';
   import { Copy, Pause, Play, RefreshCw, Users } from '@lucide/svelte';
@@ -60,6 +61,14 @@
       .sort((a, b) => Number(isOnline(b)) - Number(isOnline(a)) || (a.Name ?? '').localeCompare(b.Name ?? ''));
   });
   const onlineCount = $derived(players.filter(isOnline).length);
+
+  // One row per player with a key that cannot repeat: the mod reports an
+  // empty id when it has none, and names are anything.
+  const rows = $derived.by(() => {
+    const list = shown.map((player) => ({ player, key: '' }));
+    const keys = uniqueKeys(list, ({ player }) => `${keyOf(player)}:${player.Name ?? ''}`);
+    return list.map((row, i) => ({ ...row, key: keys[i] }));
+  });
 
   function toggle(key: string) {
     open = open === key ? null : key;
@@ -120,8 +129,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each shown as p (keyOf(p) + (p.Name ?? ''))}
-            {@const key = `${keyOf(p)}:${p.Name ?? ''}`}
+          {#each rows as { player: p, key } (key)}
             {@const live = isOnline(p)}
             <tr class="border-b border-deep-700/20 align-top">
               <td class="px-2 py-1.5">

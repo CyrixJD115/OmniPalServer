@@ -10,6 +10,7 @@
   import { addToast } from '$stores/toast';
   import { activeInstanceId } from '$stores/instances';
   import type { RestartSchedule, SupervisorSettings } from '$types/index';
+  import { unique } from '$lib/keys';
   import { CalendarClock, Save } from '@lucide/svelte';
 
   let { canEdit }: { canEdit: boolean } = $props();
@@ -27,6 +28,16 @@
       message: 'The server restarts in {m} minute(s). Please save your progress!',
     };
   }
+
+  // Offered in the picker, the browser's own zone last. Deduplicated: the
+  // browser zone is often one of these, and a keyed list with two equal
+  // keys throws and takes the whole section down with it.
+  const COMMON_ZONES = [
+    'UTC', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
+    'America/Sao_Paulo', 'Europe/London', 'Europe/Berlin', 'Europe/Paris', 'Europe/Warsaw',
+    'Africa/Johannesburg', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Asia/Tokyo',
+    'Australia/Sydney', 'Pacific/Auckland',
+  ];
 
   let settings = $state<SupervisorSettings | null>(null);
   let schedule = $state<RestartSchedule>(defaultSchedule());
@@ -59,6 +70,7 @@
   }
 
   const status = $derived(settings?.restart_schedule?.status ?? null);
+  const zones = $derived(unique([...COMMON_ZONES, browserZone()]));
 
   function rel(iso: string | null | undefined): string {
     if (!iso) return '—';
@@ -114,7 +126,7 @@
     <label class="block"><span class="block text-deep-400 uppercase tracking-wider mb-1">Time zone</span>
       <input type="text" bind:value={schedule.timezone} oninput={() => (dirty = true)} disabled={!canEdit} list="tz-list" spellcheck="false" class="input w-full text-xs py-1.5 font-mono" />
       <datalist id="tz-list">
-        {#each ['UTC', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'America/Sao_Paulo', 'Europe/London', 'Europe/Berlin', 'Europe/Paris', 'Europe/Warsaw', 'Africa/Johannesburg', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Asia/Tokyo', 'Australia/Sydney', 'Pacific/Auckland', browserZone()] as z (z)}
+        {#each zones as z (z)}
           <option value={z}></option>
         {/each}
       </datalist>
