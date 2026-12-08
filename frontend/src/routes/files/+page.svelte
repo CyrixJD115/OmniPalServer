@@ -1,11 +1,10 @@
 <script lang="ts">
   import FileExplorer from '$lib/components/files/FileExplorer.svelte';
-  import { userPermissions } from '$stores/auth';
-  import { activeInstanceId } from '$stores/instances';
+  import { activeInstanceId, activePermissions } from '$stores/instances';
   import { isServerRunning } from '$stores/index';
   import { FolderTree, Info } from '@lucide/svelte';
 
-  const canWrite = $derived($userPermissions.includes('FILES_WRITE'));
+  const canWrite = $derived($activePermissions.includes('FILES_WRITE'));
   // The explorer shows one tree: the server folder, laid out exactly like a
   // bare-metal Palworld dedicated server (PalServer/). These are the places
   // in it that matter for settings, saves and mods.

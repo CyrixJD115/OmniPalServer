@@ -16,8 +16,8 @@ use omnipal_core::{config::Config, paths::InstancePaths};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::RwLock as AsyncRwLock;
 
-/// Two instances collide when any of their ports (game, query) are equal or
-/// adjacent to any of the other's.
+/// Two instances collide when any of their ports (game, query) equals any
+/// of the other's. Nothing else is published, so nothing else is reserved.
 fn claims_overlap(a_game: u16, a_query: u16, b_game: u16, b_query: u16) -> bool {
     [
         (a_game, b_game),
@@ -30,7 +30,7 @@ fn claims_overlap(a_game: u16, a_query: u16, b_game: u16, b_query: u16) -> bool 
 }
 
 /// The other instance's port our pair actually runs into (for the error
-/// message): whichever of its two ports sits within one of ours.
+/// message): whichever of its two ports equals one of ours.
 fn conflict_port(a_game: u16, a_query: u16, b_game: u16, b_query: u16) -> u16 {
     let ours = [a_game, a_query];
     for theirs in [b_game, b_query] {
@@ -60,10 +60,7 @@ impl PortClaims {
 
 /// Does this instance's container hold host ports right now?
 fn is_live(instance: &super::instance::Instance) -> bool {
-    !matches!(
-        instance.server.snapshot().status,
-        Status::Stopped | Status::Crashed
-    )
+    instance.server.snapshot().status.is_live()
 }
 
 /// (record, claims) snapshot of the current registry.
@@ -322,9 +319,8 @@ impl InstanceManager {
                 let taken = conflict_port(game, query, claims.game, claims.query);
                 bail!(
                     "port {taken} is already claimed by instance '{}' (game {}, query {}); \
-                     every instance publishes its game port and the port next to it, \
-                     so both of your ports ({game}, {query}) must stay at least two \
-                     away from any claimed port",
+                     each instance publishes exactly its game and query port, so both of \
+                     yours ({game}, {query}) must differ from every other instance's",
                     record.id,
                     claims.game,
                     claims.query
@@ -340,10 +336,11 @@ impl InstanceManager {
         Ok(())
     }
 
-    /// Auto-allocate the lowest free game port at or above 8211. Ports are
-    /// first chosen clear of every instance's pair (even stopped ones, so a
-    /// later start of that instance keeps working); when the host is that
-    /// full, stopped instances' ports become eligible.
+    /// Auto-allocate the lowest free game port at or above 8211, together
+    /// with the query port derived from it. Ports are first chosen clear of
+    /// every instance's pair (even stopped ones, so a later start of that
+    /// instance keeps working); when the host is that full, stopped
+    /// instances' ports become eligible.
     async fn next_port(&self) -> u16 {
         let claims: Vec<PortClaims> = self
             .instances
@@ -361,10 +358,11 @@ impl InstanceManager {
             .collect();
         for strict in [true, false] {
             for port in 8211u16..=65500 {
+                let query = super::ports::query_port_for(port);
                 let free = claims.iter().all(|c| {
-                    !c.overlap(port, port + 1)
-                        && (!strict
-                            || (!ports_overlap(port, c.game) && !ports_overlap(port, c.query)))
+                    let same = [port, query].iter().any(|p| *p == c.game || *p == c.query);
+                    // The relaxed pass only respects instances that are up.
+                    !same || (!strict && !c.live)
                 });
                 if free && port_bindable(port).await {
                     return port;
@@ -449,10 +447,7 @@ impl InstanceManager {
         if next.id != current.id || next.owner != current.owner {
             bail!("instance id and owner cannot change");
         }
-        let live = !matches!(
-            instance.server.snapshot().status,
-            Status::Stopped | Status::Crashed
-        );
+        let live = instance.server.snapshot().status.is_live();
         let relaunch_changed = next.docker != current.docker
             || next.resources != current.resources
             || next.port != current.port
@@ -561,11 +556,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn port_claims_overlap_on_any_pair() {
+    fn port_claims_overlap_only_when_a_port_is_equal() {
         assert!(claims_overlap(8211, 27015, 8211, 27015));
-        assert!(claims_overlap(8211, 27015, 8212, 27016));
-        assert!(!claims_overlap(8211, 27015, 8300, 27020));
         // A query port landing on another game port collides.
-        assert!(claims_overlap(8211, 8301, 8300, 27016));
+        assert!(claims_overlap(8211, 8300, 8300, 27016));
+        assert!(claims_overlap(8211, 27015, 8300, 27015));
+        assert_eq!(conflict_port(8211, 27015, 8300, 27015), 27015);
+        // Adjacent ports are free: the reported bug ("ports within 2 of an
+        // occupied port reject") blocked usable ports.
+        assert!(!claims_overlap(8211, 27015, 8212, 8213));
+        assert!(!claims_overlap(8211, 27015, 8300, 27020));
+    }
+
+    #[test]
+    fn stopped_instances_do_not_hold_their_ports() {
+        let stopped = PortClaims {
+            game: 8211,
+            query: 27015,
+            live: false,
+        };
+        let live = PortClaims {
+            game: 8212,
+            query: 27016,
+            live: true,
+        };
+        assert!(!stopped.overlap(8211, 27015));
+        assert!(live.overlap(8212, 27015));
+        assert!(!live.overlap(8213, 27015));
     }
 }

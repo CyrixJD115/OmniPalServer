@@ -8,7 +8,6 @@ use omnipal_core::error::{ApiError, Result};
 use omnipal_server::{
     instances::Instance,
     palworld::{native_mods, ue4ss},
-    server::Status,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -67,7 +66,8 @@ pub(super) async fn list(svc: &Arc<Instance>) -> Result<Value> {
         "logic": logic,
         "native": native_mods(svc),
         "proxy_dlls": ue4ss::PROXY_DLLS,
-        "running": svc.server.snapshot().status == Status::Running,
+        // True while any container is up: mod changes need a restart then.
+        "running": svc.server.snapshot().status.is_live(),
     }))
 }
 
@@ -97,7 +97,7 @@ pub(super) async fn enable(
         "{name} {}",
         if enabled { "enabled" } else { "disabled" }
     ));
-    v["restart_required"] = json!(svc.server.snapshot().status == Status::Running);
+    v["restart_required"] = json!(svc.server.snapshot().status.is_live());
     Ok(v)
 }
 
@@ -147,7 +147,7 @@ pub(super) async fn delete(
         .await
         .ok();
     let mut v = success(format!("Removed {kind} mod '{name}'"));
-    v["restart_required"] = json!(svc.server.snapshot().status == Status::Running);
+    v["restart_required"] = json!(svc.server.snapshot().status.is_live());
     Ok(v)
 }
 
@@ -191,6 +191,6 @@ pub(super) async fn upload(
     .ok();
     let mut v = json!({"success": true, "message": format!("Installed {} mod from {clean}", report["kind"].as_str().unwrap_or(""))});
     v["report"] = report;
-    v["restart_required"] = json!(svc.server.snapshot().status == Status::Running);
+    v["restart_required"] = json!(svc.server.snapshot().status.is_live());
     Ok(v)
 }

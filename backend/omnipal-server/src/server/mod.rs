@@ -13,6 +13,7 @@
 //! - `spawn`: spawning the `docker logs -f` reader and wiring stdio
 //! - `docker`: docker run argv, container monitor, container attach
 //! - `launch`: seeding config files, image build, container (re)creation
+//! - `schedule`: time math for the scheduled restart (pure, unit-tested)
 //! - `manager`: the public `ServerManager` handle
 //! - `supervisor`: the event loop owning the running instance
 
@@ -24,15 +25,17 @@ mod launch;
 mod manager;
 mod pipes;
 mod runtime;
+mod schedule;
 mod spawn;
 mod supervisor;
 mod types;
 
+pub use commands::ActionReceipt;
 pub use console::{Console, Replay};
 pub use helpers::{detect_level, now};
 pub use launch::generated_admin_password;
 pub use manager::ServerManager;
 pub use types::{
-    ConsoleEvent, ErrorStat, GlobalLaunch, LaunchContext, ServerPaths, ServerSettings, Snapshot,
-    Status,
+    ActionState, ConsoleEvent, ErrorStat, GlobalLaunch, LaunchContext, RestartSchedule,
+    RestartStatus, ServerPaths, ServerSettings, Snapshot, Status,
 };

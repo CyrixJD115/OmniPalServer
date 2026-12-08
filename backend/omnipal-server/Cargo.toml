@@ -13,6 +13,7 @@ uesave = { git = "https://github.com/oMaN-Rod/uesave-rs", rev = "1917a22ab69e9a4
 omnipal-core.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
 hex.workspace = true

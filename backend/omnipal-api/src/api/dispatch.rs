@@ -38,6 +38,7 @@ fn instance_scoped(segments: &[&str]) -> bool {
                 | "worldsettings"
                 | "engine"
                 | "mods"
+                | "paldefender"
                 | "saves"
                 | "whitelist"
                 | "backups"
@@ -250,8 +251,8 @@ pub(super) async fn dispatch(
     } else {
         state.resolve_panel(&user).await?
     };
-    let result = dispatch_authenticated(&state, &svc, &user, &method, &segments, &query, &body)
-        .await?;
+    let result =
+        dispatch_authenticated(&state, &svc, &user, &method, &segments, &query, &body).await?;
     // Never include passwords, JWTs, or full edited documents in the audit trail.
     if method != Method::GET && result.status().is_success() && !skip_generic_audit(&segments) {
         let (action, detail, category) = audit_action(&segments, &method, &body);

@@ -3,6 +3,7 @@ import { api, setInstance } from '$lib/api/client';
 import { persisted } from '$lib/persisted';
 import { fallbackInstanceId } from '$lib/instanceScope';
 import { wsManager } from '$lib/websocket';
+import { currentUser } from '$stores/auth';
 import type { Instance, HostInfo } from '$types/index';
 
 export const instances = writable<Instance[]>([]);
@@ -15,6 +16,21 @@ export const activeInstance = derived(
   [instances, activeInstanceId],
   ([list, id]) => list.find((i) => i.id === id) ?? list[0] ?? null,
 );
+
+/** What the signed-in account may do on the ACTIVE instance. The server
+ *  computes it per instance, so owning an instance or being shared on it
+ *  counts even when the global role does not list the permission — a plain
+ *  "user" who owns a server can edit its backup schedule and restart it.
+ *  Falls back to the global list while no instance is selected. */
+export const activePermissions = derived(
+  [activeInstance, currentUser],
+  ([instance, user]) => instance?.permissions ?? user?.permissions ?? [],
+);
+
+/** Whether the account may do something on the active instance. */
+export function canOnActiveInstance(permissions: string[], permission: string): boolean {
+  return permissions.includes(permission);
+}
 
 /** Store emissions invalidate every consumer, so identical data must not
  *  re-set — the 8s status poll would otherwise re-render the whole panel

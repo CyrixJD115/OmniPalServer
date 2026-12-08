@@ -6,8 +6,7 @@
    */
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { userPermissions } from '$stores/auth';
-  import { activeInstanceId } from '$stores/instances';
+  import { activeInstanceId, activePermissions } from '$stores/instances';
   import { serverStatus } from '$stores/index';
   import type { Ue4ssMod, LogicMod, NativeMod } from '$types/index';
   import { formatBytes } from '$lib/utils';
@@ -35,7 +34,7 @@
   let uploadProgress = $state(0);
   let fileInput = $state<HTMLInputElement | null>(null);
 
-  const canManage = $derived($userPermissions.includes('MODS_MANAGE'));
+  const canManage = $derived($activePermissions.includes('MODS_MANAGE'));
 
   let epoch = 0;
   $effect(() => {

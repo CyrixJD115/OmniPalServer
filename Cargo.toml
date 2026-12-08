@@ -20,6 +20,9 @@ anyhow = "1"
 argon2 = "0.5"
 axum = { version = "0.8", features = ["ws", "macros", "multipart"] }
 chrono = { version = "0.4", features = ["serde"] }
+# IANA time-zone database for the scheduled restart (wall-clock times in a
+# named zone, DST handled by the tz rules rather than a fixed offset).
+chrono-tz = "0.10"
 clap = { version = "4", features = ["derive", "env"] }
 dotenvy = "0.15"
 flate2 = "1"

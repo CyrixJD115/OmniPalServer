@@ -8,6 +8,7 @@ import type { Instance } from '$types/index';
 export function statusBadge(status: string): string {
   if (status === 'running') return 'text-teal-400 border-teal-500/40 bg-teal-500/10';
   if (status === 'starting' || status === 'stopping') return 'text-yellow-400 border-yellow-500/40 bg-yellow-500/10';
+  if (status === 'restarting') return 'text-pal-300 border-pal-500/40 bg-pal-500/10';
   if (status === 'crashed') return 'text-red-400 border-red-500/40 bg-red-500/10';
   return 'text-deep-300 border-deep-500/40 bg-deep-600/20';
 }

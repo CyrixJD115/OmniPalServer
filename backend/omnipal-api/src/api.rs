@@ -10,6 +10,7 @@ mod helpers;
 mod instances;
 mod middleware;
 mod mods;
+mod paldefender;
 mod players;
 mod rest;
 mod router;

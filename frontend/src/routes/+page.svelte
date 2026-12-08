@@ -1,10 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { serverStatus, metrics, isServerRunning } from '$stores/index';
+  import { serverStatus, metrics, isServerRunning, isServerUp, playersHint } from '$stores/index';
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { userPermissions } from '$stores/auth';
-  import { activeInstance } from '$stores/instances';
+  import { activeInstance, activePermissions } from '$stores/instances';
   import { Play, Square, RotateCw, Terminal, Users, HardDrive, Globe, Cpu, Clock, Activity, Puzzle } from '@lucide/svelte';
     import AtAGlance from '$lib/components/dashboard/AtAGlance.svelte';
 
@@ -26,14 +25,17 @@
       addToast('Could not reach backend', 'error');
     }
     loading = false;
-    loading = false;
   });
 
   async function act(action: string) {
     acting = action;
     try {
       const res = await api.activeAction(action as 'start' | 'stop' | 'kill' | 'restart' | 'update');
-      addToast(res.message, res.success ? 'success' : 'error');
+      // Say who this disconnects: a restart is only reported as accepted
+      // here, and finishes when the new server's world is ready.
+      const hint = playersHint(res.players_online);
+      const disconnects = hint && (action === 'restart' || action === 'stop' || action === 'kill');
+      addToast(disconnects ? `${res.message} — ${hint}.` : res.message, res.success ? 'success' : 'error', disconnects ? 7000 : 4000);
       if (res.success) {
         setTimeout(async () => {
           try {
@@ -61,17 +63,22 @@
       </h1>
       <div class="accent-divider mt-2 w-48"></div>
     </div>
-    {#if $activeInstance && $userPermissions.includes('SERVER_MANAGE')}
+    {#if $activeInstance && $activePermissions.includes('SERVER_MANAGE')}
       <div class="flex gap-2">
-        <button onclick={() => act('start')} disabled={$isServerRunning || acting !== null}
+        <button onclick={() => act('start')} disabled={$isServerUp || acting !== null}
                 class="btn-success flex items-center gap-2 text-xs">
           <Play size={14} /> {acting === 'start' ? 'Starting...' : 'Start'}
         </button>
+        <!-- A restart needs a server whose world is up; Stop stays available
+             while one is on its way so a stuck restart can still be cut. -->
         <button onclick={() => act('restart')} disabled={!$isServerRunning || acting !== null}
+                title={$serverStatus.players_online ? playersHint($serverStatus.players_online) : 'Restart the server'}
                 class="btn-secondary flex items-center gap-2 text-xs">
-          <RotateCw size={14} /> {acting === 'restart' ? 'Restarting...' : 'Restart'}
+          <RotateCw size={14} class={$serverStatus.status === 'restarting' ? 'animate-spin' : ''} />
+          {acting === 'restart' || $serverStatus.status === 'restarting' ? 'Restarting...' : 'Restart'}
         </button>
-        <button onclick={() => act('stop')} disabled={!$isServerRunning || acting !== null}
+        <button onclick={() => act('stop')} disabled={!$isServerUp || acting !== null}
+                title={$serverStatus.players_online ? playersHint($serverStatus.players_online) : 'Stop the server'}
                 class="btn-danger flex items-center gap-2 text-xs">
           <Square size={14} /> {acting === 'stop' ? 'Stopping...' : 'Stop'}
         </button>
@@ -96,9 +103,18 @@
         <span class="text-deep-400 text-xs uppercase tracking-wider">Status</span>
         <span class="status-dot {$serverStatus.status}"></span>
       </div>
-      <p class="text-xl font-bold {$isServerRunning ? 'text-teal-400' : 'text-red-400'} uppercase tracking-wider">
+      <p class="text-xl font-bold {$isServerRunning ? 'text-teal-400' : $isServerUp ? 'text-yellow-300' : 'text-red-400'} uppercase tracking-wider">
         {$serverStatus.status}
       </p>
+      {#if $serverStatus.action?.state === 'running'}
+        <p class="text-yellow-300 text-xs mt-1" title={$serverStatus.action.id}>
+          {$serverStatus.action.kind} in progress — until the new world is ready
+        </p>
+      {:else if $serverStatus.action?.state === 'failed' && $serverStatus.action.message}
+        <p class="text-red-300 text-xs mt-1">{$serverStatus.action.message}</p>
+      {:else if $serverStatus.action?.state === 'done' && $serverStatus.action.message}
+        <p class="text-teal-300 text-xs mt-1">{$serverStatus.action.message}</p>
+      {/if}
       {#if $serverStatus.pid}
         <p class="text-deep-400 text-xs mt-1 font-mono">PID {$serverStatus.pid}</p>
       {/if}

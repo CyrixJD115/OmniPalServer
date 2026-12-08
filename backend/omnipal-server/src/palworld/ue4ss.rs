@@ -79,7 +79,7 @@ pub fn parse_mods_txt(text: &str) -> Vec<(String, bool)> {
     // would poison the first mod's name — the panel showed a ghost entry and
     // UE4SS itself silently skipped the mod at runtime.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut out = Vec::new();
+    let mut parsed = Vec::new();
     for raw in text.lines() {
         // UE4SS skips any line containing ';'.
         if raw.contains(';') {
@@ -94,9 +94,19 @@ pub fn parse_mods_txt(text: &str) -> Vec<(String, bool)> {
                 if name.is_empty() {
                     continue;
                 }
-                out.push((name.to_owned(), state.starts_with('1')));
+                parsed.push((name.to_owned(), state.starts_with('1')));
             }
-            None => out.push((stripped, false)),
+            None => parsed.push((stripped, false)),
+        }
+    }
+    // UE4SS collects the lines into a map keyed by mod name, so a mod listed
+    // twice counts ONCE and its last line wins. Mirror that: emitting one
+    // row per line used to render the same mod twice on the Mods page.
+    let mut out: Vec<(String, bool)> = Vec::new();
+    for (name, enabled) in parsed {
+        match out.iter_mut().find(|(n, _)| *n == name) {
+            Some(entry) => entry.1 = enabled,
+            None => out.push((name, enabled)),
         }
     }
     out
@@ -193,7 +203,8 @@ pub fn list_mods(mods_dir: &Path) -> Vec<Ue4ssMod> {
     }
     let mut out = Vec::new();
     for name in names {
-        let listed_entry = listed.iter().position(|(n, _)| same_mod_name(n, &name));
+        // The LAST mods.txt line for a name is the one UE4SS honours.
+        let listed_entry = listed.iter().rposition(|(n, _)| same_mod_name(n, &name));
         let has_folder = folders.iter().any(|f| same_mod_name(f, &name));
         let enabled = listed_entry
             .and_then(|i| listed.get(i))
@@ -632,6 +643,16 @@ mod tests {
         assert_eq!(parse_mods_txt("CharacterEditor\n").len(), 1);
         assert!(!parse_mods_txt("CharacterEditor\n")[0].1);
         assert!(!parse_mods_txt("CharacterEditor : enabled\n")[0].1);
+    }
+
+    #[test]
+    fn a_mod_listed_twice_is_one_row_and_the_last_line_wins() {
+        // UE4SS folds mods.txt into a map keyed by name; the panel used to
+        // render a duplicate "ghost" row for every repeated line.
+        assert_eq!(
+            parse_mods_txt("ModA : 1\nModB : 1\nModA : 0\n"),
+            [("ModA".to_string(), false), ("ModB".to_string(), true),]
+        );
     }
 
     #[test]

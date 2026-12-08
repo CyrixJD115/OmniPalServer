@@ -5,11 +5,10 @@
      auto-subscriptions ($consoleLines, $errorStats) replace the manual
      subscribes that used to leak one per visit. -->
 <script lang="ts">
-  import { consoleLines, errorStats, serverStatus, isServerRunning } from '$stores/index';
+  import { consoleLines, errorStats, serverStatus, isServerRunning, isServerUp, playersHint } from '$stores/index';
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { userPermissions } from '$stores/auth';
-  import { activeInstance } from '$stores/instances';
+  import { activeInstance, activePermissions } from '$stores/instances';
   import { AlertTriangle, Play, RotateCw, Square, TerminalSquare, ScrollText, ShieldCheck } from '@lucide/svelte';
   import Terminal from '$lib/components/terminal/Terminal.svelte';
   import type { ErrorStat } from '$types/index';
@@ -50,7 +49,9 @@
     acting = action;
     try {
       const res = await api.activeAction(action as 'start' | 'stop' | 'kill' | 'restart' | 'update');
-      addToast(res.message, res.success ? 'success' : 'error');
+      const hint = playersHint(res.players_online);
+      const disconnects = hint && (action === 'restart' || action === 'stop' || action === 'kill');
+      addToast(disconnects ? `${res.message} — ${hint}.` : res.message, res.success ? 'success' : 'error', disconnects ? 7000 : 4000);
       // No refetch-and-set here: the console websocket pushes status
       // transitions (type "status"), which the layout folds into the store.
     } catch (e: any) {
@@ -108,7 +109,7 @@
   // The game writes both into the server files; the files/tail endpoint
   // reads the last N bytes through docker, so no PTY or extra stream is
   // needed. Content REPLACES each poll: stateless, no offset math.
-  let logTab = $state<'ue4ss' | 'paldefender'>('ue4ss');
+  let logTab = $state<'ue4ss' | 'paldefender' | 'paldefenderRest'>('ue4ss');
   let logContent = $state('');
   let logMeta = $state<{ size: number; truncated: boolean; path: string } | null>(null);
   let logError = $state('');
@@ -117,9 +118,13 @@
   let logPoll: ReturnType<typeof setInterval> | undefined;
   let logEpoch = 0;
 
+  // PalDefender writes its REST API output either into its main log or,
+  // on some builds, into Logs/RESTAPI — the file that explains a REST call.
+  const PD_LOGS = 'Pal/Binaries/Win64/PalDefender/Logs';
   const LOG_TARGETS = {
     ue4ss: { path: 'Pal/Binaries/Win64/UE4SS.log' },
-    paldefender: { latestDir: 'Pal/Binaries/Win64/PalDefender/Logs' },
+    paldefender: { latestDir: PD_LOGS },
+    paldefenderRest: { latestDir: `${PD_LOGS}/RESTAPI` },
   } as const;
 
   async function pollLog() {
@@ -145,6 +150,8 @@
       logError = msg.includes('404') || msg.includes('No log files')
         ? (logTab === 'ue4ss'
           ? 'UE4SS.log does not exist yet — it appears once UE4SS has loaded (enable UE4SS, restart, load a world).'
+          : logTab === 'paldefenderRest'
+          ? 'No REST API log on this build — PalDefender writes its REST output into the main log unless Logs/RESTAPI exists.'
           : 'No PalDefender log yet — PalDefender writes Logs/*.log once it is installed and loaded.')
         : msg;
       logContent = '';
@@ -157,8 +164,10 @@
   // Poll only while a log tab is open; switching tabs or instances resets.
   $effect(() => {
     if (tab !== 'ue4ss' && tab !== 'paldefender') return;
-    const wasOther = logTab !== (tab === 'ue4ss' ? 'ue4ss' : 'paldefender');
-    logTab = tab === 'ue4ss' ? 'ue4ss' : 'paldefender';
+    // A chosen PalDefender log (main / REST API) survives a tab switch.
+    const next = tab === 'ue4ss' ? 'ue4ss' : logTab === 'ue4ss' ? 'paldefender' : logTab;
+    const wasOther = logTab !== next;
+    logTab = next;
     if (wasOther) { logContent = ''; logMeta = null; logError = ''; }
     void pollLog();
     logPoll = setInterval(pollLog, 2000);
@@ -181,17 +190,22 @@
         <span class="w-1.5 h-1.5 rounded-full {$isServerRunning ? 'bg-teal-400 animate-pulse' : 'bg-deep-400'}"></span>
         {$serverStatus.status}{#if $isServerRunning && $serverStatus.build_id}<span class="font-mono opacity-70 hidden sm:inline">· build {$serverStatus.build_id}</span>{/if}
       </span>
-      {#if $userPermissions.includes('SERVER_MANAGE')}
+      {#if $activePermissions.includes('SERVER_MANAGE')}
         <div class="flex gap-2 flex-wrap justify-end">
-          <button onclick={() => act('start')} disabled={$isServerRunning || acting !== null}
+          <button onclick={() => act('start')} disabled={$isServerUp || acting !== null}
                   class="btn-success flex items-center gap-2 text-xs">
             <Play size={14} /> {acting === 'start' ? 'Starting...' : 'Start'}
           </button>
+          <!-- Restart needs a world that is up; Stop stays available while a
+               start or restart is on its way so it can still be cut short. -->
           <button onclick={() => act('restart')} disabled={!$isServerRunning || acting !== null}
+                  title={$serverStatus.players_online ? playersHint($serverStatus.players_online) : 'Restart the server'}
                   class="btn-secondary flex items-center gap-2 text-xs">
-            <RotateCw size={14} /> {acting === 'restart' ? 'Restarting...' : 'Restart'}
+            <RotateCw size={14} class={$serverStatus.status === 'restarting' ? 'animate-spin' : ''} />
+            {acting === 'restart' || $serverStatus.status === 'restarting' ? 'Restarting...' : 'Restart'}
           </button>
-          <button onclick={() => act('stop')} disabled={!$isServerRunning || acting !== null}
+          <button onclick={() => act('stop')} disabled={!$isServerUp || acting !== null}
+                  title={$serverStatus.players_online ? playersHint($serverStatus.players_online) : 'Stop the server'}
                   class="btn-danger flex items-center gap-2 text-xs">
             <Square size={14} /> {acting === 'stop' ? 'Stopping...' : 'Stop'}
           </button>
@@ -199,6 +213,20 @@
       {/if}
     </div>
   </div>
+
+  <!-- What the last lifecycle action is doing. A restart reads "in progress"
+       until the new server's world has answered the readiness probe. -->
+  {#if $serverStatus.action}
+    {#if $serverStatus.action.state === 'running'}
+      <div class="card border-l-4 border-pal-500 text-xs text-deep-200 flex items-center gap-2" title={$serverStatus.action.id}>
+        <RotateCw size={13} class="text-pal-300 animate-spin" />
+        <span><b class="text-strong">{$serverStatus.action.kind}</b> in progress since {new Date($serverStatus.action.requested_at * 1000).toLocaleTimeString()} —
+          the game REST API is not relayed until the new world is ready.</span>
+      </div>
+    {:else if $serverStatus.action.state === 'failed'}
+      <div class="card border-l-4 border-red-500 text-xs text-red-200" title={$serverStatus.action.id}>{$serverStatus.action.message}</div>
+    {/if}
+  {/if}
 
   <div class="flex flex-wrap gap-1 border-b border-deep-600/30 pb-px" role="tablist" aria-label="Console views">
     {#each tabs as t (t.id)}
@@ -220,14 +248,20 @@
       emptyHint={$isServerRunning ? '> Console output appears here...' : '> The server is stopped — start it to see console output.'}
       onclear={clearLines}
       onsend={send}
-      canSend={$userPermissions.includes('CONSOLE_SEND')}
+      canSend={$activePermissions.includes('CONSOLE_SEND')}
       sendPlaceholder="Announce in-game…"
     />
   {:else if tab === 'ue4ss' || tab === 'paldefender'}
     <div class="card">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <h2 class="card-header !mb-0 flex items-center gap-2">
+        <h2 class="card-header !mb-0 flex items-center gap-2 flex-wrap">
           {#if tab === 'ue4ss'}<ScrollText size={13} class="text-pal-400" /> UE4SS.log{:else}<ShieldCheck size={13} class="text-teal-400" /> PalDefender log{/if}
+          {#if tab === 'paldefender'}
+            <select bind:value={logTab} aria-label="PalDefender log" class="input text-[10px] py-0.5 px-1.5 font-sans normal-case tracking-normal">
+              <option value="paldefender">main log</option>
+              <option value="paldefenderRest">REST API log</option>
+            </select>
+          {/if}
           <span class="text-[10px] normal-case tracking-normal text-deep-400 font-sans">server files · {logMeta?.path ?? (tab === 'ue4ss' ? 'Pal/Binaries/Win64/UE4SS.log' : 'PalDefender/Logs (newest)')}</span>
         </h2>
         <div class="flex items-center gap-2 text-[10px] text-deep-400">

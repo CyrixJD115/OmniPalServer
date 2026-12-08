@@ -5,7 +5,7 @@
    * Each tile links to its page and only loads what the user may see.
    */
   import { api } from '$lib/api/client';
-  import { userPermissions } from '$stores/auth';
+  import { activePermissions } from '$stores/instances';
   import { isServerRunning } from '$stores/index';
   import { Users, HardDrive, ArrowUpCircle, CheckCircle2, XCircle, Puzzle } from '@lucide/svelte';
 
@@ -24,7 +24,7 @@
   } | null>(null);
   let version = $state<{ installed: string | null; latest: string | null; update_available: boolean } | null>(null);
 
-  const can = (p: string) => $userPermissions.includes(p);
+  const can = (p: string) => $activePermissions.includes(p);
 
   function ago(iso: string): string {
     const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);

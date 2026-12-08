@@ -150,13 +150,13 @@
     },
     "/server/status": {
       "get": {
-        "summary": "Container/supervisor status, container name, REST health",
+        "summary": "Runtime status: stopped | starting | running | restarting | stopping | crashed, the last lifecycle action (id, state, message), the scheduled restart, REST health, players online. Running means the game REST API has answered steadily",
         "x-permission": "SERVER_VIEW"
       }
     },
     "/server/action": {
       "post": {
-        "summary": "start | stop | kill | restart | update",
+        "summary": "Lifecycle action (start | stop | kill | restart | update). Restart/stop/update are only ACCEPTED: the reply carries action_id, state and players_online; follow the action in /server/status until state is done or failed",
         "x-permission": "SERVER_MANAGE",
         "x-body": [
           "action"
@@ -177,31 +177,31 @@
     },
     "/server/rest/info": {
       "get": {
-        "summary": "Game REST API: version, server name, description, worldguid",
+        "summary": "Game REST API: version, server name, description, worldguid — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "SERVER_VIEW"
       }
     },
     "/server/rest/metrics": {
       "get": {
-        "summary": "Game REST API: fps, players, frame time, uptime",
+        "summary": "Game REST API: fps, players, frame time, uptime — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "SERVER_VIEW"
       }
     },
     "/server/rest/settings": {
       "get": {
-        "summary": "Game REST API: settings as the running server sees them",
+        "summary": "Game REST API: settings as the running server sees them — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "SERVER_VIEW"
       }
     },
     "/server/rest/players": {
       "get": {
-        "summary": "Game REST API: online players (name, userId, ip, ping, level)",
+        "summary": "Game REST API: online players (name, userId, ip, ping, level) — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "PLAYERS_VIEW"
       }
     },
     "/server/rest/announce": {
       "post": {
-        "summary": "Broadcast an in-game message",
+        "summary": "Broadcast an in-game message — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "CONSOLE_SEND",
         "x-body": [
           "message"
@@ -210,13 +210,13 @@
     },
     "/server/rest/save": {
       "post": {
-        "summary": "Save the world",
+        "summary": "Save the world — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "BACKUPS_CREATE"
       }
     },
     "/server/rest/shutdown": {
       "post": {
-        "summary": "Graceful shutdown with countdown",
+        "summary": "Graceful shutdown with countdown — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "SERVER_MANAGE",
         "x-body": [
           "waittime?",
@@ -226,7 +226,7 @@
     },
     "/server/rest/kick": {
       "post": {
-        "summary": "Kick a player by userId",
+        "summary": "Kick a player by userId — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "PLAYERS_KICK",
         "x-body": [
           "userid",
@@ -236,7 +236,7 @@
     },
     "/server/rest/ban": {
       "post": {
-        "summary": "Ban a player by userId",
+        "summary": "Ban a player by userId — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "PLAYERS_BAN",
         "x-body": [
           "userid",
@@ -246,7 +246,7 @@
     },
     "/server/rest/unban": {
       "post": {
-        "summary": "Unban a player by userId",
+        "summary": "Unban a player by userId — refused with 503 + Retry-After while the server is starting, restarting or stopping",
         "x-permission": "PLAYERS_BAN",
         "x-body": [
           "userid"
@@ -482,18 +482,20 @@
     },
     "/settings/server": {
       "get": {
-        "summary": "Supervisor settings + crash count",
+        "summary": "Supervisor settings (auto-restart, grace periods, world-ready settle), crash count, and the scheduled restart with its live status (next_run, last_run, last_result)",
         "x-permission": "SERVER_VIEW"
       },
       "put": {
-        "summary": "Supervisor settings (auto-restart, grace periods)",
+        "summary": "Supervisor settings; restart_schedule is patched key by key (enabled, every_minutes, at \"HH:MM\", timezone IANA, warn_minutes, message with {m})",
         "x-permission": "SERVER_MANAGE",
         "x-body": [
           "auto_restart?",
           "auto_restart_delay?",
           "max_crashes?",
           "stop_timeout?",
-          "kill_timeout?"
+          "kill_timeout?",
+          "ready_settle_seconds?",
+          "restart_schedule?"
         ]
       }
     },
@@ -691,8 +693,7 @@
     },
     "/instances": {
       "get": {
-        "summary": "List instances (?format=text)",
-        "x-permission": "any signed-in user"
+        "summary": "Instances the account can access, each with its capabilities and the permissions this account holds on it (permissions)"
       },
       "post": {
         "summary": "Create an instance",
@@ -711,8 +712,7 @@
     },
     "/instances/{id}": {
       "get": {
-        "summary": "Instance detail",
-        "x-permission": "any signed-in user"
+        "summary": "One instance with capabilities, per-instance permissions, usage and REST health"
       },
       "put": {
         "summary": "Update an instance (full document)",
@@ -739,7 +739,7 @@
     },
     "/instances/{id}/action": {
       "post": {
-        "summary": "start | stop | kill | restart | update",
+        "summary": "Lifecycle action on one instance (start | stop | kill | restart | update); accepted with action_id and state, as /server/action",
         "x-permission": "SERVER_MANAGE",
         "x-body": [
           "action"
@@ -842,6 +842,164 @@
       "post": {
         "summary": "Import a zipped world (multipart): installs SaveGames/0/<guid>/, GameUserSettings.ini and Engine.ini; GUID auto-detected",
         "x-permission": "FILES_WRITE"
+      }
+    },
+    "/server/rest/pdapi/{route}": {
+      "get": {
+        "summary": "PalDefender REST API proxy (only when the mod is installed): relays GET /v1/pdapi/{route} from inside the server container. Permission by route: players/player/pals/items/techs/progression/guilds/guild/banlist → PLAYERS_VIEW, version → SERVER_VIEW",
+        "x-permission": "PLAYERS_VIEW"
+      },
+      "post": {
+        "summary": "PalDefender REST API proxy, POST with a JSON body. Permission by route: kick/* → PLAYERS_KICK; ban/*, unban/*, banip/*, unbanip/* → PLAYERS_BAN; Broadcast, Alert, SendPlayerMessage → CONSOLE_SEND; give/*, summon/*, learntech/*, forgettech/*, deletebase/*, ReloadConfig → MODS_MANAGE. Route names are case-sensitive. Upstream 401/403/404 come back as 502 with the reason",
+        "x-permission": "PLAYERS_BAN",
+        "x-body": [
+          "JSON body (per the PalDefender wiki)"
+        ]
+      }
+    },
+    "/paldefender": {
+      "get": {
+        "summary": "PalDefender (anti-cheat mod) overview: installed, loadable, version, REST API and file facts. 404 when the mod is not installed",
+        "x-permission": "MODS_VIEW"
+      }
+    },
+    "/paldefender/rest": {
+      "get": {
+        "summary": "RESTConfig.json and the tokens (names and permissions; never the secrets)",
+        "x-permission": "MODS_VIEW"
+      },
+      "put": {
+        "summary": "Set PalDefender REST API enabled and/or port; other keys in RESTConfig.json are kept. Needs a server restart",
+        "x-permission": "MODS_MANAGE",
+        "x-body": [
+          "enabled?",
+          "port?"
+        ]
+      }
+    },
+    "/paldefender/rest/tokens": {
+      "post": {
+        "summary": "Create a REST token file (permissions: string or string[], default REST.*); the secret is returned once",
+        "x-permission": "MODS_MANAGE",
+        "x-body": [
+          "name?",
+          "permissions?"
+        ]
+      }
+    },
+    "/paldefender/rest/tokens/{name}": {
+      "delete": {
+        "summary": "Delete a REST token file (TokenExample is refused)",
+        "x-permission": "MODS_MANAGE"
+      }
+    },
+    "/paldefender/rest/test": {
+      "post": {
+        "summary": "Test the REST API and name the problem: disabled | no_token | not_running | refused | unauthorized | forbidden | not_found | timeout",
+        "x-permission": "MODS_VIEW"
+      }
+    },
+    "/paldefender/config": {
+      "get": {
+        "summary": "The mod's Config.json (null until its first start)",
+        "x-permission": "MODS_VIEW"
+      },
+      "put": {
+        "summary": "Patch Config.json; each value must keep its JSON type, unknown keys and version are refused",
+        "x-permission": "MODS_MANAGE",
+        "x-body": [
+          "values"
+        ]
+      }
+    },
+    "/paldefender/banlist": {
+      "get": {
+        "summary": "PalDefender's Banlist.json (user and IP bans)",
+        "x-permission": "PLAYERS_VIEW"
+      }
+    },
+    "/paldefender/pals/template": {
+      "get": {
+        "summary": "List PalDefender template files (name, size, JSON)",
+        "x-permission": "MODS_VIEW"
+      }
+    },
+    "/paldefender/pals/template/{name}": {
+      "put": {
+        "summary": "Write a template file from raw JSON text",
+        "x-permission": "MODS_MANAGE",
+        "x-body": [
+          "content"
+        ]
+      },
+      "delete": {
+        "summary": "Delete a template file",
+        "x-permission": "MODS_MANAGE"
+      }
+    },
+    "/paldefender/pals/summon": {
+      "get": {
+        "summary": "List PalDefender summon files (name, size, JSON)",
+        "x-permission": "MODS_VIEW"
+      }
+    },
+    "/paldefender/pals/summon/{name}": {
+      "put": {
+        "summary": "Write a summon file from raw JSON text",
+        "x-permission": "MODS_MANAGE",
+        "x-body": [
+          "content"
+        ]
+      },
+      "delete": {
+        "summary": "Delete a summon file",
+        "x-permission": "MODS_MANAGE"
+      }
+    },
+    "/paldefender/pals/rule": {
+      "get": {
+        "summary": "List PalDefender rule files (name, size, JSON)",
+        "x-permission": "MODS_VIEW"
+      }
+    },
+    "/paldefender/pals/rule/{name}": {
+      "put": {
+        "summary": "Write a rule file from raw JSON text",
+        "x-permission": "MODS_MANAGE",
+        "x-body": [
+          "content"
+        ]
+      },
+      "delete": {
+        "summary": "Delete a rule file",
+        "x-permission": "MODS_MANAGE"
+      }
+    },
+    "/paldefender/commands": {
+      "get": {
+        "summary": "RCON status for this server (enabled, port, password set, base64)",
+        "x-permission": "MODS_VIEW"
+      }
+    },
+    "/paldefender/command": {
+      "post": {
+        "summary": "Run one PalDefender / game command over RCON (one line). 409 when RCON is disabled or the server is not running",
+        "x-permission": "MODS_MANAGE",
+        "x-body": [
+          "command"
+        ]
+      }
+    },
+    "/paldefender/rcon/enable": {
+      "post": {
+        "summary": "Turn the game's RCON on (RCONEnabled=True); applies at the next start",
+        "x-permission": "MODS_MANAGE"
+      }
+    },
+    "/paldefender/logs": {
+      "get": {
+        "summary": "Which PalDefender log folders exist (main, REST API)",
+        "x-permission": "CONSOLE_VIEW"
       }
     }
   }

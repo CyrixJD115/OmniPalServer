@@ -6,9 +6,10 @@
    */
   import { onMount } from 'svelte';
   import { userPermissions } from '$stores/auth';
-  import { activeInstance } from '$stores/instances';
+  import { activeInstance, activePermissions } from '$stores/instances';
   import AppearanceCard from '$lib/components/settings/AppearanceCard.svelte';
   import SupervisorCard from '$lib/components/settings/SupervisorCard.svelte';
+  import ScheduledRestartCard from '$lib/components/settings/ScheduledRestartCard.svelte';
   import AccessCard from '$lib/components/settings/AccessCard.svelte';
   import ApiKeysCard from '$lib/components/settings/ApiKeysCard.svelte';
   import AppInfoCard from '$lib/components/settings/AppInfoCard.svelte';
@@ -23,7 +24,10 @@
   type Section = (typeof SECTIONS)[number]['id'];
 
   let section = $state<Section>('appearance');
-  const canManage = $derived($userPermissions.includes('SERVER_MANAGE'));
+  // The supervisor belongs to the active instance: its owner can tune it
+  // whatever their global role. The login toggle is panel-wide and stays
+  // with the global SETTINGS_EDIT (only the panel owner may disable login).
+  const canManage = $derived($activePermissions.includes('SERVER_MANAGE'));
   const canEditSettings = $derived($userPermissions.includes('SETTINGS_EDIT'));
 
   onMount(() => {
@@ -65,7 +69,8 @@
         {#if $activeInstance}
           <p class="text-[11px] text-deep-400">These apply to the active instance, <b class="text-strong">{$activeInstance.name}</b>. Switch instances in the sidebar.</p>
         {/if}
-        <SupervisorCard {canEditSettings} />
+        <SupervisorCard canEdit={canManage} />
+        <ScheduledRestartCard canEdit={canManage} />
       {:else if section === 'security'}
         <AccessCard {canEditSettings} />
         <ApiKeysCard />

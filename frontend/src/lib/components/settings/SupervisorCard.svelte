@@ -5,7 +5,7 @@
   import { activeInstanceId } from '$stores/instances';
   import { Save } from '@lucide/svelte';
 
-  let { canEditSettings }: { canEditSettings: boolean } = $props();
+  let { canEdit }: { canEdit: boolean } = $props();
   let serverSettings = $state<Record<string, unknown>>({});
 
   $effect(() => {
@@ -36,7 +36,7 @@
   <div class="card">
     <div class="flex items-center justify-between">
       <h2 class="card-header">Supervisor</h2>
-      {#if canEditSettings}
+      {#if canEdit}
         <button onclick={saveServerSettings} class="btn-primary flex items-center gap-1.5 text-xs">
           <Save size={13} /> Save
         </button>
@@ -71,6 +71,12 @@
         <span class="text-xs text-deep-400">Kill timeout (s)</span>
         <input type="number" min="1" max="600" value={num('kill_timeout')}
                onchange={(e) => setNum('kill_timeout', Number((e.target as HTMLInputElement).value))}
+               class="input w-full text-xs font-mono" />
+      </label>
+      <label class="space-y-1 block" title="Palworld's REST API answers before its world has loaded. The server counts as running only once the API has kept answering for this long, so a restart is not reported done on a half-loaded world.">
+        <span class="text-xs text-deep-400">World-ready settle (s)</span>
+        <input type="number" min="0" max="600" value={num('ready_settle_seconds')}
+               onchange={(e) => setNum('ready_settle_seconds', Number((e.target as HTMLInputElement).value))}
                class="input w-full text-xs font-mono" />
       </label>
     </div>

@@ -7,6 +7,8 @@
 //! - [`rest`]: the game REST API via the container's own `rest-cli`
 //! - [`ue4ss`]: UE4SS script mods and logic mods (`.pak`), archive installs
 //! - [`native_mods`]: native / proxy-DLL mods living in `Win64`
+//! - [`paldefender`]: the PalDefender anti-cheat mod — its files, REST API
+//!   tokens/config, `Config.json`, Pal templates and summons
 //! - [`saves`]: save worlds under `Pal/Saved/SaveGames/`
 //! - [`whitelist`]: panel-side whitelist enforcement (kick on join)
 //! - [`version`]: installed/latest server build facts
@@ -18,6 +20,7 @@ pub mod engine;
 pub mod flags;
 pub mod gvas;
 pub mod native_mods;
+pub mod paldefender;
 pub mod rest;
 pub mod saves;
 pub mod settings;

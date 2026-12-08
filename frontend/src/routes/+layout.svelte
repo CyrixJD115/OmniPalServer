@@ -13,7 +13,7 @@
   import { goto } from '$app/navigation';
   import { initShortcuts, registerShortcut } from '$lib/shortcuts';
   import { initTheme } from '$lib/theme';
-  import { instances, activeInstanceId, activeInstance, loadInstances, loadHost, refreshInstances } from '$stores/instances';
+  import { instances, activeInstanceId, activeInstance, activePermissions, loadInstances, loadHost, refreshInstances } from '$stores/instances';
   import { Menu } from '@lucide/svelte';
   import type { ConsoleLine } from '$types/index';
 
@@ -195,8 +195,10 @@
     // The WebSocket manager appends a fresh short-lived download token.
     const instance = $activeInstanceId || '';
     const query = `instance=${encodeURIComponent(instance)}`;
-    if ($userPermissions.includes('CONSOLE_VIEW')) unsubs.push(wsManager.connect(`/api/v1/console/ws?${query}`, onConsoleMessage));
-    if ($userPermissions.includes('SERVER_VIEW')) unsubs.push(wsManager.connect(`/api/v1/performance/ws?${query}`, onMetricsMessage));
+    // Instance-scoped: ownership or an access entry counts even when the
+    // global role does not list the permission.
+    if ($activePermissions.includes('CONSOLE_VIEW')) unsubs.push(wsManager.connect(`/api/v1/console/ws?${query}`, onConsoleMessage));
+    if ($activePermissions.includes('SERVER_VIEW')) unsubs.push(wsManager.connect(`/api/v1/performance/ws?${query}`, onMetricsMessage));
   }
 
   function onConsoleMessage(data: Record<string, unknown>) {
@@ -206,8 +208,12 @@
       // A new object per frame would emit on every message and invalidate
       // everything reading this store; only real transitions update it.
       const next = data.status as typeof $serverStatus.status;
-      if (next !== $serverStatus.status) {
-        serverStatus.update(status => ({ ...status, status: next }));
+      const action = (data.action ?? null) as typeof $serverStatus.action;
+      const restart = (data.restart ?? null) as typeof $serverStatus.restart;
+      const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+      // Only real transitions update the store.
+      if (next !== $serverStatus.status || !same(action, $serverStatus.action) || !same(restart, $serverStatus.restart)) {
+        serverStatus.update(status => ({ ...status, status: next, action, restart }));
       }
     } else if (data.type === 'error_stats') {
       errorStats.set(data.errors as never);

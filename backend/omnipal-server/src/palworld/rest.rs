@@ -10,6 +10,12 @@
 //! Palworld's dedicated console takes NO stdin commands, so this client is
 //! the only control surface: announce, save, shutdown, kick/ban, players,
 //! metrics and settings all flow through here.
+//!
+//! Two more in-container transports live here for the PalDefender mod (see
+//! [`super::paldefender`]): its REST API (`/v1/pdapi/*`, Bearer token) and
+//! RCON for the mod's chat commands. Both run inside the container over
+//! loopback, so neither port is ever published, and no secret is placed on
+//! a command line.
 
 use anyhow::{Context, bail};
 use serde::Serialize;
@@ -291,6 +297,289 @@ impl RestClient {
     }
 }
 
+/// One answer from PalDefender's REST API: the HTTP status and the raw body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PdReply {
+    pub status: u16,
+    pub body: String,
+}
+
+/// Why a call into the container never produced an HTTP answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PdFailure {
+    /// The instance's container is not running.
+    NotRunning,
+    /// Nothing accepts connections on the port.
+    Refused,
+    /// The admin password RCON was given was rejected.
+    AuthRejected,
+    /// The call connected but no answer came in time.
+    NoAnswer,
+    /// The helper inside the container failed: its exit code and stderr.
+    Transport(i32, String),
+}
+
+impl std::fmt::Display for PdFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PdFailure::NotRunning => write!(f, "the server container is not running"),
+            PdFailure::Refused => write!(f, "nothing is listening on the port"),
+            PdFailure::AuthRejected => write!(f, "the admin password was rejected"),
+            PdFailure::NoAnswer => write!(f, "no answer came back in time"),
+            PdFailure::Transport(code, err) => {
+                write!(f, "in-container helper failed ({code}): {err}")
+            }
+        }
+    }
+}
+
+/// Classify a failed in-container call from the helper's exit code and
+/// stderr. Docker reports a missing or stopped container in its own message
+/// (the exit code varies), curl uses its well-known codes, and the RCON
+/// script exits with the codes written into it.
+fn exec_failure(code: Option<i32>, stderr: &str, rcon: bool) -> PdFailure {
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("is not running") || lower.contains("no such container") {
+        return PdFailure::NotRunning;
+    }
+    match code {
+        Some(2) if rcon => PdFailure::AuthRejected,
+        Some(3) if rcon => PdFailure::Refused,
+        Some(7) if !rcon => PdFailure::Refused,
+        Some(28 | 52 | 56) if !rcon => PdFailure::NoAnswer,
+        Some(code) => PdFailure::Transport(code, stderr.trim().to_owned()),
+        None => PdFailure::NoAnswer,
+    }
+}
+
+/// The Source RCON client the panel runs inside the container (the image
+/// ships python3 but no rcon binary). The admin password comes from the
+/// container's own environment, so it is never passed on a command line.
+const RCON_SCRIPT: &str = r#"
+import os, socket, struct, sys
+
+port = int(sys.argv[1])
+command = sys.argv[2]
+password = os.environ.get("ADMIN_PASSWORD", "")
+
+
+def packet(pid, ptype, body):
+    body = body.encode("utf-8")[:4096] + b"\x00"
+    return struct.pack("<iii", len(body) + 10, pid, ptype) + body + b"\x00\x00"
+
+
+def read(sock):
+    data = b""
+    while len(data) < 4:
+        chunk = sock.recv(4096)
+        if not chunk:
+            return None
+        data += chunk
+    size = struct.unpack("<i", data[:4])[0]
+    while len(data) < size + 4:
+        chunk = sock.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+    return data[4:size + 4]
+
+
+try:
+    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+except OSError:
+    sys.exit(3)
+sock.settimeout(10)
+try:
+    sock.sendall(packet(1, 3, password))
+    reply = read(sock)
+    if reply is None or struct.unpack("<i", reply[4:8])[0] == -1:
+        sys.exit(2)
+    sock.sendall(packet(2, 2, command))
+    out = b""
+    first = True
+    while True:
+        reply = read(sock)
+        if reply is None:
+            break
+        request_id = struct.unpack("<i", reply[4:8])[0]
+        payload = reply[12:-2]
+        # An empty packet carrying our request id ends a multi-packet answer.
+        if request_id == 2 and not payload:
+            break
+        out += payload
+        if first:
+            # Follow-up fragments arrive promptly; do not linger after them.
+            sock.settimeout(1.5)
+            first = False
+except socket.timeout:
+    pass
+sys.stdout.buffer.write(out)
+"#;
+
+/// Standard base64 (with padding) for PalDefender's `RCONbase64` mode.
+fn base64_encode(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+impl RestClient {
+    /// Call PalDefender's REST API (`/v1/pdapi/<route>`) from inside the
+    /// container, where the mod listens on loopback. The bearer token
+    /// travels on curl's stdin (a config file) — never on a command line,
+    /// where `ps` on the host could read it.
+    pub async fn pdapi(
+        &self,
+        port: u16,
+        token: &str,
+        method: &str,
+        route: &str,
+        body: Option<&str>,
+    ) -> Result<PdReply, PdFailure> {
+        let invalid = |what: &str| PdFailure::Transport(0, what.to_owned());
+        if port == 0
+            || route.is_empty()
+            || route.len() > 200
+            || !route
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '.'))
+            || route.starts_with('/')
+            || route.ends_with('/')
+            || route.contains("..")
+        {
+            return Err(invalid("invalid PalDefender route"));
+        }
+        if token.is_empty() || token.contains(['"', '\\', '\n', '\r']) {
+            return Err(invalid("invalid PalDefender token"));
+        }
+        if !matches!(method, "GET" | "POST") {
+            return Err(invalid("method must be GET or POST"));
+        }
+        if let Some(body) = body
+            && (body.len() > 256 * 1024 || body.contains(['\n', '\r', '\0']))
+        {
+            return Err(invalid("body must be one line of at most 256 KiB"));
+        }
+        let mut config = String::from("header = \"Accept: application/json\"\n");
+        if method == "POST" {
+            config.push_str("header = \"Content-Type: application/json\"\n");
+        }
+        config.push_str(&format!("header = \"Authorization: Bearer {token}\"\n"));
+        let url = format!("http://127.0.0.1:{port}/v1/pdapi/{route}");
+        let mut cmd = tokio::process::Command::new("docker");
+        cmd.args([
+            "exec",
+            "-i",
+            &self.container,
+            "curl",
+            "-s",
+            "-S",
+            "-m",
+            "25",
+            "-w",
+            "\n%{http_code}",
+            "-K",
+            "-",
+            "-X",
+            method,
+            &url,
+        ]);
+        if method == "POST" {
+            cmd.args(["--data-binary", body.unwrap_or("{}")]);
+        }
+        cmd.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let run = async {
+            use tokio::io::AsyncWriteExt;
+            let mut child = cmd.spawn()?;
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(config.as_bytes()).await;
+            }
+            child.wait_with_output().await
+        };
+        let output = tokio::time::timeout(Duration::from_secs(40), run)
+            .await
+            .map_err(|_| PdFailure::NoAnswer)?
+            .map_err(|_| PdFailure::NotRunning)?;
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !output.status.success() {
+            return Err(exec_failure(output.status.code(), &stderr, false));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let (body, code) = stdout.trim_end().rsplit_once('\n').ok_or_else(|| {
+            PdFailure::Transport(-1, format!("unexpected curl output: {stdout:.200}"))
+        })?;
+        let status = code
+            .trim()
+            .parse::<u16>()
+            .map_err(|_| PdFailure::Transport(-1, format!("unexpected status line: {code:.40}")))?;
+        Ok(PdReply {
+            status,
+            body: body.trim().to_owned(),
+        })
+    }
+
+    /// Run one command over RCON from inside the container (PalDefender's
+    /// chat commands and the game's own). `base64` matches the mod's
+    /// `RCONbase64` setting.
+    pub async fn rcon(&self, port: u16, command: &str, base64: bool) -> Result<String, PdFailure> {
+        if port == 0
+            || command.is_empty()
+            || command.len() > 1000
+            || command.contains(['\n', '\r', '\0'])
+        {
+            return Err(PdFailure::Transport(0, "invalid RCON command".into()));
+        }
+        let command = if base64 {
+            base64_encode(command.as_bytes())
+        } else {
+            command.to_owned()
+        };
+        let mut cmd = tokio::process::Command::new("docker");
+        cmd.args(["exec", "-i", &self.container, "python3", "-"])
+            .arg(port.to_string())
+            .arg(command)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let run = async {
+            use tokio::io::AsyncWriteExt;
+            let mut child = cmd.spawn()?;
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(RCON_SCRIPT.as_bytes()).await;
+            }
+            child.wait_with_output().await
+        };
+        let output = tokio::time::timeout(Duration::from_secs(45), run)
+            .await
+            .map_err(|_| PdFailure::NoAnswer)?
+            .map_err(|_| PdFailure::NotRunning)?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if !output.status.success() {
+            return Err(exec_failure(output.status.code(), &stderr, true));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+}
+
 fn check_user_id(user_id: &str) -> anyhow::Result<()> {
     anyhow::ensure!(
         !user_id.is_empty()
@@ -381,5 +670,41 @@ mod tests {
         assert!(check_user_id("").is_err());
         assert!(check_user_id("steam_1 2").is_err());
         assert!(check_user_id("steam_1\n").is_err());
+    }
+
+    #[test]
+    fn base64_matches_the_standard_alphabet() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"h"), "aA==");
+        assert_eq!(base64_encode(b"he"), "aGU=");
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+        assert_eq!(base64_encode(b"/version"), "L3ZlcnNpb24=");
+    }
+
+    #[tokio::test]
+    async fn paldefender_calls_refuse_bad_input_before_touching_docker() {
+        let rest = RestClient::new("no-such-container");
+        let err = rest.pdapi(17993, "t", "GET", "../etc", None).await;
+        assert!(matches!(err, Err(PdFailure::Transport(0, _))));
+        let err = rest.pdapi(17993, "t", "DELETE", "players", None).await;
+        assert!(matches!(err, Err(PdFailure::Transport(0, _))));
+        // Docker's own failures are classified rather than surfaced raw: a
+        // missing or stopped container reads as "not running" whatever exit
+        // code the daemon happened to return.
+        assert_eq!(
+            exec_failure(Some(125), "Error: Container abc is not running", false),
+            PdFailure::NotRunning
+        );
+        assert_eq!(exec_failure(Some(7), "", false), PdFailure::Refused);
+        assert_eq!(exec_failure(Some(28), "", false), PdFailure::NoAnswer);
+        assert_eq!(exec_failure(Some(2), "", true), PdFailure::AuthRejected);
+        assert_eq!(exec_failure(Some(3), "", true), PdFailure::Refused);
+        assert!(matches!(
+            exec_failure(Some(1), "No such container: x", true),
+            PdFailure::NotRunning
+        ));
+        // With no Docker daemon reachable the call still fails cleanly.
+        let err = rest.rcon(25575, "/version", false).await;
+        assert!(err.is_err());
     }
 }

@@ -121,6 +121,12 @@
                 class="btn-danger text-xs flex items-center gap-1.5">
           <Square size={12} /> Stop
         </button>
+      {:else if instance.status === 'restarting'}
+        <!-- A restart is on its way; Stop stays available so it can be cut. -->
+        <button onclick={() => onact('stop')} disabled={acting !== null}
+                class="btn-danger text-xs flex items-center gap-1.5">
+          <Square size={12} /> Stop
+        </button>
       {:else if instance.status !== 'starting' && instance.status !== 'stopping'}
         <button onclick={() => onact('start')} disabled={acting !== null}
                 class="btn-success text-xs flex items-center gap-1.5">

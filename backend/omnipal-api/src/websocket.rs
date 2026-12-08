@@ -151,9 +151,13 @@ async fn console_socket(state: AppState, q: WsQuery, account: User, ws: WebSocke
     {
         return;
     }
+    // The status frame carries the lifecycle action and the scheduled
+    // restart too: a restart is only finished when its action closes, and
+    // the UI follows that live instead of polling.
+    let snapshot = instance.server.snapshot();
     if send(
         &mut writer,
-        &json!({"type":"status","status":instance.server.snapshot().status,"instance":instance.record().id}),
+        &json!({"type":"status","status":snapshot.status,"instance":instance.record().id,"action":snapshot.action,"restart":snapshot.restart}),
     )
     .await
     .is_err()
@@ -195,8 +199,8 @@ async fn console_socket(state: AppState, q: WsQuery, account: User, ws: WebSocke
             }
             change=status.changed()=>{
                 if change.is_err(){break;}
-                let current=status.borrow_and_update().status;
-                if send(&mut writer,&json!({"type":"status","status":current})).await.is_err(){break;}
+                let snapshot=status.borrow_and_update().clone();
+                if send(&mut writer,&json!({"type":"status","status":snapshot.status,"action":snapshot.action,"restart":snapshot.restart})).await.is_err(){break;}
             }
             change=errors.changed()=>{
                 if change.is_err(){break;} errors.borrow_and_update();

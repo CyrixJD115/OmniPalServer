@@ -21,6 +21,10 @@ pub(super) fn skip_generic_audit(p: &[&str]) -> bool {
             | ["whitelist", ..]
             | ["roles", ..]
             | ["settings", "panel"]
+            // A read-only probe of the mod's REST API; its handlers name the
+            // settings they change.
+            | ["paldefender", "rest", "test"]
+            | ["paldefender", ..]
     )
 }
 
@@ -90,6 +94,11 @@ pub(super) fn audit_action(
         ["engine", "raw"] => ("engine.raw_update".into(), detail, "properties"),
         ["engine"] => ("engine.update".into(), detail, "properties"),
         ["mods", action] => (format!("mods.{}", action.replace('-', "_")), detail, "mods"),
+        // Proxied PalDefender calls record the route (the proxy has already
+        // checked the panel permission for it).
+        ["server", "rest", "pdapi", route, ..] => {
+            (format!("paldefender.rest:{route}"), detail, "mods")
+        }
         ["backups", "create"] => (
             "backup.run".into(),
             optional_string(b, "tag", "").into(),

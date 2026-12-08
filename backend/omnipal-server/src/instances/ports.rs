@@ -44,9 +44,14 @@ pub async fn tcp_port_bindable(port: u16) -> bool {
     tokio::net::TcpListener::bind(addr).await.is_ok()
 }
 
-/// Do two instances' port ranges [P, P+1] overlap?
+/// Do two instances claim the same published port? Exactly two ports of an
+/// instance reach the host — its game port and its query port — so only
+/// those may not be equal. Neighbouring ports are not reserved: an
+/// instance on 8211/27015 leaves 8212 free for the next one. (The old rule
+/// also rejected adjacent ports, which blocked free ports with a "stay two
+/// away" error.)
 pub fn ports_overlap(a: u16, b: u16) -> bool {
-    a.abs_diff(b) <= 1
+    a == b
 }
 
 /// Keep `PublicPort` in the instance's PalWorldSettings.ini in sync with the
@@ -85,8 +90,10 @@ mod tests {
     }
 
     #[test]
-    fn overlap_is_pairwise() {
-        assert!(ports_overlap(8211, 8212));
+    fn only_equal_ports_collide() {
+        assert!(ports_overlap(8211, 8211));
+        // Adjacent ports are different ports: free to use.
+        assert!(!ports_overlap(8211, 8212));
         assert!(!ports_overlap(8211, 8213));
     }
 

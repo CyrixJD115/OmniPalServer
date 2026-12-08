@@ -104,6 +104,9 @@ pub(super) async fn build_instance(
         paths.backup_settings_path.clone(),
     )
     .await?;
+    // One lock for every long operation on this instance: the API's
+    // lifecycle actions and backups, and the supervisor's scheduled restart.
+    let operations = server.operations.clone();
     let instance = Arc::new(Instance {
         record: RwLock::new(record),
         config: config.clone(),
@@ -114,7 +117,7 @@ pub(super) async fn build_instance(
         bans: crate::palworld::bans::BanLedger::load(&load_bans_path(&state_dir)),
         backups,
         token,
-        operations: Arc::new(tokio::sync::Mutex::new(())),
+        operations,
     });
     // A container with a restart policy keeps running across panel restarts;
     // reconnect console and monitoring instead of reporting it stopped.

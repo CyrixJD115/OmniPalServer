@@ -5,8 +5,7 @@
    * zip import that auto-detects the world GUID.
    */
   import { api } from '$lib/api/client';
-  import { userPermissions } from '$stores/auth';
-  import { activeInstanceId } from '$stores/instances';
+  import { activeInstanceId, activePermissions } from '$stores/instances';
   import { addToast } from '$stores/toast';
   import type { SaveWorld } from '$types/index';
   import { formatBytes } from '$lib/utils';
@@ -18,8 +17,8 @@
   let importing = $state(false);
   let fileInput = $state<HTMLInputElement | undefined>(undefined);
 
-  const canView = $derived($userPermissions.includes('SERVER_VIEW'));
-  const canImport = $derived($userPermissions.includes('FILES_WRITE'));
+  const canView = $derived($activePermissions.includes('SERVER_VIEW'));
+  const canImport = $derived($activePermissions.includes('FILES_WRITE'));
 
   let epoch = 0;
   $effect(() => {

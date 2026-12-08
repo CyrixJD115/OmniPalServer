@@ -13,7 +13,6 @@ use omnipal_server::{
         saves,
         settings::{self, WorldSettings},
     },
-    server::Status,
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
@@ -31,8 +30,10 @@ fn read_engine(svc: &Instance) -> EngineIni {
     EngineIni::parse(&text)
 }
 
+/// Whether the server must be restarted for a change to apply: true while
+/// any container is up — booting, running, stopping, or mid-restart.
 fn running(svc: &Instance) -> bool {
-    svc.server.snapshot().status == Status::Running
+    svc.server.snapshot().status.is_live()
 }
 
 /// `GET /worldsettings`: every setting with type, group, default, current

@@ -43,6 +43,9 @@ impl Instance {
     pub fn summary(&self) -> Value {
         let record = self.record();
         let snapshot = self.server.snapshot();
+        // Two cheap stat calls: whether the anti-cheat mod is installed, so
+        // the UI knows whether to offer its page at all.
+        let paldefender = crate::palworld::paldefender::PalDefender::new(&self.paths.win64);
         json!({
             "id": record.id,
             "name": record.name,
@@ -61,6 +64,10 @@ impl Instance {
             "status": snapshot.status,
             "uptime": snapshot.uptime,
             "pid": snapshot.pid,
+            "paldefender": {
+                "installed": paldefender.installed(),
+                "loadable": paldefender.loadable(),
+            },
         })
     }
 }

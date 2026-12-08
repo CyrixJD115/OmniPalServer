@@ -8,8 +8,7 @@
    */
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { userPermissions } from '$stores/auth';
-  import { activeInstanceId } from '$stores/instances';
+  import { activeInstanceId, activePermissions } from '$stores/instances';
   import type { WorldSettingEntry, WorldSettingGroup, EngineEntry } from '$types/index';
   import { FileCode, Save, RefreshCw, TriangleAlert, Loader2, Undo2, Search } from '@lucide/svelte';
   import WorldSettingRow from '$lib/components/worldsettings/WorldSettingRow.svelte';
@@ -35,7 +34,7 @@
   let showKeys = $state(false);
   let dirtyValues = $state<Record<string, unknown>>({});
 
-  const canEdit = $derived($userPermissions.includes('PROPERTIES_EDIT'));
+  const canEdit = $derived($activePermissions.includes('PROPERTIES_EDIT'));
 
   let epoch = 0;
   $effect(() => {

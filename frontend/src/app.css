@@ -723,6 +723,11 @@
 .status-dot.running { background: rgb(var(--c-teal-400)); box-shadow: 0 0 8px rgb(var(--c-teal-400) / 0.6); }
 .status-dot.stopped { background: rgb(var(--c-red-400)); box-shadow: 0 0 8px rgb(var(--c-red-400) / 0.4); }
 .status-dot.starting { background: rgb(var(--c-yellow-400)); box-shadow: 0 0 8px rgb(var(--c-yellow-400) / 0.4); animation: pulse 1s infinite; }
+/* A restart in flight: the old server is going down and a new one is
+   loading. Pulsing until the new world answers. */
+.status-dot.restarting { background: rgb(var(--pal-400)); box-shadow: 0 0 8px rgb(var(--pal-400) / 0.5); animation: pulse 1s infinite; }
+.status-dot.stopping { background: rgb(var(--c-yellow-400)); box-shadow: 0 0 8px rgb(var(--c-yellow-400) / 0.4); animation: pulse 1.6s infinite; }
+.status-dot.crashed { background: rgb(var(--c-red-400)); box-shadow: 0 0 8px rgb(var(--c-red-400) / 0.6); animation: pulse 0.7s infinite; }
 
 /* -- UI density (Settings ▸ Appearance) -----------------------------------
    `compact` tightens the chrome paddings; everything else is rem-based and

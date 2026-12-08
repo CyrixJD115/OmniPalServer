@@ -1,5 +1,26 @@
+export type ServerStatusName = 'stopped' | 'starting' | 'running' | 'restarting' | 'stopping' | 'crashed';
+
+/** The most recent lifecycle action and how it ended. A restart is `running`
+ *  from the moment it is accepted until the new server's world is ready. */
+export interface ActionState {
+  id: string;
+  kind: 'start' | 'stop' | 'kill' | 'restart' | 'update' | string;
+  state: 'running' | 'done' | 'failed' | string;
+  requested_at: number;
+  finished_at: number | null;
+  message?: string | null;
+}
+
+/** Live state of the scheduled restart. */
+export interface RestartStatus {
+  next_run: string | null;
+  last_run: string | null;
+  last_result: string | null;
+  deferred: boolean;
+}
+
 export interface ServerStatus {
-  status: 'stopped' | 'starting' | 'running' | 'stopping' | 'crashed';
+  status: ServerStatusName;
   /** PID of the panel's docker-logs reader (not the game process). */
   pid: number | null;
   uptime: number;
@@ -10,11 +31,51 @@ export interface ServerStatus {
   crash_count: number;
   auto_restart: boolean;
   limits?: { memory_mb: number | null; cpus: number | null };
+  action?: ActionState | null;
+  restart?: RestartStatus;
+  /** Players online right now (null when the game REST API is not answering). */
+  players_online?: number | null;
 }
 
 export interface ServerActionResponse {
   success: boolean;
   message: string;
+  /** Id of the action this request started; follow it in /server/status. */
+  action_id?: string | null;
+  /** `running` means accepted and still being carried out. */
+  state?: string;
+  /** Who the action disconnects (null when unknown). */
+  players_online?: number | null;
+}
+
+/** Scheduled restart: every `every_minutes`, counted on the wall clock of
+ *  `timezone` from the local time of day `at` ("every 6 hours from 2 PM"). */
+export interface RestartSchedule {
+  enabled: boolean;
+  every_minutes: number;
+  /** 24-hour `HH:MM`. */
+  at: string;
+  /** IANA zone the time is expressed in. */
+  timezone: string;
+  /** Minutes before the restart the first in-game warning goes out (0 = off). */
+  warn_minutes: number;
+  /** Announcement text; `{m}` becomes the minutes remaining. */
+  message: string;
+  status?: RestartStatus;
+}
+
+export interface SupervisorSettings {
+  auto_restart: boolean;
+  auto_restart_delay: number;
+  max_crashes: number;
+  stop_timeout: number;
+  kill_timeout: number;
+  /** The game REST API must keep answering this long before the instance
+   *  counts as running (it listens before the world has loaded). */
+  ready_settle_seconds: number;
+  restart_schedule: RestartSchedule;
+  crash_count?: number;
+  ready?: boolean;
 }
 
 export interface ConsoleLine {
@@ -341,6 +402,12 @@ export interface Instance {
   rest_ok?: boolean;
   /** What the signed-in account may do with this instance (server-computed). */
   capabilities?: InstanceCapabilities;
+  /** The permissions THIS account holds on this instance (server-computed).
+   *  Ownership and access entries grant instance-scoped permissions that the
+   *  global role does not list — gate instance UI on these, not on the global list. */
+  permissions?: string[];
+  /** The PalDefender anti-cheat mod: its page only exists when installed. */
+  paldefender?: { installed: boolean; loadable: boolean };
   usage?: { cpu_percent: number; memory_mb: number; disk_mb: number; fps?: number | null; players?: number | null; usage_source: string };
 }
 

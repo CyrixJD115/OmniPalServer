@@ -16,6 +16,10 @@ daemon.
   reimplements the server runtime — it configures, launches and observes it.
 - Start/stop/restart/kill/update per instance; the container's restart policy keeps servers alive
   across panel restarts, and graceful stops go through the game REST API (`save` → `shutdown`).
+  A restart is reported honestly: the instance reads **restarting** until the new server's world
+  is actually up, and every action carries an id and a state to follow (see *Restarts*).
+- **Scheduled restarts**: every N hours from a wall-clock time in a named time zone ("every 6
+  hours starting at 2 PM"), with in-game warnings beforehand. A stopped server is left alone.
 - **World settings editor**: every `PalWorldSettings.ini` option typed, grouped and validated
   (the game reverts the whole file on one bad value, so every write is checked), plus an
   `Engine.ini` tab for tick rate/netcode tuning and a raw INI editor.
@@ -25,6 +29,10 @@ daemon.
   and kicks anyone not on yours.
 - **Mods**: UE4SS script mods (`mods.txt` toggles), logic mods (`.pak`) and native/proxy DLL mods
   (synced by the game image with `WINEDLLOVERRIDES`); archive uploads are auto-classified.
+- **PalDefender** (anti-cheat mod, optional): when the mod is installed the panel grows a page
+  for it — its REST API (enable, port, tokens, a connection test that names the real problem),
+  every known player with guild and world position, moderation and messaging, its 78 admin
+  commands over RCON, a typed editor for its `Config.json`, Pal templates/summons, and its logs.
 - **Saves**: world browser with sizes, parsed character names/levels (via
   [uesave-rs](https://github.com/oMaN-Rod/uesave-rs)) and the `WorldOption.sav` override warning.
 - **Backups**: Palworld's own rolling backups, listed and restorable in place; compressed
@@ -35,6 +43,8 @@ daemon.
   read-only; in-game announcements replace chat commands).
 - CPU/RAM from `docker stats`, FPS/players/uptime from the game REST API.
 - JWT accounts, custom roles/permissions, API keys, audit log; multi-instance with quotas.
+  Owning or being shared on an instance grants that instance's permissions whatever the global
+  role says — the UI gates on what the server says you may do *there*, not on the role alone.
 
 ## Quick start (Docker)
 
@@ -187,7 +197,69 @@ UE4SS: new instances default to **v4.0.0** (`UE4SS v4+` zips ship their files un
 replaced files to `Win64/ue4ss-<old>-backup/`). Pin a different version per instance
 (instances → edit → UE4SS version; a version change force-reinstalls on the next start).
 UE4SS writes its own log to `Pal/Binaries/Win64/UE4SS.log` — the Console page's UE4SS tab
-tails it, and the PalDefender tab tails the newest `PalDefender/Logs/*.log`.
+tails it, and the PalDefender tab tails the newest `PalDefender/Logs/*.log`, or the REST API log
+(`Logs/RESTAPI/`) on builds that write one.
+
+## Restarts
+
+Palworld's REST API starts answering **before** its world has finished loading, so "REST
+answered" was never proof that a server is up. The panel therefore:
+
+- keeps an instance `starting` (or `restarting`) until the game REST API has answered steadily
+  for a settle window (30 s by default; *Settings ▸ Server ▸ World-ready settle*), and only then
+  marks it `running`;
+- relays nothing through `/server/rest/*` until then: a call during a start, restart or stop is
+  refused with `503` + `Retry-After`, and with `409` while the server is simply off — so a
+  verify-loop after a restart can no longer be served the old world's numbers;
+- reports lifecycle actions as accepted, not done. `POST /server/action` (and
+  `/instances/{id}/action`) answer with `action_id`, `state` (`running` until the readiness probe
+  closes it, then `done` or `failed` with a message) and `players_online`, and `/server/status`
+  keeps reporting the action. `state: "running"` is a success for the caller — the request was
+  accepted and is being carried out.
+
+**Scheduled restart** (*Settings ▸ Server*): every N hours or minutes counted on the wall clock
+of a time zone you pick (your browser's by default), from one time of day. "Every 6 hours
+starting at 2 PM" restarts at 14:00, 20:00, 02:00 and 08:00 there; daylight-saving changes keep
+2 PM meaning 2 PM. Palworld gets a `save` first, players get in-game warnings (10, 5 and 1
+minutes before by default), and a slot that arrives while the server is stopped — or still
+booting — is skipped. The schedule follows the clock: a manual restart does not push the next
+slot out.
+
+Ports: an instance publishes exactly its game port and its query port, so only those two have to
+differ between instances — neighbouring ports are free for the next server.
+
+## PalDefender
+
+Everything below exists only when `Pal/Binaries/Win64/PalDefender.dll` is present; otherwise the
+API answers 404 and the page is not offered. The mod loads through a proxy DLL beside it
+(`d3d9.dll` or `version.dll`) — without that file it is installed but will not load, and the page
+says so. Its own routes are `/v1/pdapi/*` (not the game's `/v1/api/*`), Bearer-token
+authenticated, on port 17993 by default, and never published: the panel reaches them from inside
+the container.
+
+- **REST API tab**: `RESTConfig.json` (`Enabled`, `Port`; every other key the mod wrote is kept),
+  token files (create — the secret is shown once — list, delete), and a connection test that
+  tells a disabled API, an unloaded token, a missing permission and a wrong port apart, where the
+  mod itself answers 404 for all of them.
+- **Proxy**: `GET|POST /api/v1/server/rest/pdapi/<route>` forwards to the mod with the panel's
+  own token (or the first token that carries the permission a route needs). Each route maps to a
+  panel permission — `players` → `PLAYERS_VIEW`, `kick/<id>` → `PLAYERS_KICK`,
+  `ban`/`banip`/`unban*` → `PLAYERS_BAN`, `Broadcast`/`Alert`/`SendPlayerMessage` →
+  `CONSOLE_SEND`, `give/*`, `summon/*`, `learntech`, `deletebase`, `ReloadConfig` →
+  `MODS_MANAGE` — so a shared instance cannot do more through the panel than the panel allows.
+- **Players**: every player the mod knows, online or saved, with guild, status and world/map
+  coordinates — the game REST API only ever lists who is online right now.
+- **Moderation**: kick, ban (optionally by IP too), unban, IP bans, broadcast, alert and direct
+  messages, plus the mod's `Banlist.json`.
+- **Commands**: its 78 admin commands over the game's RCON (the wiki's list, with the syntax and
+  each argument's meaning); RCON has no player character, so targets and coordinates are passed
+  explicitly. One click turns `RCONEnabled` on if needed. PalDefender has no `/save`,
+  `/shutdown` or `/info` — the panel's own server controls cover those.
+- **Settings**: its `Config.json` (anti-cheat enforcement, logging, MOTD, announcements, admin
+  whitelist, gameplay limits, anti-cheat switches, Discord webhooks) edited by key with every
+  value kept in its type. The mod writes this file back itself; reload or restart after saving.
+- **Pals**: templates, summons and import rules, plus "give a template to a player" and
+  "summon at coordinates".
 
 ## API
 
@@ -196,7 +268,14 @@ personal API key via `X-API-User` + `X-API-Key`). Discovery: `GET /api/v1` (rout
 `/openapi.json`, and the human overview at `/api-docs`. Instance-scoped calls take
 `X-Instance: <id>`. Families: `auth`, `roles`, `server` (status/action/version/rest proxy/update),
 `console` (WS + tail + announce), `performance`, `players`, `whitelist`, `worldsettings`,
-`engine`, `mods`, `saves`, `backups`, `files`, `instances`, `host`, `audit`, `settings`.
+`engine`, `mods`, `saves`, `backups`, `files`, `instances`, `host`, `audit`, `settings`, and
+`paldefender` (only when the mod is installed).
+
+Permissions are resolved per instance: `GET /instances` returns, for each instance, the
+`permissions` the signed-in account holds **there** (ownership and access entries included).
+Scripts deciding what to show or allow should read that list, not the global role — an instance
+owner holding the plain "user" role may restart the server and edit its backup schedule even
+though `SETTINGS_EDIT` is not among their global permissions.
 
 ## Development
 

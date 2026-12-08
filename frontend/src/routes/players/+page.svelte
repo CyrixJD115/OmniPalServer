@@ -1,8 +1,7 @@
 <script lang="ts">
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { userPermissions } from '$stores/auth';
-  import { activeInstanceId } from '$stores/instances';
+  import { activeInstanceId, activePermissions } from '$stores/instances';
   import type { PlayerRecord, WhitelistDoc, WhitelistEntry, BanEntry, Player } from '$types/index';
   import PlayerTable from '$lib/components/players/PlayerTable.svelte';
   import PlayerActionDialog from '$lib/components/players/PlayerActionDialog.svelte';
@@ -28,8 +27,8 @@
   let busy = $state(false);
 
   const can = $derived({
-    kick: $userPermissions.includes('PLAYERS_KICK'),
-    ban: $userPermissions.includes('PLAYERS_BAN'),
+    kick: $activePermissions.includes('PLAYERS_KICK'),
+    ban: $activePermissions.includes('PLAYERS_BAN'),
   });
 
   let epoch = 0;

@@ -3,8 +3,7 @@
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { formatBytes } from '$lib/utils';
-  import { activeInstanceId } from '$stores/instances';
-  import { userPermissions } from '$stores/auth';
+  import { activeInstanceId, activePermissions } from '$stores/instances';
   import { backupEvents, backupRunning, backupSettings, connectBackupWs, disconnectBackupWs } from '$stores/backup';
   import CommandEditor from '$lib/components/backups/CommandEditor.svelte';
   import BackupTable from '$lib/components/backups/BackupTable.svelte';
@@ -36,10 +35,12 @@
   let logFilter = $state('');
 
   const can = $derived({
-    create: $userPermissions.includes('BACKUPS_CREATE'),
-    restore: $userPermissions.includes('BACKUPS_RESTORE'),
-    del: $userPermissions.includes('BACKUPS_DELETE'),
-    settings: $userPermissions.includes('SETTINGS_EDIT'),
+    create: $activePermissions.includes('BACKUPS_CREATE'),
+    restore: $activePermissions.includes('BACKUPS_RESTORE'),
+    del: $activePermissions.includes('BACKUPS_DELETE'),
+    // Same rule as the server: INSTANCES_CONFIGURE on this instance (every
+    // owner holds it, whatever their global role) or the legacy SETTINGS_EDIT.
+    settings: $activePermissions.includes('INSTANCES_CONFIGURE') || $activePermissions.includes('SETTINGS_EDIT'),
   });
 
   // Everything here is instance-scoped; the epoch drops stale responses.

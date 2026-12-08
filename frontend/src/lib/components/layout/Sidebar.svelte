@@ -7,7 +7,7 @@
   import {
     LayoutDashboard, Terminal, FileCode, HardDrive, Package, Globe, Puzzle,
     Users, UserCog, FileText, BarChart3, Settings, ChevronLeft, Power, LogOut,
-    UserCircle, ClipboardList, Sun, Moon, Monitor, Layers, ChevronsUpDown, Save, X
+    UserCircle, ClipboardList, Sun, Moon, Monitor, Layers, ChevronsUpDown, Save, X, ShieldCheck
   } from '@lucide/svelte';
   import { goto } from '$app/navigation';
 
@@ -46,6 +46,8 @@
       label: 'Content',
       items: [
         { href: '/mods', icon: Puzzle, label: 'Mods', perm: 'MODS_VIEW' },
+        // Only while the active instance has the anti-cheat mod installed.
+        { href: '/paldefender', icon: ShieldCheck, label: 'PalDefender', perm: 'MODS_VIEW' },
       ],
     },
     {
@@ -61,9 +63,17 @@
   let currentPath = $state('/');
   $effect(() => { currentPath = $page.url.pathname; });
 
+  /** A page is offered when the account may use it somewhere: through its
+   *  global role, or on any instance it owns or is shared on. Which
+   *  instance's data it then shows is decided per page. */
   function canAccess(perm: string): boolean {
     if (!perm) return true;
-    return $userPermissions.includes(perm);
+    return $userPermissions.includes(perm) || $instances.some((i) => i.permissions?.includes(perm));
+  }
+
+  /** The anti-cheat's page exists only for an instance that has the mod. */
+  function paldefenderInstalled(): boolean {
+    return $activeInstance?.paldefender?.installed === true;
   }
 
   function navClass(href: string): string {
@@ -149,7 +159,7 @@
 
   <nav class="flex-1 overflow-y-auto p-2 space-y-0.5">
     {#each navGroups as group}
-      {@const visible = group.items.filter((item) => canAccess(item.perm))}
+      {@const visible = group.items.filter((item) => canAccess(item.perm) && (item.href !== '/paldefender' || paldefenderInstalled()))}
       {#if visible.length > 0}
         {#if sidebarOpen}
           <p class="px-3 pt-2 pb-1 text-[9px] uppercase tracking-[0.2em] text-deep-500 font-bold select-none">{group.label}</p>

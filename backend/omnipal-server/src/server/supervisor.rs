@@ -3,27 +3,36 @@
 //! shutdown), reacts to container exits, schedules the docker recheck timer
 //! after a crash, and quietly re-probes while detached so a container that
 //! appears late (restart-policy backoff, manual `docker start`) is adopted
-//! instead of leaving the panel reporting a dead instance forever. Also
-//! persists the console lock state.
+//! instead of leaving the panel reporting a dead instance forever. It also
+//! runs the scheduled restart and persists the console lock state.
 //!
 //! Supervision split: the container's restart policy owns revival; the panel
 //! re-attaches and reports. The panel NEVER restarts a container itself
 //! after a crash — it only re-attaches when the daemon brings it back.
+//!
+//! Honest lifecycle: a restart is `Restarting` from the moment it is
+//! accepted until the NEW process has answered the readiness probe, and the
+//! action stays `running` for exactly as long (see `Snapshot::action`). The
+//! REST proxy refuses to relay anything while the instance is not `Running`,
+//! so no caller is served the old world's numbers or a half-loaded new one.
 
+use chrono::{DateTime, Duration, Utc};
 use omnipal_core::{config::Config, files::atomic_write};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, watch};
+use std::time::{Duration as StdDuration, Instant};
+use tokio::sync::{Mutex, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::commands::Control;
+use super::commands::{ActionReceipt, Control};
 use super::console::Console;
 use super::docker::attach_running_container;
 use super::launch::launch;
 use super::runtime::{Running, drain, terminate, wait_running};
-use super::types::{LaunchContext, ServerPaths, ServerSettings, Snapshot, Status};
+use super::schedule;
+use super::types::{ActionState, LaunchContext, ServerPaths, ServerSettings, Snapshot, Status};
 use crate::instances::container_name;
 use crate::palworld::container_env::UpdateMode;
+use crate::palworld::rest::RestClient;
 
 async fn lock_state(state_dir: &std::path::Path, locked: bool) {
     let data = format!(
@@ -37,44 +46,72 @@ async fn lock_state(state_dir: &std::path::Path, locked: bool) {
     }
 }
 
-/** REST answering is the real "ready" signal: hold Starting while the
- * container downloads/boots/loads the world and flip to Running the moment
- * the game REST API answers (or after a generous timeout, with a warning). */
+/** REST answering is the "ready" signal — but Palworld's REST API listens
+ * before the map has finished loading, so ONE answer is no proof that the
+ * world is up. The instance is declared `Running` only once the API has
+ * KEPT answering for the settle window (`ready_settle_seconds`), or after
+ * a generous timeout with a warning. A restart in flight stays `Restarting`
+ * until then; its action is closed here, not when the request was accepted. */
 fn spawn_readiness_probe(
     state: watch::Sender<Snapshot>,
-    rest: crate::palworld::rest::RestClient,
+    rest: RestClient,
     console: Console,
     shutdown: CancellationToken,
+    settle: StdDuration,
 ) {
     tokio::spawn(async move {
-        const TICK: Duration = Duration::from_secs(5);
-        const GIVE_UP_AFTER: Duration = Duration::from_secs(15 * 60);
+        const TICK: StdDuration = StdDuration::from_secs(5);
+        const GIVE_UP_AFTER: StdDuration = StdDuration::from_secs(15 * 60);
         let started = Instant::now();
+        let mut answering_since: Option<Instant> = None;
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => return,
                 _ = tokio::time::sleep(TICK) => {}
             }
             // A stop/crash while probing owns the state machine; never touch it.
-            if state.borrow().status != Status::Starting {
+            if !state.borrow().status.is_booting() {
                 return;
             }
             if rest.metrics().await.is_ok() {
-                state.send_modify(|s| s.status = Status::Running);
-                console
-                    .publish(
-                        "[LOCAL] World ready — the game REST API is answering.".into(),
-                        "panel",
-                        false,
-                    )
-                    .await;
-                return;
+                let since = *answering_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= settle {
+                    let was_restarting = state.borrow().status == Status::Restarting;
+                    state.send_modify(|s| {
+                        s.status = Status::Running;
+                        close_boot_action(s, "and the world is ready");
+                    });
+                    console
+                        .publish(
+                            if was_restarting {
+                                "[LOCAL] Restart complete — the new server process is up and \
+                                 the game REST API has been answering steadily."
+                                    .into()
+                            } else {
+                                "[LOCAL] World ready — the game REST API has been answering \
+                                 steadily."
+                                    .into()
+                            },
+                            "panel",
+                            false,
+                        )
+                        .await;
+                    return;
+                }
+            } else {
+                // A missed answer restarts the settle window.
+                answering_since = None;
             }
             if started.elapsed() > GIVE_UP_AFTER {
-                state.send_modify(|s| s.status = Status::Running);
+                state.send_modify(|s| {
+                    s.status = Status::Running;
+                    close_boot_action(s, "(REST never settled; marked running anyway)");
+                });
                 console
                     .publish(
-                        "[LOCAL] REST API still not answering after 15 minutes — marking the server running anyway. It may still be loading, or REST may be broken.".into(),
+                        "[LOCAL] REST API still not settling after 15 minutes — marking the \
+                         server running anyway. It may still be loading, or REST may be broken."
+                            .into(),
                         "panel",
                         false,
                     )
@@ -83,6 +120,22 @@ fn spawn_readiness_probe(
             }
         }
     });
+}
+
+/// Complete a start/restart/update action that was waiting on readiness.
+fn close_boot_action(snapshot: &mut Snapshot, tail: &str) {
+    let Some(action) = snapshot
+        .action
+        .as_mut()
+        .filter(|a| a.is_running() && matches!(a.kind.as_str(), "start" | "restart" | "update"))
+    else {
+        return;
+    };
+    let what = match action.kind.as_str() {
+        "start" => "Server started".to_owned(),
+        other => format!("Server {other}ed"),
+    };
+    action.finish("done", format!("{what} {tail}"));
 }
 
 /** The blank-world guard: PalServer rewrites GameUserSettings.ini at boot,
@@ -96,7 +149,7 @@ fn spawn_world_guard(
     tokio::spawn(async move {
         tokio::select! {
             _ = shutdown.cancelled() => return,
-            _ = tokio::time::sleep(Duration::from_secs(75)) => {}
+            _ = tokio::time::sleep(StdDuration::from_secs(75)) => {}
         }
         let check = crate::palworld::world::check(&paths.server).await;
         if let Some(line) = crate::palworld::world::warning_line(&check) {
@@ -105,16 +158,191 @@ fn spawn_world_guard(
     });
 }
 
+/// Everything the stop/start helpers borrow from the loop.
+struct Ctx<'a> {
+    config: &'a Arc<Config>,
+    state: &'a watch::Sender<Snapshot>,
+    settings: &'a watch::Sender<ServerSettings>,
+    launch_tx: &'a watch::Sender<LaunchContext>,
+    console: &'a Console,
+    shutdown: &'a CancellationToken,
+    paths: &'a ServerPaths,
+}
+
+impl Ctx<'_> {
+    fn rest(&self) -> RestClient {
+        RestClient::new(&container_name(&self.launch_tx.borrow().instance_id))
+    }
+    async fn publish(&self, line: impl Into<String>) {
+        self.console.publish(line.into(), "panel", false).await;
+    }
+}
+
+/// The graceful ladder (`runtime::terminate`) plus the reader teardown. The
+/// status is the caller's to keep: `Stopping` for a user stop, `Restarting`
+/// for a restart in flight.
+async fn stop_attached(
+    cx: &Ctx<'_>,
+    running: &mut Option<Running>,
+    force: bool,
+) -> anyhow::Result<()> {
+    let Some(mut r) = running.take() else {
+        return Ok(());
+    };
+    let options = cx.settings.borrow().clone();
+    let rest = cx.rest();
+    let result = terminate(&mut r, &options, &rest, force).await;
+    drain(r).await;
+    if let Err(e) = &result {
+        tracing::warn!(%e, "stop required container cleanup");
+    }
+    result
+}
+
+/// Launch a fresh container and attach the readiness probe. `restarting`
+/// keeps the status on `Restarting` — a restart is not finished until the
+/// world is ready — and holds the blank-world guard (the world was just
+/// checked on the way down). Otherwise the instance is `Starting`.
+async fn start_attached(
+    cx: &Ctx<'_>,
+    running: &mut Option<Running>,
+    pending_update: &mut UpdateMode,
+    restarting: bool,
+) -> anyhow::Result<()> {
+    if running.is_some() {
+        anyhow::bail!("Server is already running");
+    }
+    let current = cx.settings.borrow().clone();
+    let ctx = cx.launch_tx.borrow().clone();
+    let settle = StdDuration::from_secs(current.ready_settle_seconds);
+    // Blank-world guard, pre-boot: shout before the container even starts
+    // when the configured GUID has no real save behind it.
+    if let Some(line) = crate::palworld::world::warning_line(
+        &crate::palworld::world::check(&ctx.paths.server).await,
+    ) {
+        cx.console.publish(line, "panel", false).await;
+    }
+    let update = std::mem::replace(pending_update, UpdateMode::Keep);
+    match launch(cx.config, &current, &ctx, cx.console, update).await {
+        Ok(r) => {
+            let pid = r.pid;
+            cx.state.send_modify(|s| {
+                s.status = if restarting {
+                    Status::Restarting
+                } else {
+                    Status::Starting
+                };
+                s.pid = Some(pid);
+                s.started_at = Some(Instant::now());
+            });
+            *running = Some(r);
+            lock_state(&cx.paths.state_dir, true).await;
+            spawn_readiness_probe(
+                cx.state.clone(),
+                cx.rest(),
+                cx.console.clone(),
+                cx.shutdown.clone(),
+                settle,
+            );
+            if !restarting {
+                spawn_world_guard(ctx.paths.clone(), cx.console.clone(), cx.shutdown.clone());
+            }
+            Ok(())
+        }
+        Err(e) => {
+            cx.state.send_modify(|s| {
+                s.status = Status::Stopped;
+                s.pid = None;
+            });
+            cx.console
+                .publish(format!("[LOCAL] Start failed: {e:#}"), "panel", false)
+                .await;
+            Err(e)
+        }
+    }
+}
+
+/// Players online right now, or `None` when the game REST API does not
+/// answer within a few seconds (the server is down or still loading).
+async fn count_players_online(cx: &Ctx<'_>) -> Option<u32> {
+    tokio::time::timeout(StdDuration::from_secs(3), cx.rest().players())
+        .await
+        .ok()?
+        .ok()
+        .map(|players| players.iter().filter(|p| !p.is_loading()).count() as u32)
+}
+
+/// The scheduled restart's timers.
+#[derive(Default)]
+struct RestartTimers {
+    /// The next slot; `None` while the schedule is off.
+    next: Option<DateTime<Utc>>,
+    /// Warning instants leading up to `next`, soonest last.
+    warnings: Vec<DateTime<Utc>>,
+}
+
+impl RestartTimers {
+    /// Re-anchor on the settings; warnings already in the past are dropped
+    /// (a "10 minutes" broadcast three minutes before would be a lie).
+    fn reschedule(&mut self, settings: &super::types::RestartSchedule, now: DateTime<Utc>) {
+        self.next = settings
+            .enabled
+            .then(|| schedule::next_run(settings, now))
+            .flatten();
+        self.warnings = self
+            .next
+            .map(|next| {
+                schedule::warning_offsets(settings)
+                    .into_iter()
+                    .map(|minutes| next - Duration::minutes(minutes))
+                    .filter(|at| *at > now)
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+    /// Soonest pending instant, for the loop's timer.
+    fn due(&self) -> Option<DateTime<Utc>> {
+        self.warnings
+            .last()
+            .copied()
+            .into_iter()
+            .chain(self.next)
+            .min()
+    }
+}
+
+fn publish_restart(cx: &Ctx<'_>, next: Option<DateTime<Utc>>, deferred: bool) {
+    cx.state.send_modify(|s| {
+        s.restart.next_run = next.map(|t| t.to_rfc3339());
+        s.restart.deferred = deferred;
+    });
+}
+
+/// Broadcast a restart warning — only while someone is online.
+async fn announce_warning(cx: &Ctx<'_>, text: &str) {
+    let rest = cx.rest();
+    let online = tokio::time::timeout(StdDuration::from_secs(3), rest.players()).await;
+    match online {
+        Ok(Ok(players)) if players.is_empty() => return,
+        Err(_) | Ok(Err(_)) => return,
+        Ok(Ok(_)) => {}
+    }
+    if let Err(e) = rest.announce(text).await {
+        tracing::debug!(%e, "restart warning announce failed");
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn supervise(
     config: Arc<Config>,
+    shutdown: CancellationToken,
     paths: ServerPaths,
+    operations: Arc<Mutex<()>>,
     mut controls: mpsc::Receiver<Control>,
     state: watch::Sender<Snapshot>,
     settings: watch::Sender<ServerSettings>,
     launch_tx: watch::Sender<LaunchContext>,
     console: Console,
-    shutdown: CancellationToken,
 ) {
     let mut running: Option<Running> = None;
     // Next automatic RECHECK: attach only when the daemon revived the
@@ -125,10 +353,22 @@ pub(super) async fn supervise(
     // post-crash recheck) and a manual `docker start` lands whenever it
     // lands. Without this the panel would report a running game as stopped
     // forever — the "non-running servers never refresh" bug.
-    const IDLE_RECHECK: Duration = Duration::from_secs(15);
+    const IDLE_RECHECK: StdDuration = StdDuration::from_secs(15);
     let mut idle_recheck_at = tokio::time::Instant::now() + IDLE_RECHECK;
     // One-shot update request consumed by the next launch.
     let mut pending_update: UpdateMode = UpdateMode::Keep;
+    let cx = Ctx {
+        config: &config,
+        state: &state,
+        settings: &settings,
+        launch_tx: &launch_tx,
+        console: &console,
+        shutdown: &shutdown,
+        paths: &paths,
+    };
+    let mut restart = RestartTimers::default();
+    restart.reschedule(&settings.borrow().restart_schedule, Utc::now());
+    publish_restart(&cx, restart.next, false);
     lock_state(&paths.state_dir, false).await;
     loop {
         enum Wake {
@@ -138,6 +378,8 @@ pub(super) async fn supervise(
             Recheck,
             /// Periodic detached probe (see IDLE_RECHECK).
             Idle,
+            /// Scheduled-restart warning or slot.
+            Timer,
             Shutdown,
         }
         // Recomputed each iteration so the select sees a fresh Copy deadline
@@ -147,6 +389,9 @@ pub(super) async fn supervise(
         } else {
             None
         };
+        let timer_deadline = restart.due().and_then(|at| {
+            tokio::time::Instant::now().checked_add((at - Utc::now()).to_std().unwrap_or_default())
+        });
         let wake = tokio::select! {
             biased;
             _ = shutdown.cancelled() => Wake::Shutdown,
@@ -154,6 +399,7 @@ pub(super) async fn supervise(
             exit = async { match running.as_mut() { Some(r) => wait_running(r).await, None => std::future::pending().await } } => Wake::Exit(exit),
             _ = async { match recheck_at { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Recheck,
             _ = async { match idle_deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Idle,
+            _ = async { match timer_deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Timer,
         };
         match wake {
             Wake::Shutdown | Wake::Control(None) => {
@@ -188,6 +434,7 @@ pub(super) async fn supervise(
                 // After a panel restart, adopt a container that is still
                 // active instead of reporting the instance stopped.
                 let ctx = launch_tx.borrow().clone();
+                let settle = StdDuration::from_secs(settings.borrow().ready_settle_seconds);
                 let result = if running.is_some() {
                     Ok("Server is already running".into())
                 } else {
@@ -205,11 +452,10 @@ pub(super) async fn supervise(
                             lock_state(&paths.state_dir, true).await;
                             spawn_readiness_probe(
                                 state.clone(),
-                                crate::palworld::rest::RestClient::new(&container_name(
-                                    &ctx.instance_id,
-                                )),
+                                cx.rest(),
                                 console.clone(),
                                 shutdown.clone(),
+                                settle,
                             );
                             Ok(format!(
                                 "Adopted running container {}",
@@ -256,121 +502,128 @@ pub(super) async fn supervise(
                             tracing::warn!(%e, "live restart-policy update failed");
                         }
                     }
+                    // The restart schedule follows the saved settings at once.
+                    restart.reschedule(&new.restart_schedule, Utc::now());
+                    publish_restart(&cx, restart.next, false);
                     settings.send_replace(new);
                 }
                 let _ = reply.send(result);
             }
-            Wake::Control(Some(Control::Action(action, reply))) => {
+            Wake::Control(Some(Control::Action(action, receipt))) => {
+                let mut reply = Some(receipt);
                 if !["start", "stop", "kill", "restart", "update"].contains(&action.as_str()) {
-                    let _ = reply.send(Err(anyhow::anyhow!("Unknown action: {action}")));
+                    let _ = reply
+                        .take()
+                        .unwrap()
+                        .send(Err(anyhow::anyhow!("Unknown action: {action}")));
                     continue;
                 }
                 recheck_at = None;
                 if action == "update" {
                     pending_update = UpdateMode::Update;
                 }
+                let restarting = matches!(action.as_str(), "restart" | "update");
+                // Who this is about to disconnect — reported with the action
+                // so people and scripts can ask first.
+                let online = count_players_online(&cx).await;
+                let mut tracked = ActionState::new(&action);
+                let accepted = match action.as_str() {
+                    "stop" | "kill" => "stopping",
+                    "restart" | "update" => "restarting",
+                    _ => "starting",
+                }
+                .to_owned();
                 // Stop, restart, and update all run the graceful ladder and
                 // can easily outlast an HTTP timeout: reply immediately and
                 // surface the outcome through the console and the status.
-                // Only the long-running actions reply early — and only they
-                // consume the sender (start's reply must survive to the end
-                // of this arm, or the API reports a dead supervisor).
-                let mut reply = Some(reply);
+                // Only they consume the sender (start's and kill's reply
+                // must survive to the end of this arm).
                 if matches!(action.as_str(), "stop" | "restart" | "update")
                     && let Some(r) = reply.take()
                 {
-                    let msg = match action.as_str() {
+                    let message = match action.as_str() {
                         "restart" => "Restart in progress",
                         "update" => "Update in progress",
                         _ => "Stop started — graceful shutdown in progress",
                     };
-                    let _ = r.send(Ok(msg.into()));
+                    let _ = r.send(Ok(ActionReceipt {
+                        message: message.into(),
+                        id: Some(tracked.id.clone()),
+                        state: accepted.clone(),
+                        players_online: online,
+                    }));
                 }
+                let mut result: anyhow::Result<String> = Ok(String::new());
                 if action != "start" {
-                    state.send_modify(|s| s.status = Status::Stopping);
-                    if let Some(mut r) = running.take() {
-                        let options = settings.borrow().clone();
-                        let ctx = launch_tx.borrow().clone();
-                        let rest = crate::palworld::rest::RestClient::new(&container_name(
-                            &ctx.instance_id,
-                        ));
-                        let result = terminate(&mut r, &options, &rest, action == "kill").await;
-                        drain(r).await;
-                        if let Err(e) = result {
-                            tracing::warn!(%e, "stop required container cleanup");
-                        }
-                    }
                     state.send_modify(|s| {
-                        s.status = Status::Stopped;
+                        s.status = if restarting {
+                            Status::Restarting
+                        } else {
+                            Status::Stopping
+                        };
+                        s.action = Some(tracked.clone());
+                    });
+                    let stopped = stop_attached(&cx, &mut running, action == "kill").await;
+                    state.send_modify(|s| {
+                        if !restarting {
+                            s.status = Status::Stopped;
+                        }
                         s.pid = None;
                         s.started_at = None;
                         s.crash_count = 0;
                     });
                     lock_state(&paths.state_dir, false).await;
-                }
-                let result = if action == "start" || action == "restart" || action == "update" {
-                    if running.is_some() {
-                        Ok("Server is already running".into())
-                    } else {
-                        state.send_modify(|s| {
-                            s.status = Status::Starting;
-                            s.crash_count = 0;
-                        });
-                        console.reset_stats();
-                        let current = settings.borrow().clone();
-                        let ctx = launch_tx.borrow().clone();
-                        // Blank-world guard, pre-boot: shout before the
-                        // container even starts when the configured GUID has
-                        // no real save behind it.
-                        if let Some(line) = crate::palworld::world::warning_line(
-                            &crate::palworld::world::check(&ctx.paths.server).await,
-                        ) {
-                            console.publish(line, "panel", false).await;
-                        }
-                        let update = std::mem::replace(&mut pending_update, UpdateMode::Keep);
-                        match launch(&config, &current, &ctx, &console, update).await {
-                            Ok(r) => {
-                                let pid = r.pid;
-                                state.send_modify(|s| {
-                                    s.status = Status::Starting;
-                                    s.pid = Some(pid);
-                                    s.started_at = Some(Instant::now());
-                                });
-                                running = Some(r);
-                                lock_state(&paths.state_dir, true).await;
-                                spawn_readiness_probe(
-                                    state.clone(),
-                                    crate::palworld::rest::RestClient::new(&container_name(
-                                        &ctx.instance_id,
-                                    )),
-                                    console.clone(),
-                                    shutdown.clone(),
-                                );
-                                spawn_world_guard(
-                                    ctx.paths.clone(),
-                                    console.clone(),
-                                    shutdown.clone(),
-                                );
-                                Ok("Container started".into())
+                    if !restarting {
+                        match stopped {
+                            Ok(()) => {
+                                let done = if action == "kill" {
+                                    "Server killed"
+                                } else {
+                                    "Server stopped"
+                                };
+                                tracked.finish("done", done);
+                                result = Ok(done.into());
                             }
                             Err(e) => {
-                                state.send_modify(|s| s.status = Status::Stopped);
-                                console
-                                    .publish(format!("[LOCAL] Start failed: {e:#}"), "panel", false)
-                                    .await;
-                                Err(e)
+                                tracked.finish("failed", format!("Server did not stop: {e:#}"));
+                                result = Err(e);
                             }
                         }
                     }
-                } else {
-                    Ok(if action == "kill" {
-                        "Server killed".into()
+                }
+                if matches!(action.as_str(), "start" | "restart" | "update") {
+                    if running.is_some() {
+                        tracked.finish("done", "Server is already running");
+                        result = Ok("Server is already running".into());
                     } else {
-                        "Server stopped".into()
-                    })
-                };
-                if let Some(reply) = reply.take() {
-                    let _ = reply.send(result);
+                        state.send_modify(|s| {
+                            s.action = Some(tracked.clone());
+                            s.crash_count = 0;
+                        });
+                        console.reset_stats();
+                        let launched =
+                            start_attached(&cx, &mut running, &mut pending_update, restarting)
+                                .await;
+                        match launched {
+                            // The action is closed by the readiness probe,
+                            // once the new process has answered steadily.
+                            Ok(()) => result = Ok("Container started".into()),
+                            Err(e) => {
+                                tracked.finish("failed", format!("Start failed: {e:#}"));
+                                result = Err(e);
+                            }
+                        }
+                    }
+                }
+                let final_state = tracked.state.clone();
+                state.send_modify(|s| s.action = Some(tracked.clone()));
+                if let Some(r) = reply {
+                    let _ = r.send(result.map(|message| ActionReceipt {
+                        message,
+                        id: Some(tracked.id),
+                        state: final_state,
+                        players_online: online,
+                    }));
                 }
             }
             Wake::Exit(exit) => {
@@ -389,6 +642,7 @@ pub(super) async fn supervise(
                         .await;
                     state.send_modify(|s| s.status = Status::Starting);
                     let ctx = launch_tx.borrow().clone();
+                    let settle = StdDuration::from_secs(settings.borrow().ready_settle_seconds);
                     match attach_running_container(&config, &console, &ctx).await {
                         Ok(r) => {
                             let pid = r.pid;
@@ -401,11 +655,10 @@ pub(super) async fn supervise(
                             lock_state(&paths.state_dir, true).await;
                             spawn_readiness_probe(
                                 state.clone(),
-                                crate::palworld::rest::RestClient::new(&container_name(
-                                    &ctx.instance_id,
-                                )),
+                                cx.rest(),
                                 console.clone(),
                                 shutdown.clone(),
+                                settle,
                             );
                         }
                         Err(e) => {
@@ -415,12 +668,13 @@ pub(super) async fn supervise(
                                 .await;
                             let delay = settings.borrow().auto_restart_delay.max(1);
                             recheck_at =
-                                Some(tokio::time::Instant::now() + Duration::from_secs(delay));
+                                Some(tokio::time::Instant::now() + StdDuration::from_secs(delay));
                         }
                     }
                     continue;
                 }
                 let clean = exit.ends_with("(exit code 0)");
+                let how = exit.clone();
                 state.send_modify(|s| {
                     s.status = if clean {
                         Status::Stopped
@@ -431,6 +685,17 @@ pub(super) async fn supervise(
                     s.started_at = None;
                     if !clean {
                         s.crash_count += 1;
+                    }
+                    // A start or restart that was still waiting for the
+                    // world never completed: say so instead of leaving a
+                    // `running` action behind forever.
+                    if let Some(action) = s.action.as_mut().filter(|a| {
+                        a.is_running() && matches!(a.kind.as_str(), "start" | "restart" | "update")
+                    }) {
+                        action.finish(
+                            "failed",
+                            format!("The container exited during the {} ({how})", action.kind),
+                        );
                     }
                 });
                 lock_state(&paths.state_dir, false).await;
@@ -461,7 +726,7 @@ pub(super) async fn supervise(
                 // Recheck soon: attach when the daemon brought the container
                 // back, stay hands-off when it did not.
                 let delay = settings.borrow().auto_restart_delay.max(1);
-                recheck_at = Some(tokio::time::Instant::now() + Duration::from_secs(delay));
+                recheck_at = Some(tokio::time::Instant::now() + StdDuration::from_secs(delay));
             }
             Wake::Recheck => {
                 recheck_at = None;
@@ -473,6 +738,7 @@ pub(super) async fn supervise(
                 state.send_modify(|s| s.status = Status::Starting);
                 console.reset_stats();
                 let ctx = launch_tx.borrow().clone();
+                let settle = StdDuration::from_secs(settings.borrow().ready_settle_seconds);
                 // Docker recheck: attach when the restart policy revived the
                 // container, never start or create anything.
                 match attach_running_container(&config, &console, &ctx).await {
@@ -489,11 +755,10 @@ pub(super) async fn supervise(
                         lock_state(&paths.state_dir, true).await;
                         spawn_readiness_probe(
                             state.clone(),
-                            crate::palworld::rest::RestClient::new(&container_name(
-                                &ctx.instance_id,
-                            )),
+                            cx.rest(),
                             console.clone(),
                             shutdown.clone(),
+                            settle,
                         );
                     }
                     Err(e) => {
@@ -520,6 +785,7 @@ pub(super) async fn supervise(
                     continue;
                 }
                 let ctx = launch_tx.borrow().clone();
+                let settle = StdDuration::from_secs(settings.borrow().ready_settle_seconds);
                 match attach_running_container(&config, &console, &ctx).await {
                     Ok(r) => {
                         let pid = r.pid;
@@ -544,15 +810,97 @@ pub(super) async fn supervise(
                         lock_state(&paths.state_dir, true).await;
                         spawn_readiness_probe(
                             state.clone(),
-                            crate::palworld::rest::RestClient::new(&container_name(
-                                &ctx.instance_id,
-                            )),
+                            cx.rest(),
                             console.clone(),
                             shutdown.clone(),
+                            settle,
                         );
                     }
                     Err(_) => { /* genuinely down; stay stopped */ }
                 }
+            }
+            Wake::Timer => {
+                let now = Utc::now();
+                let schedule_now = settings.borrow().restart_schedule.clone();
+                while let Some(at) = restart.warnings.last().copied()
+                    && at <= now
+                {
+                    restart.warnings.pop();
+                    let minutes = restart
+                        .next
+                        .map(|next| (next - at).num_minutes().max(1))
+                        .unwrap_or(1);
+                    announce_warning(&cx, &schedule::warning_text(&schedule_now, minutes)).await;
+                }
+                if !restart.next.is_some_and(|next| next <= now) {
+                    continue;
+                }
+                // The slot arrived. Only a server whose world is up is
+                // restarted; a stopped one is left alone and the next slot
+                // is scheduled as usual (a boot or a restart already in
+                // flight counts as not running).
+                let settled = running.is_some() && state.borrow().status == Status::Running;
+                let outcome = if !settled {
+                    cx.publish(
+                        "[LOCAL] Scheduled restart skipped: the server is not running.".to_owned(),
+                    )
+                    .await;
+                    "skipped: the server is not running".to_owned()
+                } else if let Ok(_operation) = operations.try_lock() {
+                    recheck_at = None;
+                    let mut action = ActionState::new("restart");
+                    let id = action.id.clone();
+                    state.send_modify(|s| {
+                        s.status = Status::Restarting;
+                        s.action = Some(action.clone());
+                        s.crash_count = 0;
+                    });
+                    console
+                        .publish(
+                            format!(
+                                "[LOCAL] Scheduled restart (action {id}): saving, then \
+                                 restarting the server."
+                            ),
+                            "panel",
+                            false,
+                        )
+                        .await;
+                    console.reset_stats();
+                    let _ = stop_attached(&cx, &mut running, false).await;
+                    state.send_modify(|s| {
+                        s.pid = None;
+                        s.started_at = None;
+                        s.crash_count = 0;
+                    });
+                    lock_state(&paths.state_dir, false).await;
+                    match start_attached(&cx, &mut running, &mut pending_update, true).await {
+                        Ok(()) => "restarted".to_owned(),
+                        Err(e) => {
+                            action.finish("failed", format!("Scheduled restart failed: {e:#}"));
+                            state.send_modify(|s| s.action = Some(action.clone()));
+                            format!("failed: {e:#}")
+                        }
+                    }
+                } else {
+                    // A backup or restore holds the instance: try again
+                    // shortly rather than cutting it in half.
+                    restart.next = Some(now + Duration::minutes(1));
+                    publish_restart(&cx, restart.next, true);
+                    console
+                        .publish_note(
+                            "[LOCAL] Scheduled restart deferred: another operation is running \
+                             on this instance."
+                                .into(),
+                        )
+                        .await;
+                    continue;
+                };
+                restart.reschedule(&schedule_now, Utc::now());
+                state.send_modify(|s| {
+                    s.restart.last_run = Some(now.to_rfc3339());
+                    s.restart.last_result = Some(outcome);
+                });
+                publish_restart(&cx, restart.next, false);
             }
         }
     }

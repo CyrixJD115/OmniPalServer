@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::commands::Control;
+use super::commands::{ActionReceipt, Control};
 use super::console::Console;
 use super::supervisor::supervise;
 use super::types::{LaunchContext, ServerPaths, ServerSettings, Snapshot, Status};
@@ -25,6 +25,10 @@ pub struct ServerManager {
     launch_tx: watch::Sender<LaunchContext>,
     pub console: Console,
     shutdown: CancellationToken,
+    /// Serializes long operations on this instance (lifecycle actions,
+    /// backups, restores). The scheduled restart takes it too, so it never
+    /// cuts a backup in half.
+    pub operations: Arc<tokio::sync::Mutex<()>>,
 }
 impl ServerManager {
     #[allow(clippy::too_many_arguments)]
@@ -49,12 +53,15 @@ impl ServerManager {
             crash_count: 0,
             auto_restart: settings.auto_restart,
             limits: launch.resources,
+            action: None,
+            restart: Default::default(),
             started_at: None,
         };
         let (state_tx, state) = watch::channel(snapshot);
         let (settings_tx, settings_rx) = watch::channel(settings);
         let (launch_tx, launch_rx) = watch::channel(launch);
         let (control, control_rx) = mpsc::channel(32);
+        let operations: Arc<tokio::sync::Mutex<()>> = Arc::default();
         let flush_console = console.clone();
         let flush_shutdown = shutdown.clone();
         tokio::spawn(async move {
@@ -71,16 +78,18 @@ impl ServerManager {
             launch_tx: launch_tx.clone(),
             console: console.clone(),
             shutdown: shutdown.clone(),
+            operations: operations.clone(),
         };
         tokio::spawn(supervise(
             config,
+            shutdown,
             paths,
+            operations,
             control_rx,
             state_tx,
             settings_tx,
             launch_tx,
             console,
-            shutdown,
         ));
         Ok(manager)
     }
@@ -113,7 +122,10 @@ impl ServerManager {
     pub fn set_launch(&self, launch: LaunchContext) {
         self.launch_tx.send_replace(launch);
     }
-    pub async fn action(&self, action: &str) -> anyhow::Result<String> {
+    /// Run a lifecycle action. A restart (or update) is accepted long before
+    /// the new server is up: the receipt carries the action's id and state,
+    /// and [`ServerManager::snapshot`] reports the action until it ends.
+    pub async fn action(&self, action: &str) -> anyhow::Result<ActionReceipt> {
         let (tx, rx) = oneshot::channel();
         self.control
             .send(Control::Action(action.into(), tx))
@@ -151,13 +163,14 @@ impl ServerManager {
         result.map(|_| ())
     }
     /// Error when the instance is not in a state where `action` makes sense.
+    /// A stop (or kill) is always allowed while anything is up — including
+    /// a boot or a restart in flight, which must never be unstoppable.
     pub fn ensure_action_allowed(&self, action: &str) -> anyhow::Result<()> {
-        let running = self.snapshot().status == Status::Running;
+        let status = self.snapshot().status;
         match action {
-            "start" if running => bail!("Server is already running"),
-            "stop" | "kill" | "restart" | "update" if !running => {
-                bail!("Server is not running")
-            }
+            "start" if status.is_live() => bail!("Server is already running"),
+            "stop" | "kill" if !status.is_live() => bail!("Server is not running"),
+            "restart" | "update" if status != Status::Running => bail!("Server is not running"),
             _ => Ok(()),
         }
     }

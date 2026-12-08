@@ -11,7 +11,7 @@ use omnipal_server::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::helpers::{optional_string, success, value_string};
+use super::helpers::{optional_string, value_string};
 use super::state::AppState;
 use crate::auth::User;
 
@@ -76,7 +76,16 @@ pub(super) async fn version_status(svc: &Arc<Instance>) -> Result<Value> {
 /// validated per endpoint (the game rejects anything else, but the panel
 /// never forwards unvalidated text into a shell).
 pub(super) async fn rest(svc: &Arc<Instance>, api: &str, b: &Value) -> Result<Value> {
-    let running = svc.server.snapshot().status == Status::Running;
+    // Loading gate. Palworld's REST API answers BEFORE its world finished
+    // loading, so "REST answered" was never proof of a healthy server: the
+    // proxy used to relay a half-loaded world's numbers (and the old
+    // process's, during a slow stop) to whoever asked. Nothing is relayed
+    // until the supervisor has declared the instance `Running`, i.e. the
+    // API has answered steadily for the settle window.
+    let status = svc.server.snapshot().status;
+    if status != Status::Running {
+        return Err(rest_unavailable(status));
+    }
     let rest: RestClient = svc.rest.clone();
     let result: anyhow::Result<Value> = match api {
         "info" => rest
@@ -126,18 +135,25 @@ pub(super) async fn rest(svc: &Arc<Instance>, api: &str, b: &Value) -> Result<Va
         }
         _ => return Err(ApiError::missing("Unknown REST endpoint")),
     };
-    match result {
-        Ok(v) => Ok(v),
-        Err(e) => {
-            let detail = e.to_string();
-            let available = running;
-            Err(ApiError::conflict(if available {
-                format!("Game REST API call failed: {detail}")
-            } else {
-                "The server is not running; the game REST API is only available while it runs"
-                    .to_string()
-            }))
-        }
+    result.map_err(|e| ApiError::conflict(format!("Game REST API call failed: {}", e)))
+}
+
+/// Why a game REST call is refused while the instance is not `Running`:
+/// a transient `503` with `Retry-After` while the server is on its way up
+/// (or down), and a plain `409` when it is simply off.
+pub(super) fn rest_unavailable(status: Status) -> ApiError {
+    match status {
+        Status::Starting | Status::Restarting | Status::Stopping => ApiError::unavailable(
+            format!(
+                "The server is {} and its world is not ready; nothing is relayed until it is. \
+                 Retry in a few seconds or poll /server/status.",
+                status.as_str()
+            ),
+            Some(5),
+        ),
+        _ => ApiError::conflict(
+            "The server is not running; the game REST API is only available while it runs",
+        ),
     }
 }
 
@@ -151,15 +167,25 @@ fn clean_message(text: &str) -> Result<String> {
 }
 
 /// `POST /server/update`: restart through psp's update path (UPDATE_ON_BOOT
-/// runs SteamCMD validate before the game launches).
+/// runs SteamCMD validate before the game launches). Reported like every
+/// lifecycle action: accepted with an id, not declared done.
 pub(super) async fn update(s: &AppState, svc: &Arc<Instance>, u: &User) -> Result<Value> {
-    let message = svc
+    let receipt = svc
         .server
         .action("update")
         .await
         .map_err(|e| ApiError::conflict(e.to_string()))?;
-    s.audit(u, "server.update", &message, "server").await.ok();
-    Ok(success(format!(
-        "{message} — SteamCMD validates the install before the server launches; watch the console."
-    )))
+    s.audit(u, "server.update", &receipt.message, "server")
+        .await
+        .ok();
+    Ok(json!({
+        "success": receipt.state != "failed",
+        "message": format!(
+            "{} — SteamCMD validates the install before the server launches; watch the console.",
+            receipt.message
+        ),
+        "action_id": receipt.id,
+        "state": receipt.state,
+        "players_online": receipt.players_online,
+    }))
 }

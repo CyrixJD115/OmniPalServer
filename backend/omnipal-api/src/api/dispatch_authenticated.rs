@@ -12,7 +12,9 @@ use std::{collections::HashMap, sync::Arc};
 use super::backups::backups;
 use super::explorer;
 use super::helpers::{data_response, success, value_string};
-use super::instances::{capabilities, create_instance, instances_text, update_instance, usage_json};
+use super::instances::{
+    capabilities, create_instance, instances_text, update_instance, usage_json,
+};
 use super::state::AppState;
 use crate::auth::User;
 
@@ -114,12 +116,23 @@ pub(super) async fn dispatch_authenticated(
                     .as_bool()
                     .unwrap_or(false)
             );
+            // Who a stop or restart would disconnect, for whoever asks first.
+            snapshot["players_online"] = s.instance_metrics(&svc.record().id)["players"].clone();
             snapshot
         }
         // Game REST API proxy (docker exec rest-cli inside the container).
         ["server", "rest", api] if read && matches!(*api, "info" | "metrics" | "settings") => {
             s.require_for(u, "SERVER_VIEW", svc).await?;
             super::rest::rest(svc, api, b).await?
+        }
+        // PalDefender REST API proxy: `/server/rest/pdapi/<route>` relays to
+        // the mod's `/v1/pdapi/<route>` from inside the container. Each
+        // route carries its own panel permission (players → PLAYERS_VIEW,
+        // kick → PLAYERS_KICK, give/summon → MODS_MANAGE, …). Only present
+        // when the mod is installed; its upstream 401/403/404 come back with
+        // what they actually mean instead of a bare "not found".
+        ["server", "rest", "pdapi", route @ ..] => {
+            return super::paldefender::proxy(s, svc, u, m, &route.join("/"), b).await;
         }
         ["server", "rest", "players"] if read => {
             s.require_for(u, "PLAYERS_VIEW", svc).await?;
@@ -153,21 +166,12 @@ pub(super) async fn dispatch_authenticated(
             s.require_for(u, "SERVER_MANAGE", svc).await?;
             super::rest::update(s, svc, u).await?
         }
+        // A restart here is only ACCEPTED: the reply names the action and its
+        // state, and /server/status keeps reporting it until the new server
+        // is actually up.
         ["server", "action"] if create => {
             s.require_for(u, "SERVER_MANAGE", svc).await?;
-            let action = value_string(b, "action")?.to_owned();
-            let server = svc.server.clone();
-            let lock = svc.operations.clone().lock_owned().await;
-            let result = tokio::spawn(async move {
-                let _lock = lock;
-                server.action(&action).await
-            })
-            .await
-            .map_err(anyhow::Error::from)?;
-            match result {
-                Ok(message) => success(message),
-                Err(e) => json!({"success":false,"message":e.to_string()}),
-            }
+            run_action(svc, b).await?
         }
         ["console", "tail"] if read => {
             s.require_for(u, "CONSOLE_VIEW", svc).await?;
@@ -329,6 +333,12 @@ pub(super) async fn dispatch_authenticated(
             s.require_for(u, "SERVER_VIEW", svc).await?;
             let mut v = json!(svc.server.settings.borrow().clone());
             v["crash_count"] = json!(svc.server.snapshot().crash_count);
+            // Live state of the scheduled restart: when it fires next, how
+            // the last one went, and whether it is waiting on another job.
+            let snapshot = svc.server.snapshot();
+            v["restart_schedule"]["status"] =
+                serde_json::to_value(&snapshot.restart).map_err(anyhow::Error::from)?;
+            v["ready"] = json!(snapshot.status == omnipal_server::server::Status::Running);
             v
         }
         ["settings", "panel"] if write => {
@@ -372,8 +382,21 @@ pub(super) async fn dispatch_authenticated(
                 .as_object()
                 .ok_or_else(|| ApiError::bad("Settings must be an object"))?;
             for (key, val) in obj {
-                if !val.is_null() && v.get(key).is_some() {
-                    v[key] = val.clone();
+                if val.is_null() {
+                    continue;
+                }
+                match (v.get_mut(key), val) {
+                    // A nested section is patched key by key, so toggling the
+                    // restart schedule's `enabled` keeps its time and zone.
+                    (Some(current @ Value::Object(_)), Value::Object(patch)) => {
+                        if let Some(current) = current.as_object_mut() {
+                            for (k, pv) in patch {
+                                current.insert(k.clone(), pv.clone());
+                            }
+                        }
+                    }
+                    (Some(current), _) => *current = val.clone(),
+                    (None, _) => {}
                 }
             }
             let options: omnipal_server::server::ServerSettings = serde_json::from_value(v)
@@ -419,7 +442,11 @@ pub(super) async fn dispatch_authenticated(
         }
         // ---- Multi-instance management ----
         ["instances"] if read => {
-            // Every user sees the instances they can access.
+            // Every user sees the instances they can access, each with the
+            // permissions THIS account holds on it: ownership and access
+            // entries grant instance-scoped permissions the global role does
+            // not list, and the UI must gate on the real ones (a "user" who
+            // owns an instance could not even edit its backup schedule).
             let mut list = Vec::new();
             for instance in s.instances.list().await {
                 let record = instance.record();
@@ -427,6 +454,7 @@ pub(super) async fn dispatch_authenticated(
                     continue;
                 }
                 let mut item = instance.summary();
+                item["permissions"] = json!(s.auth.instance_permissions(u, &record).await);
                 item["usage"] = usage_json(&s.instance_metrics(&record.id));
                 item["capabilities"] = capabilities(s, u, &record).await;
                 list.push(item);
@@ -448,6 +476,7 @@ pub(super) async fn dispatch_authenticated(
         ["instances", id] if read => {
             let instance = s.resolve_instance(Some(id), u).await?;
             let mut item = instance.summary();
+            item["permissions"] = json!(s.auth.instance_permissions(u, &instance.record()).await);
             item["usage"] = usage_json(&s.instance_metrics(&instance.record().id));
             // Surface the game REST health (null while stopped).
             item["rest_ok"] = s.instance_metrics(&instance.record().id)["rest_ok"].clone();
@@ -538,20 +567,12 @@ pub(super) async fn dispatch_authenticated(
                 ));
             }
             s.require_for(u, "SERVER_MANAGE", &instance).await?;
-            let action = value_string(b, "action")?.to_owned();
-            let server = instance.server.clone();
-            let lock = instance.operations.clone().lock_owned().await;
-            let result = tokio::spawn(async move {
-                let _lock = lock;
-                server.action(&action).await
-            })
-            .await
-            .map_err(anyhow::Error::from)?;
-            match result {
-                Ok(message) => success(message),
-                Err(e) => json!({"success":false,"message":e.to_string()}),
-            }
+            run_action(&instance, b).await?
         }
+        // PalDefender (the anti-cheat mod): status, its REST API and tokens,
+        // Config.json, ban list, Pal templates/summons, RCON commands. Every
+        // handler 404s unless the mod is installed in this instance.
+        ["paldefender", ..] => super::paldefender::dispatch(s, svc, u, m, p, q, b).await?,
         ["host"] if read => {
             s.auth.require(u, "SERVER_VIEW").await?;
             let mut host = s.metrics.all.borrow()["host"].clone();
@@ -594,4 +615,35 @@ pub(super) async fn dispatch_authenticated(
         _ => return Err(ApiError::missing("Endpoint not found")),
     };
     Ok(data_response(data))
+}
+
+/// `POST /server/action` and `POST /instances/{id}/action`: run a lifecycle
+/// action and report it honestly. Stop, restart and update are only
+/// *accepted* here — the graceful ladder outlasts any HTTP timeout — so the
+/// reply names the action and its state instead of claiming success:
+/// `action_id` + `state: running` until the supervisor closes it, then
+/// `done` or `failed` with a message in `/server/status`. `players_online`
+/// says who the action disconnects.
+pub(super) async fn run_action(svc: &Arc<Instance>, b: &Value) -> Result<Value> {
+    let action = value_string(b, "action")?.to_owned();
+    let server = svc.server.clone();
+    let lock = svc.operations.clone().lock_owned().await;
+    let result = tokio::spawn(async move {
+        let _lock = lock;
+        server.action(&action).await
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    Ok(match result {
+        Ok(receipt) => json!({
+            // `running` is a success: the request was accepted and is being
+            // carried out; only a refused or broken action is a failure.
+            "success": receipt.state != "failed",
+            "message": receipt.message,
+            "action_id": receipt.id,
+            "state": receipt.state,
+            "players_online": receipt.players_online,
+        }),
+        Err(e) => json!({"success":false,"message":e.to_string()}),
+    })
 }
