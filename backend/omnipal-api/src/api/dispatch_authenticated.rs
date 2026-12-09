@@ -15,6 +15,7 @@ use super::helpers::{data_response, success, value_string};
 use super::instances::{
     capabilities, create_instance, instances_text, update_instance, usage_json,
 };
+use super::settings;
 use super::state::AppState;
 use crate::auth::User;
 
@@ -321,13 +322,10 @@ pub(super) async fn dispatch_authenticated(
             s.require_for(u, "SERVER_VIEW", svc).await?;
             super::saves::list(svc).await?
         }
+        // Every signed-in account gets the non-sensitive part (the About
+        // page); the whole file needs the global SETTINGS_VIEW grant.
         ["settings"] if read => {
-            s.auth.require(u, "SETTINGS_VIEW").await?;
-            let mut v = serde_json::to_value(s.config.as_ref()).map_err(anyhow::Error::from)?;
-            if let Some(v) = v.as_object_mut() {
-                v.remove("secret_key");
-            }
-            v
+            settings::settings_view(s.config.as_ref(), s.auth.require(u, "SETTINGS_VIEW").await.is_ok())
         }
         ["settings", "server"] if read => {
             s.require_for(u, "SERVER_VIEW", svc).await?;

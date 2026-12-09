@@ -1,13 +1,16 @@
 <script lang="ts">
   /**
    * Dashboard summary tiles: players online (game REST API), the last backup
-   * and the next scheduled one, installed vs latest build, and UE4SS state.
-   * Each tile links to its page and only loads what the user may see.
+   * and the next scheduled one, the next scheduled restart, installed vs
+   * latest build, and UE4SS state. Each tile links to its page and only
+   * loads what the user may see.
    */
   import { api } from '$lib/api/client';
   import { activePermissions } from '$stores/instances';
-  import { isServerRunning } from '$stores/index';
-  import { Users, HardDrive, ArrowUpCircle, CheckCircle2, XCircle, Puzzle } from '@lucide/svelte';
+  import { serverStatus, isServerRunning } from '$stores/index';
+  import { ago, until } from '$lib/utils';
+  import { Users, HardDrive, CalendarClock, CheckCircle2, XCircle, Package } from '@lucide/svelte';
+  import StatTile from '$components/ui/StatTile.svelte';
 
   let { instanceId }: { instanceId: string } = $props();
 
@@ -22,21 +25,9 @@
     next: string | null;
     enabled: boolean;
   } | null>(null);
-  let version = $state<{ installed: string | null; latest: string | null; update_available: boolean } | null>(null);
+  let version = $state<{ installed: string | null; update_available: boolean } | null>(null);
 
   const can = (p: string) => $activePermissions.includes(p);
-
-  function ago(iso: string): string {
-    const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-    if (mins < 1) return 'just now';
-    if (mins < 60) return `${mins} min ago`;
-    if (mins < 1440) return `${Math.round(mins / 60)} h ago`;
-    return `${Math.round(mins / 1440)} d ago`;
-  }
-  function until(iso: string): string {
-    const mins = Math.round((new Date(iso).getTime() - Date.now()) / 60_000);
-    return mins <= 0 ? 'due now' : mins < 60 ? `in ${mins} min` : `in ${Math.round(mins / 60)} h`;
-  }
 
   let epoch = 0;
   async function reload() {
@@ -77,11 +68,7 @@
       api.serverVersion()
         .then((v) => {
           if (mine !== epoch) return;
-          version = {
-            installed: v.installed.build_id,
-            latest: v.latest.manifest_id ?? v.latest.build_id ?? null,
-            update_available: v.update_available,
-          };
+          version = { installed: v.installed.build_id, update_available: v.update_available };
         })
         .catch(() => undefined);
     }
@@ -104,38 +91,34 @@
     const tick = setInterval(() => void reload(), 30_000);
     return () => clearInterval(tick);
   });
+
+  // The schedule's live state arrives with the status stream (or the
+  // status fetch at boot), so this tile needs no request of its own.
+  const restart = $derived($serverStatus.restart ?? null);
 </script>
 
-<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+<div class="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(13.5rem,1fr))]">
   {#if can('PLAYERS_VIEW')}
-    <a href="/players" class="card !p-4 hover:border-pal-500/40 transition-colors block">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-[10px] uppercase tracking-wider text-deep-400">Players online</span>
-        <Users size={15} class="text-teal-400" />
-      </div>
+    <StatTile label="Players online" icon={Users} href="/players" tone="text-success-400">
       {#if !restOk}
-        <p class="text-sm text-deep-400">REST API unavailable</p>
+        <p class="text-surface-300 text-sm">REST API unavailable</p>
       {:else}
-        <p class="text-2xl font-bold font-mono text-strong">{players?.count ?? 0}</p>
-        <p class="text-[10px] text-deep-400 truncate" title={players?.names.join(', ')}>
+        <p class="text-surface-50 text-xl font-bold font-mono">{players?.count ?? 0}</p>
+        <p class="text-muted truncate text-xs" title={players?.names.join(', ')}>
           {players?.names.length ? players.names.join(', ') : 'nobody online'}
         </p>
       {/if}
-    </a>
+    </StatTile>
   {/if}
 
   {#if can('BACKUPS_VIEW')}
-    <a href="/backups" class="card !p-4 hover:border-pal-500/40 transition-colors block">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-[10px] uppercase tracking-wider text-deep-400">Backups</span>
-        <HardDrive size={15} class="text-pal-400" />
-      </div>
+    <StatTile label="Backups" icon={HardDrive} href="/backups">
       {#if backup?.at}
-        <p class="text-sm font-semibold text-strong">{ago(backup.at)}</p>
-        <p class="text-[10px] text-deep-400 flex items-center gap-1 mt-0.5">
-          <span class="uppercase tracking-wider">{backup.label}</span>
-          {#if backup.verified === true}<CheckCircle2 size={10} class="text-teal-400" /> verified
-          {:else if backup.verified === false}<XCircle size={10} class="text-red-400" /> failed check
+        <p class="text-surface-50 text-lg font-bold">{ago(backup.at)}</p>
+        <p class="text-muted flex items-center gap-1.5 text-xs">
+          <span class="tracking-wider uppercase">{backup.label}</span>
+          {#if backup.verified === true}<CheckCircle2 size={11} class="text-success-400" /> verified
+          {:else if backup.verified === false}<XCircle size={11} class="text-error-400" /> failed check
           {/if}
           {#if backup.enabled && backup.next}
             <span class="ml-auto">next {until(backup.next)}</span>
@@ -144,36 +127,39 @@
           {/if}
         </p>
       {:else}
-        <p class="text-sm text-deep-400">No backups yet</p>
+        <p class="text-surface-300 text-sm">No backups yet</p>
       {/if}
-    </a>
+    </StatTile>
   {/if}
 
   {#if can('SERVER_VIEW')}
-    <a href="/performance" class="card !p-4 hover:border-pal-500/40 transition-colors block">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-[10px] uppercase tracking-wider text-deep-400">Server build</span>
-        <ArrowUpCircle size={15} class={version?.update_available ? 'text-yellow-300' : 'text-teal-400'} />
-      </div>
-      <p class="text-sm font-mono text-strong truncate">{version?.installed ?? 'not installed'}</p>
-      <p class="text-[10px] text-deep-400 flex items-center gap-1 mt-0.5">
+    <StatTile label="Next restart" icon={CalendarClock} href="/restarts" tone={restart?.next_run ? 'text-primary-400' : 'text-muted'}>
+      <p class="text-surface-50 text-lg font-bold">{restart?.next_run ? until(restart.next_run) : 'Not scheduled'}</p>
+      <p class="text-muted truncate text-xs">
+        {#if restart?.next_run}
+          {#if restart.deferred}waiting for another operation{:else}{new Date(restart.next_run).toLocaleString()} · world is saved first{/if}
+        {:else}
+          Set a schedule on the Restart Schedule page
+        {/if}
+      </p>
+    </StatTile>
+
+    <StatTile label="Server build" icon={HardDrive} href="/performance" tone={version?.update_available ? 'text-warning-300' : 'text-success-400'}>
+      <p class="text-surface-50 truncate font-mono text-lg font-bold">{version?.installed ?? 'not installed'}</p>
+      <p class="text-muted flex items-center gap-1 text-xs">
         {#if version?.update_available}
-          <span class="text-yellow-300">update available</span>
+          <span class="text-warning-300">update available</span>
         {:else}
           up to date
         {/if}
       </p>
-    </a>
+    </StatTile>
   {/if}
 
   {#if can('MODS_VIEW')}
-    <a href="/mods" class="card !p-4 hover:border-pal-500/40 transition-colors block">
-      <div class="flex items-center justify-between mb-2">
-        <span class="text-[10px] uppercase tracking-wider text-deep-400">Mods</span>
-        <Puzzle size={15} class="text-purple-400" />
-      </div>
-      <p class="text-sm text-strong truncate">UE4SS · logic · native</p>
-      <p class="text-[10px] text-deep-400">Manage on the Mods page</p>
-    </a>
+    <StatTile label="Mods" icon={Package} href="/mods" tone="text-secondary-400">
+      <p class="text-surface-50 truncate text-lg font-bold">UE4SS · logic · native</p>
+      <p class="text-muted text-xs">Manage on the Mods page</p>
+    </StatTile>
   {/if}
 </div>

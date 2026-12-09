@@ -56,21 +56,21 @@
   }
 </script>
 
-<div class="bg-deep-800/40 border border-deep-600/30 rounded p-3">
+<div class="bg-surface-800/40 border border-surface-600/30 rounded p-3">
   <div class="flex items-center justify-between mb-3">
-    <span class="text-xs font-semibold text-deep-200 uppercase tracking-wider">{label}</span>
+    <span class="text-xs font-semibold text-surface-200 uppercase tracking-wider">{label}</span>
   </div>
 
   <div class="flex gap-1 mb-3">
     <button
       onclick={() => { activeTab = 'before'; addingTo = 'before'; }}
       class="text-xs px-3 py-1 rounded uppercase tracking-wider font-semibold transition
-             {activeTab === 'before' ? 'bg-pal-600 text-white' : 'text-deep-300 hover:text-deep-100 bg-deep-800/60'}"
+             {activeTab === 'before' ? 'bg-primary-600 text-white' : 'text-surface-300 hover:text-surface-100 bg-surface-800/60'}"
     >Before</button>
     <button
       onclick={() => { activeTab = 'after'; addingTo = 'after'; }}
       class="text-xs px-3 py-1 rounded uppercase tracking-wider font-semibold transition
-             {activeTab === 'after' ? 'bg-pal-600 text-white' : 'text-deep-300 hover:text-deep-100 bg-deep-800/60'}"
+             {activeTab === 'after' ? 'bg-primary-600 text-white' : 'text-surface-300 hover:text-surface-100 bg-surface-800/60'}"
     >After</button>
   </div>
 
@@ -79,9 +79,9 @@
       <div class="flex items-center gap-1">
         <div class="flex flex-col gap-0.5 shrink-0">
           <button onclick={() => moveEntry(i, -1)} disabled={i === 0}
-                  class="text-deep-400 hover:text-deep-200 disabled:opacity-30 text-xs leading-none px-1">&uarr;</button>
+                  class="text-muted hover:text-surface-200 disabled:opacity-30 text-xs leading-none px-1">&uarr;</button>
           <button onclick={() => moveEntry(i, 1)} disabled={i === (activeTab === 'before' ? before : after).length - 1}
-                  class="text-deep-400 hover:text-deep-200 disabled:opacity-30 text-xs leading-none px-1">&darr;</button>
+                  class="text-muted hover:text-surface-200 disabled:opacity-30 text-xs leading-none px-1">&darr;</button>
         </div>
         <div class="flex-1">
           <CommandEntryEditor
@@ -92,11 +92,11 @@
         </div>
       </div>
     {:else}
-      <p class="text-deep-400 text-xs italic">No entries in this phase.</p>
+      <p class="text-muted text-xs italic">No entries in this phase.</p>
     {/each}
   </div>
 
-  <button onclick={addEntry} class="btn-ghost text-xs px-3 py-1 rounded uppercase tracking-wider border border-deep-600/30 text-pal-400 hover:bg-pal-500/10">
+  <button onclick={addEntry} class="btn btn-ghost rounded border border-surface-600/30 text-primary-400 hover:bg-primary-500/10 btn-sm">
     + Add Entry
   </button>
 </div>

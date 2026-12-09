@@ -90,17 +90,24 @@
 
   let showShortcuts = $state(false);
 
+  /** The Ctrl+<digit> page shortcuts; the help overlay lists the same rows. */
+  const NAV_SHORTCUTS = [
+    { key: '1', path: '/', label: 'Dashboard' },
+    { key: '2', path: '/console', label: 'Console' },
+    { key: '3', path: '/properties', label: 'World Settings' },
+    { key: '4', path: '/backups', label: 'Backups' },
+    { key: '5', path: '/players', label: 'Players' },
+    { key: '6', path: '/performance', label: 'Performance' },
+  ];
+
   onMount(async () => {
     const cleanup = initShortcuts();
     if (cleanup) unsubs.push(cleanup);
 
-    registerShortcut({ key: '?', description: 'Show keyboard shortcuts', handler: () => showShortcuts = !showShortcuts });
-    registerShortcut({ key: '1', ctrl: true, description: 'Dashboard', handler: () => goto('/') });
-    registerShortcut({ key: '2', ctrl: true, description: 'Console', handler: () => goto('/console') });
-    registerShortcut({ key: '3', ctrl: true, description: 'Properties', handler: () => goto('/properties') });
-    registerShortcut({ key: '4', ctrl: true, description: 'Backups', handler: () => goto('/backups') });
-    registerShortcut({ key: '5', ctrl: true, description: 'Players', handler: () => goto('/players') });
-    registerShortcut({ key: '6', ctrl: true, description: 'Performance', handler: () => goto('/performance') });
+    registerShortcut({ key: '?', description: 'Toggle this overlay', handler: () => showShortcuts = !showShortcuts });
+    for (const s of NAV_SHORTCUTS) {
+      registerShortcut({ key: s.key, ctrl: true, description: s.label, handler: () => goto(s.path) });
+    }
 
     const finish = () => { checkingAuth = false; mounted = true; };
 
@@ -239,44 +246,43 @@
 </script>
 
 {#if checkingAuth}
-  <div class="min-h-screen bg-deep-950 flex items-center justify-center">
-    <div class="w-5 h-5 bg-pal-500 animate-pulse shadow-glow-accent"></div>
+  <div class="grid min-h-dvh place-items-center">
+    <div class="shadow-glow-paldium h-5 w-5 animate-pulse rounded-full bg-primary-500"></div>
   </div>
 {:else if isLoginPage}
   {@render children()}
   <ToastContainer />
 {:else if $currentUser}
-  <div class="flex h-dvh overflow-hidden bg-deep-950">
+  <div class="flex h-dvh overflow-hidden">
     <!-- Desktop: the collapsible rail. -->
-    <div class="hidden md:flex h-full shrink-0">
+    <div class="hidden h-full shrink-0 md:flex">
       <Sidebar bind:sidebarOpen onlogout={logout} />
     </div>
     <!-- Phones and small tablets: an off-canvas drawer. -->
     {#if mobileNavOpen}
-      <div class="md:hidden fixed inset-0 z-40 modal-backdrop" aria-hidden="true"
+      <div class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm md:hidden" aria-hidden="true"
            onclick={() => (mobileNavOpen = false)}></div>
-      <div class="md:hidden fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] shadow-block-lg"
+      <div class="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] shadow-block-lg md:hidden"
            role="dialog" aria-modal="true" aria-label="Navigation" tabindex="-1"
            onkeydown={(e) => { if (e.key === 'Escape') mobileNavOpen = false; }}>
         <Sidebar sidebarOpen={true} mobile onclose={() => (mobileNavOpen = false)} onlogout={logout} />
       </div>
     {/if}
-    <div class="flex-1 flex flex-col min-w-0">
-      <header class="md:hidden flex items-center gap-3 px-3 py-2 border-b border-deep-700/60 bg-deep-900 shrink-0">
-        <button onclick={() => (mobileNavOpen = true)} aria-label="Open navigation"
-                class="p-2 -ml-1 text-deep-300 hover:text-strong hover:bg-deep-700/60 rounded-md">
+    <div class="flex min-w-0 flex-1 flex-col">
+      <header class="border-surface-700/40 bg-surface-900/60 safe-top flex shrink-0 items-center gap-2 border-b px-2 py-1.5 md:hidden">
+        <button type="button" onclick={() => (mobileNavOpen = true)} aria-label="Open navigation" class="btn p-2">
           <Menu size={20} />
         </button>
-        <span class="pal-heading font-bold text-strong text-sm uppercase tracking-widest">OmniPal</span>
+        <span class="heading-gradient text-sm font-extrabold">OmniPal</span>
         {#if $activeInstance}
-          <span class="ml-auto flex items-center gap-2 min-w-0 text-[11px] uppercase tracking-wider text-deep-300">
-            <span class="status-dot {$activeInstance.status} shrink-0"></span>
+          <span class="text-muted ml-auto flex min-w-0 items-center gap-2 text-xs">
+            <span class="status-dot {$activeInstance.status}"></span>
             <span class="truncate">{$activeInstance.name}</span>
           </span>
         {/if}
       </header>
       <main class="flex-1 overflow-auto p-3 sm:p-4 md:p-6">
-        <div class="max-w-7xl mx-auto animate-fade-in">
+        <div class="mx-auto max-w-7xl animate-fade-in">
           {@render children()}
         </div>
       </main>
@@ -285,27 +291,24 @@
   <ToastContainer />
 
   {#if showShortcuts}
-    <div class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1"
-         onclick={() => showShortcuts = false}
+    <div class="modal-overlay" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1"
+         onclick={(e) => { if (e.target === e.currentTarget) showShortcuts = false; }}
          onkeydown={(e) => { if (e.key === 'Escape') showShortcuts = false; }}>
-      <div class="bg-deep-900 border-2 border-deep-600/50 p-6 w-full max-w-md shadow-block-lg" role="none"
-           onmousedown={(e) => e.stopPropagation()}>
-        <h2 class="pal-heading text-sm font-bold uppercase tracking-widest mb-4">Keyboard Shortcuts</h2>
-        <div class="space-y-2 text-xs">
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">?</kbd> — Help</span><span class="text-deep-400">Toggle this overlay</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+1</kbd> — Dashboard</span><span class="text-deep-400">Go to Dashboard</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+2</kbd> — Console</span><span class="text-deep-400">Go to Console</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+3</kbd> — Properties</span><span class="text-deep-400">Go to Properties</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+4</kbd> — Backups</span><span class="text-deep-400">Go to Backups</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+5</kbd> — Players</span><span class="text-deep-400">Go to Players</span></div>
-          <div class="flex justify-between"><span class="text-deep-300"><kbd class="text-pal-400">Ctrl+6</kbd> — Performance</span><span class="text-deep-400">Go to Performance</span></div>
+      <div class="card modal-panel max-w-md" role="none">
+        <h2 class="card-header">Keyboard shortcuts</h2>
+        <div class="space-y-2">
+          <div class="flex items-center justify-between gap-4 text-sm">
+            <span class="flex items-center gap-2"><kbd>?</kbd><span class="text-surface-50">Help</span></span>
+            <span class="text-muted text-xs">Toggle this overlay</span>
+          </div>
+          {#each NAV_SHORTCUTS as s (s.key)}
+            <div class="flex items-center justify-between gap-4 text-sm">
+              <span class="flex items-center gap-2"><kbd>Ctrl</kbd><kbd>{s.key}</kbd><span class="text-surface-50">{s.label}</span></span>
+            </div>
+          {/each}
         </div>
-        <p class="text-[10px] text-deep-400 mt-4 text-center uppercase tracking-wider">Press ? or click anywhere to close</p>
+        <p class="text-muted mt-4 text-center text-xs">Press ? or click anywhere to close</p>
       </div>
     </div>
   {/if}
 {/if}
-
-<style>
-  :global(body) { margin: 0; padding: 0; }
-</style>

@@ -5,6 +5,8 @@
   import { Users as UsersIcon, Shield } from '@lucide/svelte';
   import UsersPanel from '$lib/components/users/UsersPanel.svelte';
   import RolesPanel from '$lib/components/users/RolesPanel.svelte';
+  import PageHeader from '$components/ui/PageHeader.svelte';
+  import Tabs from '$components/ui/Tabs.svelte';
 
   let tab = $state<'users' | 'roles'>(initial());
 
@@ -20,27 +22,19 @@
     }
   }
 
-  function tabClass(target: 'users' | 'roles'): string {
-    return 'flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase tracking-wider font-semibold transition-all border-b-2 ' +
-      (tab === target
-        ? 'border-pal-400 text-pal-300 bg-pal-500/10'
-        : 'border-transparent text-deep-400 hover:text-deep-200');
-  }
 </script>
 
-<div class="space-y-4">
-  <div>
-    <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Users &amp; Roles</h1>
-    <div class="accent-divider mt-2 w-28"></div>
-    <div class="flex gap-1 mt-3" role="tablist" aria-label="Users and roles">
-      <button onclick={() => pick('users')} class={tabClass('users')} role="tab" aria-selected={tab === 'users'}>
-        <UsersIcon size={13} /> Users
-      </button>
-      <button onclick={() => pick('roles')} class={tabClass('roles')} role="tab" aria-selected={tab === 'roles'}>
-        <Shield size={13} /> Roles
-      </button>
-    </div>
-  </div>
+<div class="page">
+  <PageHeader title="Users & Roles" subtitle="Accounts on this panel and what each role may do" />
+
+  <Tabs
+    tabs={[
+      { id: 'users', label: 'Users', icon: UsersIcon },
+      { id: 'roles', label: 'Roles', icon: Shield },
+    ]}
+    bind:value={tab}
+    label="Users and roles"
+  />
 
   {#if tab === 'users'}
     <UsersPanel />

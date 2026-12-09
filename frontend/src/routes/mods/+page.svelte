@@ -11,6 +11,11 @@
   import type { Ue4ssMod, LogicMod, NativeMod } from '$types/index';
   import { formatBytes } from '$lib/utils';
   import { Puzzle, Upload, RefreshCw, Trash2, Play, Pause, Info } from '@lucide/svelte';
+  import PageHeader from '$components/ui/PageHeader.svelte';
+  import Tabs from '$components/ui/Tabs.svelte';
+  import Callout from '$components/ui/Callout.svelte';
+  import type { TabItem } from '$components/ui/types';
+  import { Package, Cog } from '@lucide/svelte';
 
   type Tab = 'script' | 'logic' | 'native';
   let tab = $state<Tab>('script');
@@ -114,62 +119,50 @@
     }
     return { stale: false, text: `runtime v${ue4ss.runtime_version}` };
   });
-  const tabs = $derived([
-    { id: 'script' as const, label: 'UE4SS', count: ue4ss?.mods.length ?? 0 },
-    { id: 'logic' as const, label: 'Logic (.pak)', count: logic.length },
-    { id: 'native' as const, label: 'Native DLL', count: native.length },
-  ] as const);
+  const tabs = $derived<TabItem<Tab>[]>([
+    { id: 'script', label: 'UE4SS', icon: Package, count: ue4ss?.mods.length ?? 0 },
+    { id: 'logic', label: 'Logic (.pak)', icon: Puzzle, count: logic.length },
+    { id: 'native', label: 'Native DLL', icon: Cog, count: native.length },
+  ]);
 </script>
 
-<div class="space-y-4">
-  <div class="flex flex-wrap items-end justify-between gap-3">
-    <div>
-      <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Mods</h1>
-      <div class="accent-divider mt-2 w-32"></div>
-      <p class="text-[11px] text-deep-400 mt-1">
-        {ue4ss?.installed ? `UE4SS v${ue4ss.version}` : 'UE4SS not installed (installs on next start when enabled)'} · restart to apply changes
-      </p>
+<div class="page">
+  <PageHeader title="Mods" subtitle={`${ue4ss?.installed ? `UE4SS v${ue4ss.version}` : 'UE4SS not installed (installs on next start when enabled)'} · restart to apply changes`}>
+    {#snippet meta()}
       {#if runtimeNote}
-        <p class="text-[11px] mt-1 flex items-center gap-1.5 {runtimeNote.stale ? 'text-yellow-400' : 'text-teal-400'}">
+        <p class="mt-1 flex items-center gap-1.5 text-xs {runtimeNote.stale ? 'text-warning-300' : 'text-success-300'}">
           <Info size={12} class="shrink-0" /> {runtimeNote.text}
         </p>
       {/if}
-    </div>
-    <div class="flex gap-2">
-      <button onclick={() => load(epoch)} class="btn-ghost p-2" title="Refresh"><RefreshCw size={14} /></button>
+    {/snippet}
+    {#snippet actions()}
+      <button type="button" onclick={() => load(epoch)} class="btn btn-ghost btn-icon" title="Refresh"><RefreshCw size={14} /></button>
       {#if canManage}
-        <button onclick={() => fileInput?.click()} disabled={uploading} class="btn-primary text-xs px-3 py-1.5 flex items-center gap-1.5 disabled:opacity-40">
+        <button type="button" onclick={() => fileInput?.click()} disabled={uploading} class="btn btn-primary btn-sm gap-2">
           <Upload size={13} /> {uploading ? `Uploading ${Math.round(uploadProgress * 100)}%` : 'Upload archive'}
         </button>
         <input type="file" class="hidden" accept=".zip,.pak,.dll" bind:this={fileInput} onchange={onPick} />
       {/if}
-    </div>
-  </div>
+    {/snippet}
+  </PageHeader>
 
   {#if !canManage}
-    <div class="card text-xs text-deep-400 flex items-center gap-2"><Info size={14} /> Read-only: you need MODS_MANAGE to change mods.</div>
+    <Callout tone="info">Read-only: you need <code>MODS_MANAGE</code> to change mods.</Callout>
   {/if}
 
-  <div class="flex flex-wrap gap-1 border-b border-deep-600/30 pb-px" role="tablist">
-    {#each tabs as t (t.id)}
-      <button role="tab" aria-selected={tab === t.id} onclick={() => (tab = t.id)}
-              class="text-xs px-4 py-2 uppercase tracking-wider font-semibold transition rounded-t flex items-center gap-1.5
-                     {tab === t.id ? 'bg-deep-800/60 text-strong border-b-2 border-pal-500' : 'text-deep-400 hover:text-deep-200'}">
-        {t.label} ({t.count})
-      </button>
-    {/each}
-  </div>
+  <Tabs tabs={tabs} bind:value={tab} label="Mod kinds" />
+
 
   {#if loading}
-    <div class="card h-40 flex items-center justify-center text-deep-400 text-xs"><Puzzle size={16} class="mr-2" /> Loading…</div>
+    <div class="card h-40 flex items-center justify-center text-muted text-xs"><Puzzle size={16} class="mr-2" /> Loading…</div>
   {:else if tab === 'script'}
     <div class="card">
       {#each ue4ss?.mods ?? [] as m (m.name)}
-        <div class="flex items-center gap-3 p-2 border-b border-deep-700/20 last:border-0 text-xs">
-          <span class="w-7 h-7 shrink-0 flex items-center justify-center rounded-sm {m.orphan ? 'bg-yellow-500/20 text-yellow-300' : m.enabled ? 'bg-teal-500/20 text-teal-300' : 'bg-deep-700/50 text-deep-400'}"><Puzzle size={13} /></span>
+        <div class="flex items-center gap-3 p-2 border-b border-surface-700/20 last:border-0 text-xs">
+          <span class="w-7 h-7 shrink-0 flex items-center justify-center rounded-sm {m.orphan ? 'bg-warning-500/20 text-warning-300' : m.enabled ? 'bg-success-500/20 text-success-300' : 'bg-surface-700/50 text-muted'}"><Puzzle size={13} /></span>
           <span class="min-w-0 flex-1">
-            <span class="block font-medium text-strong truncate">{m.name}</span>
-            <span class="text-[10px] {m.orphan ? 'text-yellow-300' : 'text-deep-400'}">
+            <span class="block font-medium text-surface-50 truncate">{m.name}</span>
+            <span class="text-[10px] {m.orphan ? 'text-warning-300' : 'text-muted'}">
               {#if m.orphan}
                 in mods.txt but no folder — remove it from mods.txt to clear this row
               {:else}
@@ -178,15 +171,15 @@
             </span>
           </span>
           {#if canManage}
-            <button onclick={() => toggle(m)} class="btn-ghost p-1.5 {m.enabled ? 'text-yellow-300' : 'text-teal-300'}"
+            <button onclick={() => toggle(m)} class="btn btn-ghost btn-icon {m.enabled ? 'text-warning-300' : 'text-success-300'}"
                     title={m.enabled ? 'Disable (mods.txt : 0)' : 'Enable (mods.txt : 1)'}>
               {#if m.enabled}<Pause size={13} />{:else}<Play size={13} />{/if}
             </button>
-            <button onclick={() => remove('script', m.name)} class="btn-ghost p-1.5 text-red-300" title="Delete mod folder"><Trash2 size={13} /></button>
+            <button onclick={() => remove('script', m.name)} class="btn btn-ghost btn-icon text-error-300" title="Delete mod folder"><Trash2 size={13} /></button>
           {/if}
         </div>
       {:else}
-        <p class="text-deep-400 text-center py-6 text-xs">
+        <p class="text-muted text-center py-6 text-xs">
           No UE4SS mods. Upload a mod zip (a folder with <code>scripts/main.lua</code> or a flat <code>scripts/</code> layout) — it lands in <code>Mods/</code>.
         </p>
       {/each}
@@ -194,15 +187,15 @@
   {:else if tab === 'logic'}
     <div class="card">
       {#each logic as m (m.name)}
-        <div class="flex items-center gap-3 p-2 border-b border-deep-700/20 last:border-0 text-xs">
-          <span class="min-w-0 flex-1 font-medium text-strong truncate">{m.name}</span>
-          <span class="text-[10px] text-deep-400">{formatBytes(m.size_bytes)}</span>
+        <div class="flex items-center gap-3 p-2 border-b border-surface-700/20 last:border-0 text-xs">
+          <span class="min-w-0 flex-1 font-medium text-surface-50 truncate">{m.name}</span>
+          <span class="text-[10px] text-muted">{formatBytes(m.size_bytes)}</span>
           {#if canManage}
-            <button onclick={() => remove('logic', m.name)} class="btn-ghost p-1.5 text-red-300"><Trash2 size={13} /></button>
+            <button onclick={() => remove('logic', m.name)} class="btn btn-ghost btn-icon text-error-300"><Trash2 size={13} /></button>
           {/if}
         </div>
       {:else}
-        <p class="text-deep-400 text-center py-6 text-xs">
+        <p class="text-muted text-center py-6 text-xs">
           No logic mods. UE4SS Blueprint mods (.pak) go to <code>Pal/Content/Paks/LogicMods</code>.
         </p>
       {/each}
@@ -210,17 +203,17 @@
   {:else}
     <div class="card">
       {#if native.length === 0}
-        <p class="text-deep-400 text-center py-6 text-xs">
+        <p class="text-muted text-center py-6 text-xs">
           No native mods. Proxy-DLL mods (e.g. PalDefender) live directly in <code>Pal/Binaries/Win64/</code>, like on a bare-metal server;
           the server loads the known proxy names (d3d9, d3d11, dinput8, dxgi, winhttp, version, winmm, xinput1_3) on start.
         </p>
       {:else}
         {#each native as m (m.name)}
-          <div class="flex items-center gap-3 p-2 border-b border-deep-700/20 last:border-0 text-xs">
-            <span class="min-w-0 flex-1 font-medium text-strong truncate">{m.name}{m.is_dir ? '/' : ''}</span>
-            <span class="text-[10px] text-deep-400">{m.is_dir ? 'folder' : formatBytes(m.size_bytes)}</span>
+          <div class="flex items-center gap-3 p-2 border-b border-surface-700/20 last:border-0 text-xs">
+            <span class="min-w-0 flex-1 font-medium text-surface-50 truncate">{m.name}{m.is_dir ? '/' : ''}</span>
+            <span class="text-[10px] text-muted">{m.is_dir ? 'folder' : formatBytes(m.size_bytes)}</span>
             {#if canManage}
-              <button onclick={() => remove('native', m.name)} class="btn-ghost p-1.5 text-red-300"><Trash2 size={13} /></button>
+              <button onclick={() => remove('native', m.name)} class="btn btn-ghost btn-icon text-error-300"><Trash2 size={13} /></button>
             {/if}
           </div>
         {/each}
@@ -229,6 +222,6 @@
   {/if}
 
   {#if running}
-    <p class="text-[11px] text-yellow-300 flex items-center gap-1.5"><Info size={12} /> The server is running — restart to load mod changes.</p>
+    <p class="text-[11px] text-warning-300 flex items-center gap-1.5"><Info size={12} /> The server is running — restart to load mod changes.</p>
   {/if}
 </div>

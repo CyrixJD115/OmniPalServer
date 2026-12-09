@@ -3,7 +3,7 @@
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { formatBytes } from '$lib/utils';
-  import { activeInstanceId, activePermissions } from '$stores/instances';
+  import { activeInstance, activeInstanceId, activePermissions } from '$stores/instances';
   import { backupEvents, backupRunning, backupSettings, connectBackupWs, disconnectBackupWs } from '$stores/backup';
   import CommandEditor from '$lib/components/backups/CommandEditor.svelte';
   import BackupTable from '$lib/components/backups/BackupTable.svelte';
@@ -15,6 +15,12 @@
   import RestoreModal from '$lib/components/backups/RestoreModal.svelte';
   import type { Backup, BackupKind, CommandEntry, NativeBackup, NativeBackups, RestoreTarget } from '$types/index';
   import { Archive, CalendarClock, Database, Info, ListChecks, Plus, RefreshCw, ScrollText, TerminalSquare, Trash2, TriangleAlert } from '@lucide/svelte';
+  import PageHeader from '$components/ui/PageHeader.svelte';
+  import Tabs from '$components/ui/Tabs.svelte';
+  import StatTile from '$components/ui/StatTile.svelte';
+  import Callout from '$components/ui/Callout.svelte';
+  import type { TabItem } from '$components/ui/types';
+  import { ago } from '$lib/utils';
 
   type Tab = 'backups' | 'create' | 'schedule' | 'hooks' | 'activity';
   /** The two sources of the Backups tab: the game's own, and panel archives. */
@@ -169,57 +175,43 @@
 
   const filteredEvents = $derived($backupEvents.filter((e) => !logFilter || e.type === logFilter));
 
-  const tabs = [
-    { id: 'backups' as const, label: 'Backups', icon: Archive },
-    { id: 'create' as const, label: 'Back up now', icon: Plus },
-    { id: 'schedule' as const, label: 'Schedule', icon: CalendarClock },
-    { id: 'hooks' as const, label: 'Hooks', icon: TerminalSquare },
-    { id: 'activity' as const, label: 'Activity', icon: ScrollText },
+  const tabs: TabItem<Tab>[] = [
+    { id: 'backups', label: 'Backups', icon: Archive },
+    { id: 'create', label: 'Back up now', icon: Plus },
+    { id: 'schedule', label: 'Schedule', icon: CalendarClock },
+    { id: 'hooks', label: 'Hooks', icon: TerminalSquare },
+    { id: 'activity', label: 'Activity', icon: ScrollText },
   ];
 </script>
 
-<div class="space-y-4">
-  <div class="flex flex-wrap items-end justify-between gap-3">
-    <div>
-      <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Backups</h1>
-      <div class="accent-divider mt-2 w-32"></div>
-    </div>
-    {#if $backupRunning}
-      <span class="flex items-center gap-1.5 text-pal-300 text-xs uppercase tracking-wider"><span class="w-2 h-2 rounded-full bg-pal-500 animate-pulse"></span> Backup running</span>
-    {/if}
+<div class="page">
+  <PageHeader title="Backups" subtitle={$activeInstance?.name}>
+    {#snippet actions()}
+      {#if $backupRunning}
+        <span class="chip chip-primary"><span class="bg-primary-400 h-1.5 w-1.5 animate-pulse rounded-full"></span> Backup running</span>
+      {/if}
+    {/snippet}
+  </PageHeader>
+
+  <div class="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(13.5rem,1fr))]">
+    <StatTile label="Palworld backups" value={native?.total ?? 0} hint="Kept by the game itself" />
+    <StatTile label="Archives" value={backups.length} hint={unverified ? `${unverified} failed verification` : 'Made by the panel'} />
+    <StatTile label="Storage used" value={formatBytes(totalBytes)} />
+    <StatTile label="Newest" mono={false} value={newest ? ago(newest.at) : 'none'}
+              hint={newest ? `${newest.label === 'Palworld' ? 'Palworld snapshot' : 'panel archive'} · ${new Date(newest.at).toLocaleString()}` : ''} />
   </div>
 
-  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-    <div class="card !p-3"><p class="text-[10px] uppercase tracking-wider text-deep-400">Palworld backups</p><p class="mt-1 text-xl font-bold font-mono text-strong">{native?.total ?? 0}</p></div>
-    <div class="card !p-3"><p class="text-[10px] uppercase tracking-wider text-deep-400">Archives</p><p class="mt-1 text-xl font-bold font-mono text-strong">{backups.length}</p></div>
-    <div class="card !p-3"><p class="text-[10px] uppercase tracking-wider text-deep-400">Storage used</p><p class="mt-1 text-xl font-bold font-mono text-strong">{formatBytes(totalBytes)}</p></div>
-    <div class="card !p-3"><p class="text-[10px] uppercase tracking-wider text-deep-400">Newest</p>
-      <p class="mt-1 text-sm font-semibold text-strong truncate" title={newest ? new Date(newest.at).toLocaleString() : ''}>{newest ? `${newest.label === 'Palworld' ? 'Palworld' : 'archive'}, ${new Date(newest.at).toLocaleString()}` : 'none'}</p></div>
-  </div>
-
-  <div class="flex flex-wrap gap-1 border-b border-deep-600/30 pb-px" role="tablist">
-    {#each tabs as t (t.id)}
-      <button role="tab" aria-selected={tab === t.id} onclick={() => (tab = t.id)}
-              class="text-xs px-4 py-2 uppercase tracking-wider font-semibold transition rounded-t flex items-center gap-1.5
-                     {tab === t.id ? 'bg-deep-800/60 text-strong border-b-2 border-pal-500' : 'text-deep-400 hover:text-deep-200'}">
-        <t.icon size={12} /> {t.label}
-      </button>
-    {/each}
-  </div>
+  <Tabs tabs={tabs} bind:value={tab} label="Backup views" />
 
   {#if tab === 'backups'}
     <div class="card">
       <div class="flex flex-wrap items-center gap-2 mb-3">
-        <div class="flex border border-deep-600/40" role="tablist" aria-label="Backup source">
-          <button role="tab" aria-selected={source === 'native'} onclick={() => (source = 'native')}
-                  class="text-xs px-3 py-1.5 uppercase tracking-wider font-semibold flex items-center gap-1.5 transition-colors
-                         {source === 'native' ? 'bg-pal-500/15 text-strong' : 'text-deep-400 hover:text-deep-200'}">
-            <Database size={12} /> Palworld <span class="font-mono text-deep-400">{native?.total ?? 0}</span>
+        <div class="pill-group" role="tablist" aria-label="Backup source">
+          <button type="button" role="tab" aria-selected={source === 'native'} onclick={() => (source = 'native')}>
+            <Database size={12} /> Palworld <span class="font-mono opacity-70">{native?.total ?? 0}</span>
           </button>
-          <button role="tab" aria-selected={source === 'archives'} onclick={() => (source = 'archives')}
-                  class="text-xs px-3 py-1.5 uppercase tracking-wider font-semibold flex items-center gap-1.5 transition-colors border-l border-deep-600/40
-                         {source === 'archives' ? 'bg-pal-500/15 text-strong' : 'text-deep-400 hover:text-deep-200'}">
-            <Archive size={12} /> Archives <span class="font-mono text-deep-400">{backups.length}</span>
+          <button type="button" role="tab" aria-selected={source === 'archives'} onclick={() => (source = 'archives')}>
+            <Archive size={12} /> Archives <span class="font-mono opacity-70">{backups.length}</span>
           </button>
         </div>
         {#if source === 'archives'}
@@ -227,30 +219,27 @@
             <option value="all">All kinds</option><option value="manual">Manual</option><option value="auto">Scheduled</option><option value="safety">Safety copies</option>
           </select>
         {/if}
-        <button onclick={reloadAll} class="btn-ghost p-2" title="Refresh"><RefreshCw size={13} /></button>
+        <button onclick={reloadAll} class="btn btn-ghost btn-icon" title="Refresh"><RefreshCw size={13} /></button>
         <span class="flex-1"></span>
-        <button onclick={() => (trashOpen = true)} class="btn-ghost text-xs px-3 py-1.5 border border-deep-600/30 flex items-center gap-1"><Trash2 size={12} /> Trash</button>
-        {#if can.create}<button onclick={() => (tab = 'create')} class="btn-primary text-xs px-3 py-1.5 flex items-center gap-1"><Plus size={12} /> Back up now</button>{/if}
+        <button onclick={() => (trashOpen = true)} class="btn btn-ghost border border-surface-600/30 flex items-center gap-1 btn-sm"><Trash2 size={12} /> Trash</button>
+        {#if can.create}<button onclick={() => (tab = 'create')} class="btn btn-primary flex items-center gap-1 btn-sm"><Plus size={12} /> Back up now</button>{/if}
       </div>
 
       {#if source === 'native'}
         {#if native && !native.enabled}
-          <div class="flex items-start gap-2 p-3 mb-3 border border-amber-600/50 bg-amber-900/20 text-amber-200 text-xs">
-            <TriangleAlert size={14} class="shrink-0 mt-0.5" />
-            <span>Palworld's own backups are switched off for this server (<code class="font-mono">bIsUseBackupSaveData</code>). Turn them on in <a href="/properties" class="underline text-strong">World Settings</a>; the game then keeps a rolling ~7 days of snapshots by itself.</span>
-          </div>
+          <Callout tone="warning">
+            Palworld's own backups are switched off for this server (<code>bIsUseBackupSaveData</code>). Turn them on in
+            <a href="/properties">World Settings</a>; the game then keeps a rolling ~7 days of snapshots by itself.
+          </Callout>
         {:else if native}
-          <div class="flex items-start gap-2 p-3 mb-3 border border-deep-600/40 bg-deep-900/40 text-deep-300 text-xs leading-relaxed">
-            <Info size={14} class="shrink-0 mt-0.5 text-pal-300" />
-            <span>
-              The game keeps these itself and prunes the old ones: 5 per 30 seconds, 6 per 10 minutes, 12 per hour and 7 per day, so the oldest is about a week old.
-              {#if activeWorld}World <code class="font-mono text-deep-200">{activeWorld.name}</code>.{/if}
-              Restore puts one back over the world; Export saves a compressed copy under <strong>Archives</strong> for keeping or downloading.
-            </span>
-          </div>
+          <Callout tone="info">
+            The game keeps these itself and prunes the old ones: 5 per 30 seconds, 6 per 10 minutes, 12 per hour and 7 per day, so the oldest is about a week old.
+            {#if activeWorld}World <code>{activeWorld.name}</code>.{/if}
+            Restore puts one back over the world; Export saves a compressed copy under <b>Archives</b> for keeping or downloading.
+          </Callout>
         {/if}
         {#if loading && !native}
-          <div class="space-y-2">{#each [0, 1, 2] as j (j)}<div class="h-10 bg-deep-800/40 rounded animate-pulse"></div>{/each}</div>
+          <div class="space-y-2">{#each [0, 1, 2] as j (j)}<div class="h-10 bg-surface-800/40 rounded animate-pulse"></div>{/each}</div>
         {:else}
           <NativeBackupTable backups={nativeList} enabled={native?.enabled ?? true} {restoring}
             canRestore={can.restore} canExport={can.create}
@@ -259,7 +248,7 @@
         {/if}
       {:else}
         {#if loading && backups.length === 0}
-          <div class="space-y-2">{#each [0, 1, 2] as j (j)}<div class="h-10 bg-deep-800/40 rounded animate-pulse"></div>{/each}</div>
+          <div class="space-y-2">{#each [0, 1, 2] as j (j)}<div class="h-10 bg-surface-800/40 rounded animate-pulse"></div>{/each}</div>
         {:else}
           <BackupTable backups={shown} canRestore={can.restore} canDelete={can.del} {verifying}
             ondownload={download} onrestore={(b) => (restoreTarget = { kind: 'archive', backup: b })} ondelete={del} onverify={verify} />
@@ -274,12 +263,12 @@
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
       <div class="card lg:col-span-2">
         <div class="flex items-center justify-between mb-3">
-          <h2 class="card-header !mb-0">Before / after hooks</h2>
-          {#if can.settings}<button onclick={saveHooks} class="btn-primary text-xs py-1.5 px-4">Save hooks</button>{/if}
+          <h2 class="card-header mb-0!">Before / after hooks</h2>
+          {#if can.settings}<button onclick={saveHooks} class="btn btn-primary btn-sm">Save hooks</button>{/if}
         </div>
         <CommandEditor label="" before={cmdBefore} after={cmdAfter} onchange={(b, a) => { cmdBefore = b; cmdAfter = a; }} />
       </div>
-      <div class="card text-xs space-y-2 text-deep-300 leading-relaxed">
+      <div class="card text-xs space-y-2 text-surface-300 leading-relaxed">
         <h2 class="card-header flex items-center gap-2"><ListChecks size={14} /> Optional</h2>
         <p>Hooks run around “Back up now” and scheduled exports. When the server is running, the panel asks the game to save first (REST), then archives the save tree, even if a backup fails otherwise.</p>
         <p>Use hooks for extras: announce the backup in-game (<code>announce</code> → <code>Backing up…</code>), wait, or run a script inside the panel container (<code>command</code>, if enabled on this host).</p>
@@ -293,18 +282,18 @@
           <option value="output">Output</option><option value="done">Done</option><option value="error">Errors</option>
         </select>
         <span class="flex-1"></span>
-        <button onclick={() => backupEvents.set([])} class="btn-ghost text-xs px-2 py-1 border border-deep-600/30">Clear</button>
+        <button onclick={() => backupEvents.set([])} class="btn btn-ghost border border-surface-600/30 btn-sm">Clear</button>
       </div>
       <div class="h-96 overflow-y-auto terminal-surface p-3 font-mono text-xs space-y-0.5">
         {#each filteredEvents as ev, i (i)}
           {@const e = ev as Record<string, any>}
           <div class="flex gap-2">
-            <span class="shrink-0 w-10 text-right {e.type === 'error' ? 'text-red-400' : e.type === 'done' ? 'text-teal-300' : e.type === 'progress' ? 'text-pal-300' : 'text-deep-400'}">{String(e.type).toUpperCase().slice(0, 4)}</span>
-            {#if e.percent !== undefined}<span class="text-deep-400 shrink-0 w-10">{e.percent}%</span>{/if}
-            <span class="text-deep-200 break-all">{e.line ?? e.message ?? e.phase ?? ''}</span>
+            <span class="shrink-0 w-10 text-right {e.type === 'error' ? 'text-error-400' : e.type === 'done' ? 'text-success-300' : e.type === 'progress' ? 'text-primary-300' : 'text-muted'}">{String(e.type).toUpperCase().slice(0, 4)}</span>
+            {#if e.percent !== undefined}<span class="text-muted shrink-0 w-10">{e.percent}%</span>{/if}
+            <span class="text-surface-200 break-all">{e.line ?? e.message ?? e.phase ?? ''}</span>
           </div>
         {:else}
-          <p class="text-deep-400 text-center py-8">No events yet. Run a backup to see its steps here.</p>
+          <p class="text-muted text-center py-8">No events yet. Run a backup to see its steps here.</p>
         {/each}
       </div>
     </div>

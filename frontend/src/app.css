@@ -1,733 +1,1807 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
 
-/* ============================================================================
-   OmniPal design tokens — Palworld style: dark navy surfaces, yellow accent
-   ----------------------------------------------------------------------------
-   All values live on <html> as RGB channel triplets so Tailwind's opacity
-   modifiers keep working. Selectors, in override order (later wins at equal
-   specificity):
+@import '@skeletonlabs/skeleton';
+@import '@skeletonlabs/skeleton/optional/presets';
 
-     :root                                      dark · slate surfaces · cyan
-     :root[data-theme='X']                      accent ramp (dark values)
-     :root[data-mode='light']                   light · slate surfaces · status
-     :root[data-theme='X'][data-mode='light']   accent ramp (light values)
-  
+/*
+ * Palettes are color only. All layout, typography, spacing, glows and
+ * animations are shared and defined in this file, so switching palettes only
+ * swaps colors. To add one, drop a `[data-theme='name']` palette file in
+ * src/themes/, import it here, and register it in src/lib/theme.ts.
+ *
+ * These files are copied verbatim from PalStudio
+ * (frontend/src/themes/*.css) — re-sync by copying again. `dark.css` is the
+ * :root default as well, which is what the custom-accent theme builds on.
+ */
+@import './themes/dark.css';
+@import './themes/light.css';
+@import './themes/frontier.css';
+@import './themes/ancient.css';
+@import './themes/grizzbolt.css';
+@import './themes/lamball.css';
+@import './themes/sakurajima.css';
+@import './themes/wildlands.css';
 
-   Adding a theme = one accent block (dark + light). No component changes.
-   ========================================================================= */
+@custom-variant dark (&:where(.dark, .dark *));
 
-:root {
-  color-scheme: dark;
+/* ═══════════════════════════════════════════════════════════════════════════
+   BEGIN PalStudio design layer — a verbatim subset of
+   PalStudio/frontend/src/app.css. Left out (not used by this panel):
+   the awakened-pal ring, the breeding-list grid, the JSON-editor variables,
+   the driver.js tour theme, the public site nav and the title bar.
+   Three edits, each marked where it is made: the ambient grid and color
+   washes are baked into the body background instead of two fixed
+   pseudo-elements the shell has to sit above; the shared `.input` / `.chip`
+   rules are scoped with :where() so utilities can size them; and `.input`
+   no longer forces `width: 100%` over width utilities.
+   ═══════════════════════════════════════════════════════════════════════ */
 
-  /* -- surfaces · navy dark (Palworld night UI) ------------------------- */
-  --deep-50: 231 236 246;
-  --deep-100: 205 214 232;
-  --deep-200: 160 175 205;
-  --deep-300: 112 132 172;
-  --deep-400: 84 108 156;
-  --deep-500: 55 79 128;
-  --deep-600: 33 52 94;
-  --deep-700: 22 36 68;
-  --deep-800: 15 26 50;
-  --deep-900: 10 18 36;
-  --deep-950: 6 12 24;
+@theme {
+	--spacing-18: 72px;
 
-  /* -- emphasis text / scrim -------------------------------------------- */
-  --color-strong: 245 248 252;
-  --color-overlay: 3 8 16;
-  --grid-line: 45 74 106;
-  --grid-alpha: 0.16;
-  --glow-alpha: 0.05;
-
-  /* -- terminal (the console viewport stays dark in every theme/mode, like
-     the in-game chat log; these tokens are intentionally never overridden) */
-  --term-bg: 8 13 20;
-  --term-error: 248 113 113;
-  --term-warn: 250 204 21;
-  --term-info: 103 232 249;
-  --term-debug: 74 222 128;
-  --term-local: 129 140 248;
-  --term-text: 226 232 240;
-
-  /* -- semantic status · dark ------------------------------------------ */
-  --c-red-100: 254 226 226; --c-red-200: 254 202 202; --c-red-300: 252 165 165;
-  --c-red-400: 248 113 113; --c-red-500: 239 68 68; --c-red-600: 220 38 38;
-  --c-red-700: 185 28 28; --c-red-900: 127 29 29; --c-red-950: 69 10 10;
-  --c-green-300: 134 239 172; --c-green-400: 74 222 128; --c-green-500: 34 197 94;
-  --c-green-700: 21 128 61; --c-green-900: 20 83 45;
-  --c-yellow-300: 253 224 71; --c-yellow-400: 250 204 21; --c-yellow-500: 234 179 8;
-  --c-yellow-600: 202 138 4; --c-yellow-700: 161 98 7; --c-yellow-900: 113 63 18;
-  --c-teal-300: 94 234 212; --c-teal-400: 45 212 191; --c-teal-500: 20 184 166;
-  --c-teal-600: 13 148 136; --c-teal-700: 15 118 110; --c-teal-950: 4 47 46;
-  --c-blue-400: 96 165 250;
-  --c-purple-400: 192 132 252;
-  --c-indigo-400: 129 140 248;
-
-  /* -- accent · palworld yellow (default) · dark ------------------------ */
-  --pal-50: 254 253 240; --pal-100: 254 248 205; --pal-200: 254 240 158;
-  --pal-300: 253 229 106; --pal-400: 250 216 57; --pal-500: 244 202 14;
-  --pal-600: 226 179 5; --pal-700: 185 141 6; --pal-800: 146 112 9;
-  --pal-900: 120 92 12; --pal-950: 71 54 4;
-}
-
-/* -- accent ramps · dark variants ---------------------------------------- */
-:root[data-theme='yellow'] {
-  --pal-50: 254 253 240; --pal-100: 254 248 205; --pal-200: 254 240 158;
-  --pal-300: 253 229 106; --pal-400: 250 216 57; --pal-500: 244 202 14;
-  --pal-600: 226 179 5; --pal-700: 185 141 6; --pal-800: 146 112 9;
-  --pal-900: 120 92 12; --pal-950: 71 54 4;
-}
-:root[data-theme='blue'] {
-  --pal-50: 239 246 255; --pal-100: 219 234 254; --pal-200: 191 219 254;
-  --pal-300: 147 197 253; --pal-400: 96 165 250; --pal-500: 59 130 246;
-  --pal-600: 37 99 235; --pal-700: 29 78 216; --pal-800: 30 64 175;
-  --pal-900: 30 58 138; --pal-950: 23 37 84;
-}
-:root[data-theme='purple'] {
-  --pal-50: 245 243 255; --pal-100: 237 233 254; --pal-200: 221 214 254;
-  --pal-300: 196 181 253; --pal-400: 167 139 250; --pal-500: 139 92 246;
-  --pal-600: 124 58 237; --pal-700: 109 40 217; --pal-800: 91 33 182;
-  --pal-900: 76 29 149; --pal-950: 46 16 101;
-}
-:root[data-theme='red'] {
-  --pal-50: 254 242 242; --pal-100: 254 226 226; --pal-200: 254 202 202;
-  --pal-300: 252 165 165; --pal-400: 248 113 113; --pal-500: 239 68 68;
-  --pal-600: 220 38 38; --pal-700: 185 28 28; --pal-800: 153 27 27;
-  --pal-900: 127 29 29; --pal-950: 69 10 10;
-}
-:root[data-theme='orange'] {
-  --pal-50: 255 247 237; --pal-100: 255 237 213; --pal-200: 254 215 170;
-  --pal-300: 253 186 116; --pal-400: 251 146 60; --pal-500: 249 115 22;
-  --pal-600: 234 88 12; --pal-700: 194 65 12; --pal-800: 154 52 18;
-  --pal-900: 124 45 18; --pal-950: 67 20 7;
-}
-:root[data-theme='pink'] {
-  --pal-50: 253 242 248; --pal-100: 252 231 243; --pal-200: 251 207 232;
-  --pal-300: 249 168 212; --pal-400: 244 114 182; --pal-500: 236 72 153;
-  --pal-600: 219 39 119; --pal-700: 190 24 93; --pal-800: 157 23 77;
-  --pal-900: 131 24 67; --pal-950: 80 7 36;
-}
-:root[data-theme='teal'] {
-  --pal-50: 240 253 250; --pal-100: 204 251 241; --pal-200: 153 246 228;
-  --pal-300: 94 234 212; --pal-400: 45 212 191; --pal-500: 20 184 166;
-  --pal-600: 13 148 136; --pal-700: 15 118 110; --pal-800: 17 94 89;
-  --pal-900: 19 78 74; --pal-950: 4 47 46;
-}
-/* -- light mode · slate surfaces + readable status colors ----------------- */
-:root[data-mode='light'] {
-  color-scheme: light;
-
-  --deep-50: 22 35 60;
-  --deep-100: 43 58 88;
-  --deep-200: 56 72 102;
-  --deep-300: 71 88 122;
-  --deep-400: 91 109 140;
-  --deep-500: 159 176 201;
-  --deep-600: 201 212 229;
-  --deep-700: 210 220 236;
-  --deep-800: 247 249 252;
-  --deep-900: 238 242 248;
-  --deep-950: 228 234 243;
-
-  --color-strong: 19 28 46;
-  --color-overlay: 15 23 42;
-  --grid-line: 100 116 139;
-  --grid-alpha: 0.14;
-  --glow-alpha: 0.04;
-
-  --c-red-100: 127 29 29; --c-red-200: 153 27 27; --c-red-300: 185 28 28;
-  --c-red-400: 185 28 28; --c-red-500: 220 38 38; --c-red-600: 185 28 28;
-  --c-red-700: 153 27 27; --c-red-900: 254 226 226; --c-red-950: 254 202 202;
-  --c-green-300: 21 128 61; --c-green-400: 22 163 74; --c-green-500: 22 163 74;
-  --c-green-700: 21 128 61; --c-green-900: 220 252 231;
-  --c-yellow-300: 133 77 14; --c-yellow-400: 146 64 14; --c-yellow-500: 161 98 7;
-  --c-yellow-600: 133 77 14; --c-yellow-700: 120 53 15; --c-yellow-900: 254 249 195;
-  --c-teal-300: 15 118 110; --c-teal-400: 13 148 136; --c-teal-500: 13 148 136;
-  --c-teal-600: 15 118 110; --c-teal-700: 17 94 89; --c-teal-950: 204 251 241;
-  --c-blue-400: 37 99 235;
-  --c-purple-400: 147 51 234;
-  --c-indigo-400: 79 70 229;
+	/*
+	 * Glow tokens are palette-driven via color-mix so every theme gets glows in
+	 * its own colors. The legacy color names map to semantic palette roles:
+	 *   cyan/paldium -> primary, gold -> secondary, ancient -> tertiary,
+	 *   toxic -> success, amber -> warning, red -> error.
+	 */
+	--shadow-glow-cyan:
+		0 0 8px color-mix(in srgb, var(--color-primary-300) 40%, transparent),
+		0 0 20px color-mix(in srgb, var(--color-primary-300) 15%, transparent);
+	--shadow-glow-paldium:
+		0 0 12px color-mix(in srgb, var(--color-primary-300) 35%, transparent),
+		0 0 30px color-mix(in srgb, var(--color-primary-300) 12%, transparent);
+	--shadow-glow-paldium-sm: 0 0 6px color-mix(in srgb, var(--color-primary-300) 30%, transparent);
+	--shadow-glow-ancient:
+		0 0 12px color-mix(in srgb, var(--color-tertiary-400) 35%, transparent),
+		0 0 30px color-mix(in srgb, var(--color-tertiary-400) 12%, transparent);
+	--shadow-glow-ancient-sm: 0 0 6px color-mix(in srgb, var(--color-tertiary-400) 30%, transparent);
+	--shadow-glow-toxic:
+		0 0 12px color-mix(in srgb, var(--color-success-400) 35%, transparent),
+		0 0 30px color-mix(in srgb, var(--color-success-400) 12%, transparent);
+	--shadow-glow-toxic-sm: 0 0 6px color-mix(in srgb, var(--color-success-400) 30%, transparent);
+	--shadow-glow-gold:
+		0 0 8px color-mix(in srgb, var(--color-secondary-500) 40%, transparent),
+		0 0 20px color-mix(in srgb, var(--color-secondary-500) 15%, transparent);
+	--shadow-glow-red:
+		0 0 8px color-mix(in srgb, var(--color-error-500) 40%, transparent),
+		0 0 20px color-mix(in srgb, var(--color-error-500) 15%, transparent);
+	--shadow-glow-amber:
+		0 0 8px color-mix(in srgb, var(--color-warning-500) 40%, transparent),
+		0 0 20px color-mix(in srgb, var(--color-warning-500) 15%, transparent);
 }
 
-/* -- accent ramps · light variants (text shades deepen for contrast) ----- */
-:root[data-theme='yellow'][data-mode='light'] {
-  --pal-200: 254 240 158; --pal-300: 185 141 6; --pal-400: 185 141 6;
-  --pal-500: 226 179 5; --pal-600: 185 141 6; --pal-700: 146 112 9;
+/*
+ * Shared theme configuration (layout, typography, spacing). Identical for every
+ * theme — only the color palette differs between themes. Color references below
+ * resolve against the active palette.
+ */
+[data-theme] {
+	--spacing: 0.25rem;
+	--text-scaling: 1;
+	--base-font-color: var(--color-surface-950);
+	--base-font-color-dark: var(--color-surface-50);
+	--base-font-family: 'Inter', 'Montserrat', system-ui, sans-serif;
+	--base-font-size: inherit;
+	--base-line-height: inherit;
+	--base-font-weight: normal;
+	--base-font-style: normal;
+	--base-letter-spacing: 0em;
+	--heading-font-color: var(--color-surface-950);
+	--heading-font-color-dark: var(--color-surface-50);
+	--heading-font-family: 'Inter', 'Montserrat', system-ui, sans-serif;
+	--heading-font-weight: 700;
+	--heading-font-style: normal;
+	--heading-letter-spacing: 0.08em;
+	--anchor-font-color: var(--color-primary-400);
+	--anchor-font-color-dark: var(--color-primary-400);
+	--anchor-font-family: inherit;
+	--anchor-font-size: inherit;
+	--anchor-line-height: inherit;
+	--anchor-font-weight: normal;
+	--anchor-font-style: normal;
+	--anchor-letter-spacing: inherit;
+	--anchor-text-decoration: none;
+	--anchor-text-decoration-hover: underline;
+	--anchor-text-decoration-active: none;
+	--anchor-text-decoration-focus: none;
+	--body-background-color: var(--color-surface-50);
+	--body-background-color-dark: var(--color-surface-950);
+	--radius-base: 4px;
+	--radius-container: 6px;
+	--default-border-width: 1px;
+	--default-ring-width: 1px;
+	--outline-width-default: 1px;
+	--default-divide-width: 1px;
 }
-:root[data-theme='blue'][data-mode='light'] {
-  --pal-200: 147 197 253; --pal-300: 37 99 235; --pal-400: 37 99 235;
-  --pal-500: 59 130 246; --pal-600: 37 99 235; --pal-700: 29 78 216;
-}
-:root[data-theme='purple'][data-mode='light'] {
-  --pal-200: 221 214 254; --pal-300: 124 58 237; --pal-400: 109 40 217;
-  --pal-500: 139 92 246; --pal-600: 109 40 217; --pal-700: 91 33 182;
-}
-:root[data-theme='red'][data-mode='light'] {
-  --pal-200: 254 202 202; --pal-300: 185 28 28; --pal-400: 185 28 28;
-  --pal-500: 220 38 38; --pal-600: 185 28 28; --pal-700: 153 27 27;
-}
-:root[data-theme='orange'][data-mode='light'] {
-  --pal-200: 254 215 170; --pal-300: 194 65 12; --pal-400: 194 65 12;
-  --pal-500: 234 88 12; --pal-600: 194 65 12; --pal-700: 154 52 18;
-}
-:root[data-theme='pink'][data-mode='light'] {
-  --pal-200: 251 207 232; --pal-300: 190 24 93; --pal-400: 190 24 93;
-  --pal-500: 219 39 119; --pal-600: 190 24 93; --pal-700: 157 23 77;
-}
-:root[data-theme='teal'][data-mode='light'] {
-  --pal-200: 153 246 228; --pal-300: 13 148 136; --pal-400: 13 148 136;
-  --pal-500: 13 148 136; --pal-600: 15 118 110; --pal-700: 17 94 89;
-}
-:root[data-theme='emerald'] {
-  --pal-50: 236 253 245; --pal-100: 209 250 229; --pal-200: 167 243 208;
-  --pal-300: 110 231 183; --pal-400: 52 211 153; --pal-500: 16 185 129;
-  --pal-600: 5 150 105; --pal-700: 4 120 87; --pal-800: 6 95 70;
-  --pal-900: 4 78 56; --pal-950: 2 44 34;
-}
-:root[data-theme='lime'] {
-  --pal-50: 247 254 231; --pal-100: 236 252 203; --pal-200: 217 249 157;
-  --pal-300: 190 242 100; --pal-400: 163 230 53; --pal-500: 132 204 22;
-  --pal-600: 101 163 13; --pal-700: 77 124 15; --pal-800: 63 98 18;
-  --pal-900: 41 66 16; --pal-950: 26 46 5;
-}
-:root[data-theme='amber'] {
-  --pal-50: 255 251 235; --pal-100: 254 243 199; --pal-200: 253 230 138;
-  --pal-300: 252 211 77; --pal-400: 251 191 36; --pal-500: 245 158 11;
-  --pal-600: 217 119 6; --pal-700: 180 83 9; --pal-800: 146 64 14;
-  --pal-900: 120 53 15; --pal-950: 69 26 3;
-}
-:root[data-theme='rose'] {
-  --pal-50: 255 241 242; --pal-100: 255 228 230; --pal-200: 254 205 211;
-  --pal-300: 253 164 175; --pal-400: 251 113 133; --pal-500: 244 63 94;
-  --pal-600: 225 29 72; --pal-700: 190 18 60; --pal-800: 159 18 57;
-  --pal-900: 136 19 55; --pal-950: 76 5 25;
-}
-:root[data-theme='fuchsia'] {
-  --pal-50: 253 244 255; --pal-100: 250 232 255; --pal-200: 245 208 254;
-  --pal-300: 240 171 252; --pal-400: 232 121 249; --pal-500: 217 70 239;
-  --pal-600: 192 38 211; --pal-700: 162 28 175; --pal-800: 134 25 143;
-  --pal-900: 112 26 117; --pal-950: 74 4 78;
-}
-:root[data-theme='sky'] {
-  --pal-50: 240 249 255; --pal-100: 224 242 254; --pal-200: 186 230 253;
-  --pal-300: 125 211 252; --pal-400: 56 189 248; --pal-500: 14 165 233;
-  --pal-600: 2 132 199; --pal-700: 3 105 161; --pal-800: 7 89 133;
-  --pal-900: 12 74 110; --pal-950: 8 47 73;
-}
-:root[data-theme='indigo'] {
-  --pal-50: 238 242 255; --pal-100: 224 231 255; --pal-200: 199 210 254;
-  --pal-300: 165 180 252; --pal-400: 129 140 248; --pal-500: 99 102 241;
-  --pal-600: 79 70 229; --pal-700: 67 56 202; --pal-800: 55 48 163;
-  --pal-900: 49 46 129; --pal-950: 30 27 75;
-}
-:root[data-theme='slate'] {
-  --pal-50: 248 250 252; --pal-100: 241 245 249; --pal-200: 226 232 240;
-  --pal-300: 203 213 225; --pal-400: 148 163 184; --pal-500: 100 116 139;
-  --pal-600: 71 85 105; --pal-700: 51 65 85; --pal-800: 30 41 59;
-  --pal-900: 15 23 42; --pal-950: 2 6 23;
-}
-:root[data-theme='emerald'][data-mode='light'] {
-  --pal-200: 167 243 208; --pal-300: 4 120 87; --pal-400: 5 150 105;
-  --pal-500: 16 185 129; --pal-600: 5 150 105; --pal-700: 4 120 87;
-}
-:root[data-theme='lime'][data-mode='light'] {
-  --pal-200: 217 249 157; --pal-300: 77 124 15; --pal-400: 101 163 13;
-  --pal-500: 132 204 22; --pal-600: 101 163 13; --pal-700: 77 124 15;
-}
-:root[data-theme='amber'][data-mode='light'] {
-  --pal-200: 253 230 138; --pal-300: 180 83 9; --pal-400: 217 119 6;
-  --pal-500: 245 158 11; --pal-600: 217 119 6; --pal-700: 180 83 9;
-}
-:root[data-theme='rose'][data-mode='light'] {
-  --pal-200: 254 205 211; --pal-300: 190 18 60; --pal-400: 225 29 72;
-  --pal-500: 244 63 94; --pal-600: 225 29 72; --pal-700: 190 18 60;
-}
-:root[data-theme='fuchsia'][data-mode='light'] {
-  --pal-200: 245 208 254; --pal-300: 162 28 175; --pal-400: 192 38 211;
-  --pal-500: 217 70 239; --pal-600: 192 38 211; --pal-700: 162 28 175;
-}
-:root[data-theme='sky'][data-mode='light'] {
-  --pal-200: 186 230 253; --pal-300: 3 105 161; --pal-400: 2 132 199;
-  --pal-500: 14 165 233; --pal-600: 2 132 199; --pal-700: 3 105 161;
-}
-:root[data-theme='indigo'][data-mode='light'] {
-  --pal-200: 199 210 254; --pal-300: 67 56 202; --pal-400: 79 70 229;
-  --pal-500: 99 102 241; --pal-600: 79 70 229; --pal-700: 67 56 202;
-}
-:root[data-theme='slate'][data-mode='light'] {
-  --pal-200: 226 232 240; --pal-300: 51 65 85; --pal-400: 71 85 105;
-  --pal-500: 100 116 139; --pal-600: 71 85 105; --pal-700: 51 65 85;
-}
-/* ============================================================================
-   Base
-   ========================================================================= */
 
 @layer base {
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: rgb(var(--deep-500) / 0.9) rgb(var(--deep-950));
-  }
+	*,
+	::after,
+	::before,
+	::backdrop,
+	::file-selector-button {
+		border-color: var(--color-gray-200, currentColor);
+	}
 
-  html {
-    -webkit-text-size-adjust: 100%;
-  }
-
-  body {
-    @apply text-deep-50 font-body;
-    background-color: rgb(var(--deep-950));
-    /* Faint accent glow + a barely-there grid: the Palworld-world feel
-       without hurting readability. */
-    background-image:
-      radial-gradient(ellipse at 50% 0%, rgb(var(--pal-500) / var(--glow-alpha)) 0%, transparent 60%),
-      linear-gradient(rgb(var(--grid-line) / var(--grid-alpha)) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(var(--grid-line) / var(--grid-alpha)) 1px, transparent 1px);
-    background-size: 100% 100%, 24px 24px, 24px 24px;
-    background-attachment: fixed;
-    min-height: 100vh;
-  }
-
-  /* Keyboard navigation gets a visible accent ring (inputs style their own). */
-  :focus-visible {
-    outline: 2px solid rgb(var(--pal-400) / 0.7);
-    outline-offset: 2px;
-  }
-
-  ::selection {
-    @apply bg-pal-500/30;
-  }
-
-  /* Comfortable focus for keyboard users on anything interactive. */
-  :focus-visible {
-    outline: 2px solid rgb(var(--pal-400));
-    outline-offset: 2px;
-  }
-
-  /* Pixel checkboxes and radios: square, carved-in, with a solid accent
-     "block" when checked — the in-game toggle look. */
-  input[type='checkbox'],
-  input[type='radio'] {
-    appearance: none;
-    -webkit-appearance: none;
-    flex-shrink: 0;
-    width: 14px;
-    height: 14px;
-    margin: 0;
-    display: inline-grid;
-    place-content: center;
-    background: rgb(var(--deep-900));
-    border: 2px solid rgb(var(--deep-500) / 0.9);
-    box-shadow: inset 1px 1px 0 rgb(0 0 0 / 0.35);
-    cursor: pointer;
-    vertical-align: middle;
-  }
-  input[type='checkbox']::before,
-  input[type='radio']::before {
-    content: '';
-    width: 6px;
-    height: 6px;
-    transform: scale(0);
-    transition: transform 80ms steps(2);
-    background: rgb(var(--pal-300));
-    box-shadow: 1px 1px 0 rgb(0 0 0 / 0.35);
-  }
-  input[type='checkbox']:checked,
-  input[type='radio']:checked {
-    background: rgb(var(--pal-600));
-    border-color: rgb(var(--pal-400));
-  }
-  input[type='checkbox']:checked::before,
-  input[type='radio']:checked::before {
-    transform: scale(1);
-    background: rgb(255 255 255 / 0.92);
-  }
-  input[type='checkbox']:disabled,
-  input[type='radio']:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-  }
-
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-track { background: rgb(var(--deep-950)); }
-  ::-webkit-scrollbar-thumb {
-    background: rgb(var(--deep-500) / 0.9);
-    border: 2px solid rgb(var(--deep-950));
-  }
-  ::-webkit-scrollbar-thumb:hover { background: rgb(var(--deep-400)); }
+	::-webkit-scrollbar {
+		width: 6px;
+		height: 6px;
+	}
+	::-webkit-scrollbar-track {
+		background: var(--color-surface-950);
+	}
+	::-webkit-scrollbar-thumb {
+		background: var(--color-surface-700);
+		border-radius: 3px;
+	}
+	::-webkit-scrollbar-thumb:hover {
+		background: var(--color-primary-700);
+	}
 }
 
-/* ============================================================================
-   Components — the OmniPal layer
-   ========================================================================= */
+body {
+	background-color: var(--color-surface-950);
+	color: var(--color-surface-50);
+	font-family: var(--base-font-family);
+	position: relative;
+	min-height: 100dvh;
+	/* PalStudio's two radial washes + the fine 32px / coarse 128px grid
+	   and the two soft washes its fixed ::before/::after layers paint. */
+	background-image:
+		radial-gradient(
+			ellipse 80% 60% at 50% -20%,
+			color-mix(in srgb, var(--color-primary-300) 6%, transparent) 0%,
+			transparent 60%
+		),
+		radial-gradient(
+			ellipse 60% 40% at 80% 100%,
+			color-mix(in srgb, var(--color-tertiary-400) 4%, transparent) 0%,
+			transparent 60%
+		),
+		linear-gradient(
+			color-mix(in srgb, var(--color-primary-300) 2.5%, transparent) 1px,
+			transparent 1px
+		),
+		linear-gradient(
+			90deg,
+			color-mix(in srgb, var(--color-primary-300) 2.5%, transparent) 1px,
+			transparent 1px
+		),
+		linear-gradient(
+			color-mix(in srgb, var(--color-primary-400) 4%, transparent) 1px,
+			transparent 1px
+		),
+		linear-gradient(
+			90deg,
+			color-mix(in srgb, var(--color-primary-400) 4%, transparent) 1px,
+			transparent 1px
+		),
+		radial-gradient(
+			ellipse 60% 50% at 50% 0%,
+			color-mix(in srgb, var(--color-primary-300) 8%, transparent) 0%,
+			transparent 55%
+		),
+		radial-gradient(
+			ellipse 50% 40% at 20% 80%,
+			color-mix(in srgb, var(--color-tertiary-400) 5%, transparent) 0%,
+			transparent 50%
+		);
+	background-size:
+		100% 100%,
+		100% 100%,
+		32px 32px,
+		32px 32px,
+		128px 128px,
+		128px 128px,
+		100% 100%,
+		100% 100%;
+	background-attachment: fixed;
+}
+
+::selection {
+	background: color-mix(in srgb, var(--color-primary-300) 20%, transparent);
+	color: var(--color-surface-50);
+}
+/* ── Keyframes ────────────────────────────────────────────────────────── */
+
+@keyframes fadeIn {
+	0% {
+		opacity: 0;
+	}
+	100% {
+		opacity: 1;
+	}
+}
+@keyframes fadeInUp {
+	0% {
+		opacity: 0;
+		transform: translateY(10px);
+	}
+	100% {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+@keyframes slideUp {
+	0% {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+	100% {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+@keyframes slideDown {
+	0% {
+		opacity: 0;
+		transform: translateY(-8px);
+	}
+	100% {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+@keyframes circuit-pulse {
+	0%,
+	100% {
+		opacity: 0.6;
+		transform: scale(1);
+	}
+	50% {
+		opacity: 1;
+		transform: scale(1.05);
+	}
+}
+@keyframes shimmer {
+	0% {
+		background-position: -200% 0;
+	}
+	100% {
+		background-position: 200% 0;
+	}
+}
+@keyframes pulseGlow {
+	0% {
+		box-shadow:
+			0 0 12px color-mix(in srgb, var(--color-primary-300) 20%, transparent),
+			0 0 0 0 color-mix(in srgb, var(--color-primary-300) 20%, transparent);
+	}
+	100% {
+		box-shadow:
+			0 0 24px color-mix(in srgb, var(--color-primary-300) 45%, transparent),
+			0 0 0 4px color-mix(in srgb, var(--color-primary-300) 0%, transparent);
+	}
+}
+@keyframes breathe {
+	0% {
+		opacity: 0.7;
+	}
+	100% {
+		opacity: 1;
+	}
+}
+@keyframes float {
+	0% {
+		transform: translateY(0);
+	}
+	100% {
+		transform: translateY(-6px);
+	}
+}
+@keyframes gradientShift {
+	0% {
+		background-position: 0% 50%;
+	}
+	50% {
+		background-position: 100% 50%;
+	}
+	100% {
+		background-position: 0% 50%;
+	}
+}
+@keyframes pulseDot {
+	0%,
+	100% {
+		opacity: 1;
+		box-shadow: 0 0 6px currentColor;
+	}
+	50% {
+		opacity: 0.5;
+		box-shadow: 0 0 14px currentColor;
+	}
+}
+@keyframes loadingBar {
+	0% {
+		transform: translateX(-100%);
+	}
+	100% {
+		transform: translateX(200%);
+	}
+}
+
+/* ── Animation utilities ──────────────────────────────────────────────── */
+
+.animate-fade-in {
+	animation: fadeIn 0.2s ease-out;
+}
+.animate-fade-in-up {
+	animation: fadeInUp 0.35s ease-out;
+}
+.animate-slide-up {
+	animation: slideUp 0.25s ease-out;
+}
+.animate-slide-down {
+	animation: slideDown 0.2s ease-out;
+}
+.animate-circuit-pulse {
+	animation: circuit-pulse 2s ease-in-out infinite;
+}
+.animate-pulse-glow {
+	animation: pulseGlow 2s ease-in-out infinite alternate;
+}
+.animate-breathe {
+	animation: breathe 4s ease-in-out infinite alternate;
+}
+.animate-float {
+	animation: float 3s ease-in-out infinite alternate;
+}
+.animate-pulse-dot {
+	animation: pulseDot 2s ease-in-out infinite;
+}
+.animate-loading-bar {
+	animation: loadingBar 1.5s ease-in-out infinite;
+}
+.animate-shimmer {
+	background: linear-gradient(
+		90deg,
+		transparent 25%,
+		color-mix(in srgb, var(--color-primary-300) 5%, transparent) 50%,
+		transparent 75%
+	);
+	background-size: 200% 100%;
+	animation: shimmer 1.5s ease-in-out infinite;
+}
+.hover-lift {
+	transition:
+		transform 0.15s ease,
+		box-shadow 0.15s ease;
+}
+.hover-lift:hover {
+	transform: translateY(-2px);
+	box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+@layer utilities {
+	.text-muted {
+		color: var(--color-text-muted);
+	}
+
+	.text-muted-foreground {
+		color: var(--color-text-muted-foreground);
+	}
+
+	/* Form controls shared with PalStudio's ported components. PalStudio
+	   writes these as plain `.input` / `.chip` rules, which land after the
+	   generated utilities and so outrank them; this panel sizes its controls
+	   with utilities (`w-36`, `py-1.5`), so the same declarations are scoped
+	   with :where() — zero specificity — and a utility always wins. */
+	:where(.input) {
+		width: 100%;
+		background: color-mix(in srgb, var(--color-surface-900) 80%, transparent);
+		border: 1px solid color-mix(in srgb, var(--color-surface-600) 45%, transparent);
+		border-radius: 4px;
+		padding: 0.375rem 0.625rem;
+		font-size: 0.875rem;
+		color: var(--color-surface-50);
+		transition: border-color 0.15s ease;
+	}
+	:where(.input:focus) {
+		outline: none;
+		border-color: color-mix(in srgb, var(--color-secondary-500) 60%, transparent);
+	}
+	:where(.input::placeholder) {
+		color: var(--color-surface-500);
+	}
+
+	:where(.chip) {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.125rem;
+		padding: 0.0625rem 0.375rem;
+		border-radius: 4px;
+		font-size: 0.625rem;
+		font-weight: 600;
+		background: color-mix(in srgb, var(--color-surface-700) 50%, transparent);
+		color: var(--color-surface-200);
+		border: 1px solid color-mix(in srgb, var(--color-surface-600) 40%, transparent);
+	}
+}
+
+/* ── Transition helpers ──────────────────────────────────────────────── */
+
+.transition-fast {
+	transition:
+		color 0.15s ease-out,
+		background-color 0.15s ease-out,
+		border-color 0.15s ease-out,
+		box-shadow 0.15s ease-out,
+		opacity 0.15s ease-out,
+		transform 0.15s ease-out;
+}
+.transition-normal {
+	transition:
+		color 0.25s ease-out,
+		background-color 0.25s ease-out,
+		border-color 0.25s ease-out,
+		box-shadow 0.25s ease-out,
+		opacity 0.25s ease-out,
+		transform 0.25s ease-out;
+}
+.transition-slow {
+	transition:
+		color 0.35s ease-out,
+		background-color 0.35s ease-out,
+		border-color 0.35s ease-out,
+		box-shadow 0.35s ease-out,
+		opacity 0.35s ease-out,
+		transform 0.35s ease-out;
+}
+
+/* ── Signature gradient text ─────────────────────────────────────────── */
+/*
+ * Gradient-clipped title text. Every page hero/modal title should use this for
+ * the PalSavTools-style dynamic heading treatment (in PalStudio's own colors).
+ */
+.heading-gradient {
+	background: linear-gradient(
+		135deg,
+		var(--color-primary-300),
+		var(--color-primary-500) 50%,
+		var(--color-secondary-400)
+	);
+	-webkit-background-clip: text;
+	background-clip: text;
+	-webkit-text-fill-color: transparent;
+	color: transparent;
+}
+
+/* ── Card system ─────────────────────────────────────────────────────── */
+
+.card {
+	background: color-mix(in srgb, var(--color-surface-800) 75%, transparent);
+	border: 2px solid color-mix(in srgb, var(--color-surface-600) 60%, transparent);
+	border-radius: 6px;
+	padding: 1.25rem;
+	box-shadow:
+		0 4px 6px rgba(0, 0, 0, 0.4),
+		inset 0 1px 0 rgba(255, 255, 255, 0.03);
+	backdrop-filter: blur(8px);
+	transition:
+		border-color 0.25s ease-out,
+		box-shadow 0.25s ease-out,
+		transform 0.25s ease-out;
+}
+
+.card-hover:hover {
+	border-color: color-mix(in srgb, var(--color-primary-400) 40%, transparent);
+	box-shadow:
+		0 0 20px color-mix(in srgb, var(--color-primary-300) 25%, transparent),
+		0 4px 6px rgba(0, 0, 0, 0.4);
+	transform: translateY(-0.125rem);
+}
+
+.card-header {
+	font-size: 1rem;
+	font-weight: 700;
+	color: var(--color-surface-50);
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	margin-bottom: 0.75rem;
+	padding-bottom: 0.5rem;
+	border-bottom: 2px solid color-mix(in srgb, var(--color-surface-700) 40%, transparent);
+	text-shadow: 0 0 20px color-mix(in srgb, var(--color-primary-300) 10%, transparent);
+}
+
+/* ── Sidebar / nav ───────────────────────────────────────────────────── */
+
+.sidebar {
+	width: 14rem;
+	flex-shrink: 0;
+	overflow: clip;
+	border-right: 1px solid color-mix(in srgb, var(--color-surface-700) 40%, transparent);
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--color-surface-900) 82%, transparent),
+		color-mix(in srgb, var(--color-surface-950) 88%, transparent)
+	);
+	backdrop-filter: blur(12px);
+	transition: width 0.2s ease-out;
+}
+.sidebar.collapsed {
+	width: 4rem;
+}
+
+.nav-drawer {
+	width: 17.75rem;
+	flex-shrink: 0;
+	overflow: clip;
+	border-right: 1px solid color-mix(in srgb, var(--color-surface-700) 40%, transparent);
+	background: linear-gradient(
+		180deg,
+		color-mix(in srgb, var(--color-surface-900) 82%, transparent),
+		color-mix(in srgb, var(--color-surface-950) 88%, transparent)
+	);
+	backdrop-filter: blur(12px);
+}
+
+.nav-group-label {
+	padding: 0 0.75rem;
+	margin-top: 1rem;
+	margin-bottom: 0.25rem;
+	font-size: 0.625rem;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.1em;
+	color: var(--color-text-muted);
+}
+
+.nav-link {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	padding: 0.5rem 0.75rem;
+	margin: 0.125rem 0.375rem;
+	border-radius: 4px;
+	font-size: 0.8125rem;
+	font-weight: 500;
+	color: var(--color-surface-300);
+	text-decoration: none;
+	border: 2px solid transparent;
+	position: relative;
+	transition: all 0.15s ease-out;
+	cursor: pointer;
+}
+.nav-link::after {
+	content: '';
+	position: absolute;
+	left: -2px;
+	top: 50%;
+	transform: translateY(-50%) scaleY(0);
+	width: 3px;
+	height: 60%;
+	border-radius: 0 2px 2px 0;
+	background: var(--color-primary-400);
+	transition: transform 0.2s ease-out;
+}
+.nav-link svg {
+	flex-shrink: 0;
+	transition: filter 0.15s ease-out;
+}
+.nav-link-inactive:hover {
+	background: color-mix(in srgb, var(--color-surface-800) 50%, transparent);
+	color: var(--color-surface-100);
+}
+.nav-link-inactive:hover::after {
+	transform: translateY(-50%) scaleY(0.6);
+}
+.nav-link-inactive:hover svg {
+	filter: drop-shadow(0 0 4px color-mix(in srgb, var(--color-primary-300) 30%, transparent));
+}
+.nav-link-active {
+	background: color-mix(in srgb, var(--color-primary-500) 10%, transparent);
+	color: var(--color-primary-300);
+	border-color: color-mix(in srgb, var(--color-primary-500) 30%, transparent);
+	box-shadow: 0 0 12px color-mix(in srgb, var(--color-primary-500) 10%, transparent);
+}
+.nav-link-active::after {
+	transform: translateY(-50%) scaleY(1);
+}
+.nav-link-active svg {
+	filter: drop-shadow(0 0 5px color-mix(in srgb, var(--color-primary-300) 50%, transparent));
+}
+.nav-link:focus-visible {
+	outline: 2px solid var(--color-primary-300);
+	outline-offset: -2px;
+}
+
+/* Collapsed-mode: center icons, hide labels + group headers */
+.sidebar.collapsed .nav-link {
+	justify-content: center;
+	margin: 0.125rem 0.5rem;
+}
+.sidebar.collapsed .nav-group-label,
+.sidebar.collapsed .sidebar-label {
+	display: none;
+}
+
+/* ── Buttons ─────────────────────────────────────────────────────────── */
+/*
+ * Glow + inner top sheen recipe. Each variant follows the same shape: solid
+ * fill, colored outer glow, inset white top edge; hover intensifies the glow
+ * and lifts the button 1px.
+ */
+
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	padding: 0.5rem 1rem;
+	font-size: 0.8125rem;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	border-radius: 4px;
+	border: 2px solid transparent;
+	transition: all 0.15s ease-out;
+	cursor: pointer;
+	position: relative;
+	white-space: nowrap;
+}
+.btn:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+.btn:active:not(:disabled) {
+	transform: scale(0.97);
+}
+.btn:focus-visible {
+	outline: 2px solid var(--color-primary-300);
+	outline-offset: 2px;
+}
+.btn-primary {
+	background: var(--color-primary-500);
+	color: var(--color-primary-contrast-500);
+	border-color: color-mix(in srgb, var(--color-primary-400) 30%, transparent);
+	box-shadow:
+		0 0 16px color-mix(in srgb, var(--color-primary-300) 25%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.btn-primary:hover:not(:disabled) {
+	background: var(--color-primary-400);
+	border-color: color-mix(in srgb, var(--color-primary-300) 50%, transparent);
+	box-shadow:
+		0 0 24px color-mix(in srgb, var(--color-primary-300) 45%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.15);
+	transform: translateY(-1px);
+}
+.btn-primary:active:not(:disabled) {
+	transform: translateY(0);
+	box-shadow:
+		0 0 12px color-mix(in srgb, var(--color-primary-300) 20%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.btn-secondary {
+	background: var(--color-secondary-500);
+	color: var(--color-secondary-contrast-500);
+	border-color: color-mix(in srgb, var(--color-secondary-400) 30%, transparent);
+	box-shadow:
+		0 0 16px color-mix(in srgb, var(--color-secondary-500) 25%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.btn-secondary:hover:not(:disabled) {
+	background: var(--color-secondary-400);
+	border-color: color-mix(in srgb, var(--color-secondary-300) 50%, transparent);
+	box-shadow:
+		0 0 24px color-mix(in srgb, var(--color-secondary-500) 45%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.15);
+	transform: translateY(-1px);
+}
+.btn-secondary:active:not(:disabled) {
+	transform: translateY(0);
+	box-shadow:
+		0 0 12px color-mix(in srgb, var(--color-secondary-500) 20%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.btn-danger {
+	background: var(--color-error-500);
+	color: var(--color-error-contrast-500);
+	border-color: color-mix(in srgb, var(--color-error-400) 30%, transparent);
+	box-shadow:
+		0 0 16px color-mix(in srgb, var(--color-error-500) 25%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.btn-danger:hover:not(:disabled) {
+	background: var(--color-error-400);
+	border-color: color-mix(in srgb, var(--color-error-300) 50%, transparent);
+	box-shadow:
+		0 0 24px color-mix(in srgb, var(--color-error-500) 45%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.15);
+	transform: translateY(-1px);
+}
+.btn-warning {
+	background: var(--color-warning-500);
+	color: var(--color-warning-contrast-500);
+	border-color: color-mix(in srgb, var(--color-warning-400) 30%, transparent);
+	box-shadow:
+		0 0 16px color-mix(in srgb, var(--color-warning-500) 25%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.btn-warning:hover:not(:disabled) {
+	background: var(--color-warning-400);
+	border-color: color-mix(in srgb, var(--color-warning-300) 50%, transparent);
+	box-shadow:
+		0 0 24px color-mix(in srgb, var(--color-warning-500) 45%, transparent),
+		inset 0 1px 0 rgba(255, 255, 255, 0.15);
+	transform: translateY(-1px);
+}
+.btn-neutral {
+	background: var(--color-surface-700);
+	color: var(--color-surface-50);
+}
+.btn-neutral:hover:not(:disabled) {
+	background: var(--color-surface-600);
+	border-color: color-mix(in srgb, var(--color-surface-500) 40%, transparent);
+	transform: translateY(-1px);
+}
+.btn-ghost {
+	background: transparent;
+	color: var(--color-surface-300);
+}
+.btn-ghost:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-secondary-500) 15%, transparent);
+	color: var(--color-surface-100);
+}
+.btn-outline {
+	background: transparent;
+	color: var(--color-surface-200);
+	border-color: var(--color-surface-600);
+}
+.btn-outline:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--color-secondary-500) 10%, transparent);
+	border-color: color-mix(in srgb, var(--color-secondary-400) 40%, transparent);
+	color: var(--color-surface-50);
+}
+.btn-sm {
+	padding: 0.25rem 0.625rem;
+	font-size: 0.6875rem;
+}
+.btn-lg {
+	padding: 0.625rem 1.5rem;
+	font-size: 0.9375rem;
+}
+.btn-icon {
+	padding: 0.5rem;
+}
+
+/* By pointer type, not width, so a touchscreen laptop still gets 44px targets. */
+@media (pointer: coarse) {
+	.btn,
+	.btn-sm,
+	.nav-link {
+		min-height: 2.75rem;
+	}
+	.btn-icon {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+	.input {
+		min-height: 2.75rem;
+	}
+	[data-scope='switch'][data-part='root'] {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+	/* A native checkbox is tapped through its label. */
+	label:has(> input[type='checkbox']),
+	label:has(> input[type='radio']) {
+		min-height: 2.75rem;
+	}
+	.tap-target {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+	a.tap-target,
+	button.tap-target {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+	}
+	/* Grow MapLibre's 29px controls and ours together as one strip. */
+	.maplibregl-ctrl button {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+}
+
+/* Desktop width utilities on modal panels would overflow a phone. */
+@media (max-width: 767px) {
+	.modal-panel {
+		width: calc(100vw - 2rem);
+		min-width: 0;
+		max-width: 100%;
+	}
+}
+
+.safe-top {
+	padding-top: env(safe-area-inset-top);
+}
+.safe-bottom {
+	padding-bottom: env(safe-area-inset-bottom);
+}
+.safe-x {
+	padding-left: env(safe-area-inset-left);
+	padding-right: env(safe-area-inset-right);
+}
+
+/* ── Inputs ──────────────────────────────────────────────────────────── */
+
+.input {
+	/* OmniPal edit: PalStudio sets `width: 100%` here, unlayered, which
+	   outranks every width utility. The default lives in the zero-specificity
+	   :where(.input) rule above instead, so `w-36` and friends work. */
+	background-color: var(--color-surface-950);
+	border: 2px solid color-mix(in srgb, var(--color-surface-600) 70%, transparent);
+	border-radius: 4px;
+	color: var(--color-surface-50);
+	font-size: 0.875rem;
+	box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.3);
+	transition:
+		border-color 0.15s ease-out,
+		box-shadow 0.15s ease-out;
+}
+.input::placeholder {
+	color: var(--color-surface-500);
+}
+.input:focus {
+	outline: none;
+	border-color: var(--color-primary-400);
+	box-shadow:
+		inset 0 2px 4px rgba(0, 0, 0, 0.3),
+		0 0 12px color-mix(in srgb, var(--color-primary-300) 20%, transparent);
+}
+.input:focus-visible {
+	outline: 2px solid var(--color-primary-400);
+	outline-offset: 1px;
+}
+
+/* ── Glass panels ────────────────────────────────────────────────────── */
+
+.glass-panel {
+	background: color-mix(in srgb, var(--color-surface-800) 70%, transparent);
+	border: 2px solid color-mix(in srgb, var(--color-surface-600) 40%, transparent);
+	backdrop-filter: blur(12px);
+	border-radius: 6px;
+}
+
+/* ── Gradient border (mask-composite trick) ──────────────────────────── */
+
+.glow-border {
+	position: relative;
+	border-radius: 6px;
+}
+.glow-border::before {
+	content: '';
+	position: absolute;
+	inset: -2px;
+	border-radius: 7px;
+	padding: 2px;
+	background: linear-gradient(
+		135deg,
+		var(--color-primary-400),
+		var(--color-tertiary-400),
+		var(--color-primary-400)
+	);
+	background-size: 200% 200%;
+	animation: gradientShift 3s ease infinite;
+	-webkit-mask:
+		linear-gradient(#fff 0 0) content-box,
+		linear-gradient(#fff 0 0);
+	-webkit-mask-composite: xor;
+	mask-composite: exclude;
+	pointer-events: none;
+}
+
+/* ── Chips / pills (translucent tinted fills) ────────────────────────── */
+
+.chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	padding: 0.125rem 0.5rem;
+	font-size: 0.6875rem;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	border-radius: 4px;
+	border: 1px solid;
+}
+.chip-primary {
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--color-primary-500) 15%, transparent),
+		color-mix(in srgb, var(--color-primary-400) 10%, transparent)
+	);
+	border-color: color-mix(in srgb, var(--color-primary-400) 50%, transparent);
+	color: var(--color-primary-300);
+}
+.chip-secondary {
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--color-secondary-500) 15%, transparent),
+		color-mix(in srgb, var(--color-secondary-400) 10%, transparent)
+	);
+	border-color: color-mix(in srgb, var(--color-secondary-400) 50%, transparent);
+	color: var(--color-secondary-300);
+}
+.chip-success {
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--color-success-500) 15%, transparent),
+		color-mix(in srgb, var(--color-success-400) 10%, transparent)
+	);
+	border-color: color-mix(in srgb, var(--color-success-400) 50%, transparent);
+	color: var(--color-success-300);
+}
+.chip-tertiary {
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--color-tertiary-500) 15%, transparent),
+		color-mix(in srgb, var(--color-tertiary-400) 10%, transparent)
+	);
+	border-color: color-mix(in srgb, var(--color-tertiary-400) 50%, transparent);
+	color: var(--color-tertiary-300);
+}
+.chip-warning {
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--color-warning-500) 15%, transparent),
+		color-mix(in srgb, var(--color-warning-400) 10%, transparent)
+	);
+	border-color: color-mix(in srgb, var(--color-warning-400) 50%, transparent);
+	color: var(--color-warning-300);
+}
+.chip-error {
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--color-error-500) 15%, transparent),
+		color-mix(in srgb, var(--color-error-400) 10%, transparent)
+	);
+	border-color: color-mix(in srgb, var(--color-error-400) 50%, transparent);
+	color: var(--color-error-300);
+}
+
+/* ── Header / version chips ──────────────────────────────────────────── */
+
+.version-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.25rem;
+	padding: 0.125rem 0.5rem;
+	font-size: 0.6875rem;
+	font-weight: 700;
+	letter-spacing: 0.03em;
+	border-radius: 4px;
+	border: 1px solid;
+	font-family: var(--base-font-family);
+	transition: all 0.15s ease-out;
+}
+.version-primary {
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--color-primary-500) 15%, transparent),
+		color-mix(in srgb, var(--color-primary-400) 10%, transparent)
+	);
+	border-color: color-mix(in srgb, var(--color-primary-400) 40%, transparent);
+	color: var(--color-primary-300);
+}
+.version-primary:hover {
+	border-color: color-mix(in srgb, var(--color-primary-400) 60%, transparent);
+	box-shadow: 0 0 10px color-mix(in srgb, var(--color-primary-300) 20%, transparent);
+}
+.version-success {
+	background: linear-gradient(
+		135deg,
+		color-mix(in srgb, var(--color-success-500) 15%, transparent),
+		color-mix(in srgb, var(--color-success-400) 10%, transparent)
+	);
+	border-color: color-mix(in srgb, var(--color-success-400) 40%, transparent);
+	color: var(--color-success-300);
+}
+.version-success:hover {
+	border-color: color-mix(in srgb, var(--color-success-400) 60%, transparent);
+	box-shadow: 0 0 10px color-mix(in srgb, var(--color-success-400) 20%, transparent);
+}
+/* ── Icon glows ──────────────────────────────────────────────────────── */
+
+.icon-glow-paldium svg {
+	filter: drop-shadow(0 0 6px color-mix(in srgb, var(--color-primary-300) 50%, transparent));
+}
+.icon-glow-ancient svg {
+	filter: drop-shadow(0 0 6px color-mix(in srgb, var(--color-tertiary-400) 50%, transparent));
+}
+.icon-glow-toxic svg {
+	filter: drop-shadow(0 0 6px color-mix(in srgb, var(--color-success-400) 50%, transparent));
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   END PalStudio design layer
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   OmniPal — everything below is this panel's own, written in the design
+   language of the region above. Keep the PalStudio region free of OmniPal
+   rules so it can be re-synced by copy-paste.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+@theme {
+	/* PalStudio's secondary text, as a theme colour so variants and opacity
+	   modifiers work on it too (hover:text-muted, text-muted/70). */
+	--color-muted: var(--color-text-muted);
+
+	--font-body: 'Inter', 'Montserrat', system-ui, sans-serif;
+	--font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+	--font-terminal: 'JetBrains Mono', 'VT323', ui-monospace, monospace;
+
+	--shadow-glow-accent: 0 0 16px color-mix(in srgb, var(--color-primary-300) 25%, transparent);
+	--shadow-block: 0 4px 12px rgb(0 0 0 / 0.3);
+	--shadow-block-sm: 0 2px 8px rgb(0 0 0 / 0.25);
+	--shadow-block-lg: 0 16px 40px rgb(0 0 0 / 0.45);
+
+	--animate-pulse-slow: omnipal-pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+	@keyframes omnipal-pulse {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.5;
+		}
+	}
+	@keyframes omnipal-dot-pulse {
+		0%,
+		100% {
+			opacity: 1;
+		}
+		50% {
+			opacity: 0.35;
+		}
+	}
+	@keyframes omnipal-gem-float {
+		0%,
+		100% {
+			transform: translateY(0);
+		}
+		50% {
+			transform: translateY(-6px);
+		}
+	}
+}
+
+/* The console and code panes stay dark in every palette, like the in-game
+   chat log; these channels are never re-pointed by a theme. */
+:root {
+	--term-bg: 8 13 20;
+	--term-error: 248 113 113;
+	--term-warn: 250 204 21;
+	--term-info: 103 232 249;
+	--term-debug: 74 222 128;
+	--term-local: 129 140 248;
+	--term-text: 226 232 240;
+}
+
+/* A quiet neutral chip, added to PalStudio's set. */
+.chip-neutral {
+	background: color-mix(in srgb, var(--color-surface-700) 50%, transparent);
+	border-color: color-mix(in srgb, var(--color-surface-600) 60%, transparent);
+	color: var(--color-surface-200);
+}
+
+/* States of an input that the unlayered `.input` would otherwise override:
+   a value that fails validation, and one edited but not saved yet. */
+.input-invalid {
+	border-color: var(--color-error-500) !important;
+}
+.input-edited {
+	border-color: color-mix(in srgb, var(--color-primary-400) 70%, transparent) !important;
+	box-shadow:
+		0 0 0 1px color-mix(in srgb, var(--color-primary-400) 45%, transparent),
+		inset 0 2px 4px rgb(0 0 0 / 0.3) !important;
+}
+
+/* The rail lists more entries than PalStudio's; a slightly tighter link
+   keeps every group reachable on a laptop screen. */
+.sidebar .nav-link {
+	padding-top: 0.375rem;
+	padding-bottom: 0.375rem;
+}
+.sidebar .nav-group-label {
+	margin-top: 0.75rem;
+}
+
+/* The two light-background palettes get light native controls (select
+   pop-ups, date pickers). Skeleton's colour pairings follow color-scheme,
+   so the two of theirs this panel relies on are pinned below. */
+[data-theme='light'],
+[data-theme='lamball'] {
+	color-scheme: light;
+}
+
+/* Readability on the two light palettes. PalStudio uses the 300/400 stops as
+   text on cards, which reads on charcoal and washes out on white, so there
+   they are deepened — the same rule the panel's own light mode always had. */
+[data-theme='light'],
+[data-theme='lamball'] {
+	--color-primary-300: var(--color-primary-600);
+	--color-primary-400: var(--color-primary-500);
+	--color-secondary-300: var(--color-secondary-600);
+	--color-secondary-400: var(--color-secondary-500);
+	--color-tertiary-300: var(--color-tertiary-600);
+	--color-tertiary-400: var(--color-tertiary-500);
+	--color-success-300: var(--color-success-700);
+	--color-success-400: var(--color-success-600);
+	--color-warning-300: var(--color-warning-700);
+	--color-warning-400: var(--color-warning-600);
+	--color-error-300: var(--color-error-600);
+	--color-error-400: var(--color-error-500);
+}
+
+@layer base {
+	/* Tailwind v4's default: an uncoloured `border` follows the text, not a
+	   gray that may or may not be emitted. */
+	*,
+	::after,
+	::before,
+	::backdrop,
+	::file-selector-button {
+		border-color: currentColor;
+	}
+
+	* {
+		scrollbar-color: var(--color-surface-700) transparent;
+	}
+
+	html {
+		-webkit-text-size-adjust: 100%;
+	}
+
+	/* Keyboard navigation gets a visible accent ring (inputs and buttons
+	   style their own). */
+	:focus-visible {
+		outline: 2px solid var(--color-primary-300);
+		outline-offset: 2px;
+	}
+
+	::selection {
+		background: color-mix(in srgb, var(--color-primary-300) 30%, transparent);
+		color: var(--color-surface-50);
+	}
+
+	:where(code):not(pre code) {
+		font-family: var(--font-mono);
+		font-size: 0.875em;
+		background: color-mix(in srgb, var(--color-surface-800) 70%, transparent);
+		padding: 0.125rem 0.375rem;
+		border-radius: 0.25rem;
+		color: var(--color-surface-100);
+	}
+
+	:where(kbd) {
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
+		padding: 0.125rem 0.375rem;
+		border: 1px solid var(--color-surface-600);
+		border-bottom-width: 2px;
+		border-radius: 0.25rem;
+		background: var(--color-surface-800);
+		color: var(--color-surface-100);
+	}
+
+	textarea.input {
+		resize: vertical;
+		min-height: 2.25rem;
+		line-height: 1.5;
+	}
+
+	/* Selects wear the input skin with one chevron of their own, so the
+	   control looks the same in every browser. */
+	select.input {
+		appearance: none;
+		padding-right: 2rem;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23999' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+		background-repeat: no-repeat;
+		background-position: right 0.5rem center;
+		background-size: 1rem;
+		cursor: pointer;
+	}
+	select.input option {
+		background-color: var(--color-surface-900);
+		color: var(--color-surface-50);
+	}
+
+	/* Checkboxes and radios: a carved slot that fills with the accent and
+	   shows a check — the in-game toggle look, in PalStudio's colours. */
+	input[type='checkbox'],
+	input[type='radio'] {
+		appearance: none;
+		-webkit-appearance: none;
+		flex-shrink: 0;
+		width: 1.125rem;
+		height: 1.125rem;
+		margin: 0;
+		display: inline-grid;
+		place-content: center;
+		background: var(--color-surface-800);
+		border: 1px solid var(--color-surface-600);
+		box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.3);
+		cursor: pointer;
+		vertical-align: middle;
+		transition:
+			background-color 0.1s ease-out,
+			border-color 0.1s ease-out;
+	}
+	input[type='radio'] {
+		border-radius: 999px;
+	}
+	input[type='checkbox'] {
+		border-radius: 3px;
+	}
+	input[type='checkbox']::before {
+		content: '';
+		width: 0.6rem;
+		height: 0.325rem;
+		margin-top: -0.125rem;
+		border-left: 2px solid var(--color-primary-contrast-500);
+		border-bottom: 2px solid var(--color-primary-contrast-500);
+		transform: rotate(-45deg) scale(0);
+		transition: transform 0.1s ease-out;
+	}
+	input[type='radio']::before {
+		content: '';
+		width: 0.5rem;
+		height: 0.5rem;
+		border-radius: 999px;
+		background: var(--color-primary-contrast-500);
+		transform: scale(0);
+		transition: transform 0.1s ease-out;
+	}
+	input[type='checkbox']:checked,
+	input[type='radio']:checked {
+		background: var(--color-primary-500);
+		border-color: var(--color-primary-500);
+	}
+	input[type='checkbox']:checked::before,
+	input[type='radio']:checked::before {
+		transform: scale(1);
+	}
+	input[type='checkbox']:disabled,
+	input[type='radio']:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+	input[type='range'] {
+		accent-color: var(--color-primary-500);
+	}
+}
 
 @layer components {
-  /* Headings: crisp, no pixel shadow — Palworld UI text is clean. */
-  .pal-heading {
-    letter-spacing: 0.08em;
-  }
+	/* Toast frame (the colour comes from the tone classes). */
+	.pal-toast {
+		box-shadow:
+			0 8px 24px rgb(0 0 0 / 0.35),
+			inset 0 1px 0 rgb(255 255 255 / 0.06);
+	}
 
-  .page-title {
-    @apply pal-heading text-lg font-bold uppercase tracking-widest;
-    color: rgb(var(--color-strong));
-  }
+	/* Page rhythm: every page root. */
+	.page {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
 
-  .card {
-    @apply rounded-lg p-5;
-    position: relative;
-    background: rgb(var(--deep-800) / 0.88);
-    border: 1px solid rgb(var(--deep-600) / 0.55);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.04),
-      0 6px 18px rgb(0 0 0 / 0.35);
-    backdrop-blur: 2px;
-  }
-  /* Palworld HUD signature: thin accent brackets on opposite corners. */
-  .card::before,
-  .card::after {
-    content: '';
-    position: absolute;
-    width: 12px;
-    height: 12px;
-    pointer-events: none;
-    border: 0 solid rgb(var(--pal-400) / 0.4);
-    transition: border-color 200ms ease;
-  }
-  .card::before {
-    top: -1px;
-    left: -1px;
-    border-top-width: 2px;
-    border-left-width: 2px;
-    border-top-left-radius: 9px;
-  }
-  .card::after {
-    bottom: -1px;
-    right: -1px;
-    border-bottom-width: 2px;
-    border-right-width: 2px;
-    border-bottom-right-radius: 9px;
-  }
-  .card:hover::before,
-  .card:hover::after {
-    border-color: rgb(var(--pal-400) / 0.85);
-  }
+	/* Recessed well: grouped controls, meters and inline rows sit in this. */
+	.well {
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--color-surface-900) 80%, transparent);
+		border: 1px solid color-mix(in srgb, var(--color-surface-700) 50%, transparent);
+		box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.25);
+	}
 
-  .card-header {
-    @apply mb-3 flex items-center gap-2 border-b-2 pb-2 text-sm font-bold uppercase tracking-wider;
-    color: rgb(var(--color-strong));
-    border-color: rgb(var(--deep-600) / 0.4);
-  }
-  .card-header::before {
-    content: '';
-    display: inline-block;
-    width: 4px;
-    height: 0.9em;
-    border-radius: 2px;
-    background: linear-gradient(180deg, rgb(var(--pal-400)), rgb(var(--pal-600)));
-    box-shadow: 0 0 8px rgb(var(--pal-500) / 0.45);
-  }
+	/* Callouts: a tinted, left-ruled note. */
+	.callout {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.625rem;
+		padding: 0.75rem 1rem;
+		border: 1px solid;
+		border-left-width: 3px;
+		border-radius: 4px;
+		font-size: 0.8125rem;
+		line-height: 1.55;
+	}
+	.callout > svg {
+		flex-shrink: 0;
+		margin-top: 0.125rem;
+	}
+	.callout a {
+		color: inherit;
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+	.callout-info {
+		border-color: color-mix(in srgb, var(--color-primary-500) 45%, transparent);
+		background: color-mix(in srgb, var(--color-primary-500) 10%, transparent);
+		color: var(--color-surface-100);
+	}
+	.callout-success {
+		border-color: color-mix(in srgb, var(--color-success-500) 45%, transparent);
+		background: color-mix(in srgb, var(--color-success-500) 10%, transparent);
+		color: var(--color-surface-100);
+	}
+	.callout-warning {
+		border-color: color-mix(in srgb, var(--color-warning-500) 50%, transparent);
+		background: color-mix(in srgb, var(--color-warning-500) 10%, transparent);
+		color: var(--color-surface-50);
+	}
+	.callout-danger {
+		border-color: color-mix(in srgb, var(--color-error-500) 50%, transparent);
+		background: color-mix(in srgb, var(--color-error-500) 10%, transparent);
+		color: var(--color-surface-100);
+	}
+	.callout :where(code):not(pre code) {
+		background: rgb(0 0 0 / 0.25);
+		color: inherit;
+	}
 
-  /* Buttons: soft Palworld HUD style — a gentle top sheen and a colored
-     elevation glow instead of bevels and hard block shadows; hover lifts,
-     press softens. */
-  .btn {
-    @apply relative overflow-hidden px-5 py-2.5 font-body text-sm font-semibold uppercase tracking-wider transition-all duration-150
-           disabled:cursor-not-allowed disabled:opacity-40 disabled:shadow-none;
-    color: #16192b;
-    border-radius: 8px;
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.25),
-      0 3px 8px rgb(0 0 0 / 0.35);
-  }
-  .btn::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: linear-gradient(115deg, transparent 32%, rgb(255 255 255 / 0.22) 50%, transparent 68%);
-    transform: translateX(-130%);
-    transition: transform 500ms ease;
-    pointer-events: none;
-  }
-  .btn:hover:not(:disabled)::after { transform: translateX(130%); }
-  .btn:hover:not(:disabled) { filter: brightness(1.08); transform: translateY(-1px); }
-  .btn:active:not(:disabled) {
-    transform: translateY(0);
-    filter: brightness(0.97);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.15),
-      0 1px 3px rgb(0 0 0 / 0.3);
-  }
+	/* Data tables: the PalStudio table treatment, available to the plain
+	   <table> markup the panel already uses. */
+	.data-table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+	.data-table thead th {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		padding: 0.5rem 0.75rem;
+		background: color-mix(in srgb, var(--color-surface-900) 92%, transparent);
+		color: var(--color-surface-400);
+		font-size: 0.6875rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		text-align: left;
+		border-bottom: 1px solid color-mix(in srgb, var(--color-surface-700) 60%, transparent);
+	}
+	.data-table tbody td {
+		padding: 0.5rem 0.75rem;
+		border-bottom: 1px solid color-mix(in srgb, var(--color-surface-800) 70%, transparent);
+		vertical-align: middle;
+	}
+	.data-table tbody tr:last-child td {
+		border-bottom: 0;
+	}
+	.data-table tbody tr:hover {
+		background: color-mix(in srgb, var(--color-secondary-500) 12%, transparent);
+	}
 
-  .btn-primary {
-    @apply btn;
-    background: linear-gradient(180deg, rgb(var(--pal-400)), rgb(var(--pal-600)));
-    border: 1px solid rgb(var(--pal-700) / 0.55);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.35),
-      0 4px 16px rgb(var(--pal-500) / 0.3),
-      0 2px 6px rgb(0 0 0 / 0.35);
-  }
-  .btn-primary:hover:not(:disabled) {
-    background: linear-gradient(180deg, rgb(var(--pal-300)), rgb(var(--pal-500)));
-  }
+	/* Meter: an accent bar in a recessed track. */
+	.pal-progress {
+		height: 6px;
+		border-radius: 999px;
+		overflow: hidden;
+		background: var(--color-surface-800);
+		border: 1px solid color-mix(in srgb, var(--color-surface-700) 50%, transparent);
+	}
+	.pal-progress > span {
+		display: block;
+		height: 100%;
+		background: linear-gradient(90deg, var(--color-primary-600), var(--color-primary-400));
+		box-shadow: 0 0 8px color-mix(in srgb, var(--color-primary-400) 40%, transparent);
+		transition: width 300ms ease;
+	}
 
-  .btn-secondary {
-    @apply btn;
-    background: linear-gradient(180deg, rgb(var(--deep-600)), rgb(var(--deep-700)));
-    color: rgb(var(--deep-100));
-    border: 1px solid rgb(var(--deep-500) / 0.5);
-  }
-  .btn-secondary:hover:not(:disabled) {
-    background: linear-gradient(180deg, rgb(var(--deep-500)), rgb(var(--deep-600)));
-    border-color: rgb(var(--pal-500) / 0.45);
-    filter: none;
-  }
+	/* Code and log panes: a dark viewport in every palette. */
+	.code-pane {
+		font-family: var(--font-mono);
+		font-size: 0.6875rem;
+		line-height: 1.5;
+		background: rgb(var(--term-bg));
+		border: 1px solid color-mix(in srgb, var(--color-surface-700) 70%, transparent);
+		border-radius: 4px;
+		padding: 0.75rem;
+		overflow: auto;
+		white-space: pre-wrap;
+		word-break: break-all;
+		color: rgb(var(--term-text));
+	}
+	.code-pane ::selection {
+		background: rgb(var(--term-info) / 0.3);
+		color: #fff;
+	}
 
-  .btn-danger {
-    @apply btn;
-    background: linear-gradient(180deg, rgb(var(--c-red-500)), rgb(var(--c-red-600)));
-    border: 1px solid rgb(var(--c-red-700) / 0.6);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.22),
-      0 4px 16px rgb(var(--c-red-500) / 0.25),
-      0 2px 6px rgb(0 0 0 / 0.35);
-  }
-  .btn-danger:hover:not(:disabled) {
-    background: linear-gradient(180deg, rgb(var(--c-red-400)), rgb(var(--c-red-500)));
-  }
+	/* The sidebar's glass skin without its width: the phone drawer and the
+	   desktop rail (which adds PalStudio's `.sidebar`) share it. */
+	.sidebar-skin {
+		border-right: 1px solid color-mix(in srgb, var(--color-surface-700) 40%, transparent);
+		background: linear-gradient(
+			180deg,
+			color-mix(in srgb, var(--color-surface-900) 82%, transparent),
+			color-mix(in srgb, var(--color-surface-950) 88%, transparent)
+		);
+		backdrop-filter: blur(12px);
+	}
 
-  .btn-success {
-    @apply btn;
-    background: linear-gradient(180deg, rgb(var(--c-teal-500)), rgb(var(--c-teal-600)));
-    border: 1px solid rgb(var(--c-teal-700) / 0.6);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.22),
-      0 4px 16px rgb(var(--c-teal-500) / 0.25),
-      0 2px 6px rgb(0 0 0 / 0.35);
-  }
-  .btn-success:hover:not(:disabled) {
-    background: linear-gradient(180deg, rgb(var(--c-teal-400)), rgb(var(--c-teal-500)));
-  }
+	/* Live state of a server or a player. */
+	.status-dot {
+		width: 8px;
+		height: 8px;
+		border-radius: 999px;
+		display: inline-block;
+		flex-shrink: 0;
+	}
+	.status-dot.running {
+		background: var(--color-success-400);
+		box-shadow: 0 0 8px color-mix(in srgb, var(--color-success-400) 60%, transparent);
+	}
+	.status-dot.stopped {
+		background: var(--color-error-400);
+		box-shadow: 0 0 8px color-mix(in srgb, var(--color-error-400) 40%, transparent);
+	}
+	.status-dot.starting {
+		background: var(--color-warning-400);
+		box-shadow: 0 0 8px color-mix(in srgb, var(--color-warning-400) 40%, transparent);
+		animation: omnipal-dot-pulse 1s infinite;
+	}
+	/* A restart in flight: the old server is going down and a new one is
+	   loading. Pulsing until the new world answers. */
+	.status-dot.restarting {
+		background: var(--color-primary-400);
+		box-shadow: 0 0 8px color-mix(in srgb, var(--color-primary-400) 50%, transparent);
+		animation: omnipal-dot-pulse 1s infinite;
+	}
+	.status-dot.stopping {
+		background: var(--color-warning-400);
+		box-shadow: 0 0 8px color-mix(in srgb, var(--color-warning-400) 40%, transparent);
+		animation: omnipal-dot-pulse 1.6s infinite;
+	}
+	.status-dot.crashed {
+		background: var(--color-error-400);
+		box-shadow: 0 0 8px color-mix(in srgb, var(--color-error-400) 60%, transparent);
+		animation: omnipal-dot-pulse 0.7s infinite;
+	}
 
-  .btn-ghost {
-    @apply btn;
-    background: transparent;
-    text-shadow: none;
-    color: rgb(var(--deep-300));
-    border: 2px solid transparent;
-    box-shadow: none;
-  }
-  .btn-ghost:hover:not(:disabled) {
-    background: rgb(var(--deep-700) / 0.6);
-    color: rgb(var(--deep-100));
-    filter: none;
-  }
-  .btn-ghost:active:not(:disabled) { transform: none; }
+	/* Modal layer. The overlay is a padded, scrollable fixed layer and the
+	   panel centers itself with margin:auto, which is overflow-safe: a panel
+	   taller than the viewport scrolls from its top edge instead of being
+	   clipped the way flex/grid centering clips it. The horizontal axis
+	   never scrolls — oversized content must wrap or shrink. */
+	.modal-backdrop {
+		background: rgb(0 0 0 / 0.6);
+		backdrop-filter: blur(4px);
+	}
+	.modal-overlay {
+		position: fixed;
+		inset: 0;
+		z-index: 50;
+		display: flex;
+		padding: 1rem;
+		overflow-y: auto;
+		overflow-x: hidden;
+		overscroll-behavior: contain;
+		background: rgb(0 0 0 / 0.6);
+		backdrop-filter: blur(4px);
+	}
+	.modal-panel {
+		width: 100%;
+		min-width: 0;
+		margin: auto;
+	}
+	/* Footer pinned to the visible bottom of a long panel. */
+	.modal-footer {
+		position: sticky;
+		bottom: 0;
+		margin: 1.25rem -1.25rem -1.25rem;
+		padding: 0.75rem 1.25rem 1rem;
+		display: flex;
+		justify-content: flex-end;
+		gap: 0.5rem;
+		border-top: 1px solid color-mix(in srgb, var(--color-surface-700) 50%, transparent);
+		background: var(--color-surface-900);
+		border-radius: 0 0 6px 6px;
+	}
 
-  .input {
-    @apply rounded-md px-3 py-2.5 font-body text-sm transition-all duration-150;
-    background: rgb(var(--deep-900));
-    border: 1px solid rgb(var(--deep-600) / 0.7);
-    color: rgb(var(--deep-50));
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.35);
-  }
-  .input::placeholder { color: rgb(var(--deep-400)); }
-  .input:focus {
-    outline: none;
-    border-color: rgb(var(--pal-500));
-    box-shadow:
-      0 0 0 2px rgb(var(--pal-500) / 0.25),
-      0 0 12px rgb(var(--pal-500) / 0.12);
-  }
-  .input:disabled { opacity: 0.5; cursor: not-allowed; }
-  select.input option { background: rgb(var(--deep-900)); color: rgb(var(--deep-50)); }
+	/* The server console. */
+	.terminal-surface {
+		background: rgb(var(--term-bg));
+		border: 1px solid color-mix(in srgb, var(--color-surface-700) 70%, transparent);
+		border-radius: 6px;
+		box-shadow:
+			inset 0 2px 8px rgb(0 0 0 / 0.5),
+			0 6px 18px rgb(0 0 0 / 0.35);
+		color: rgb(var(--term-text));
+	}
+	.terminal-surface ::selection {
+		background: rgb(var(--term-info) / 0.3);
+		color: #fff;
+	}
+	.terminal-surface :focus-visible {
+		outline-color: rgb(var(--term-info));
+	}
+	/* Controls inside the dark viewport: they never follow the palette. */
+	.term-input {
+		height: 1.875rem;
+		padding: 0 0.5rem;
+		border-radius: 4px;
+		border: 1px solid rgb(255 255 255 / 0.14);
+		background: rgb(0 0 0 / 0.35);
+		color: rgb(var(--term-text));
+		font-size: 0.75rem;
+		line-height: 1;
+		outline: none;
+		transition: border-color 0.15s ease-out;
+	}
+	.term-input::placeholder {
+		color: rgb(148 163 184 / 0.8);
+	}
+	.term-input:focus {
+		border-color: rgb(var(--term-info) / 0.6);
+	}
+	select.term-input {
+		appearance: none;
+		padding-right: 1.5rem;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+		background-repeat: no-repeat;
+		background-position: right 0.375rem center;
+		background-size: 0.875rem;
+		cursor: pointer;
+	}
+	select.term-input option {
+		background-color: rgb(var(--term-bg));
+		color: rgb(var(--term-text));
+	}
+	.term-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.875rem;
+		height: 1.875rem;
+		flex-shrink: 0;
+		border-radius: 4px;
+		color: #94a3b8;
+		cursor: pointer;
+		transition: all 0.15s ease-out;
+	}
+	.term-btn:hover {
+		background: rgb(255 255 255 / 0.08);
+		color: #e2e8f0;
+	}
+	.term-btn.is-on {
+		background: rgb(var(--term-info) / 0.16);
+		color: rgb(var(--term-info));
+	}
+	.terminal-surface input[type='checkbox'] {
+		background: rgb(0 0 0 / 0.4);
+		border-color: rgb(255 255 255 / 0.25);
+	}
 
-  .badge {
-    @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold uppercase tracking-wider;
-    font-family: 'Montserrat', system-ui, sans-serif;
-  }
+	.terminal-line-error { color: rgb(var(--term-error)); border-left: 2px solid rgb(var(--term-error) / 0.25); padding-left: 0.5rem; }
+	.terminal-line-warn { color: rgb(var(--term-warn)); border-left: 2px solid rgb(var(--term-warn) / 0.25); padding-left: 0.5rem; }
+	.terminal-line-info { color: rgb(var(--term-info)); border-left: 2px solid rgb(var(--term-info) / 0.25); padding-left: 0.5rem; }
+	.terminal-line-debug { color: rgb(var(--term-debug)); border-left: 2px solid rgb(var(--term-debug) / 0.25); padding-left: 0.5rem; }
+	.terminal-line-local { color: rgb(var(--term-local)); border-left: 2px solid rgb(var(--term-local) / 0.25); padding-left: 0.5rem; }
+	.terminal-line-plain { color: rgb(var(--term-text)); }
 
-  .badge-running {
-    @apply badge;
-    background: rgb(var(--c-teal-500) / 0.15);
-    color: rgb(var(--c-teal-400));
-    border: 1px solid rgb(var(--c-teal-500) / 0.3);
-  }
-  .badge-stopped {
-    @apply badge;
-    background: rgb(var(--c-red-500) / 0.15);
-    color: rgb(var(--c-red-400));
-    border: 1px solid rgb(var(--c-red-500) / 0.3);
-  }
-  .badge-warn {
-    @apply badge;
-    background: rgb(var(--c-yellow-500) / 0.15);
-    color: rgb(var(--c-yellow-400));
-    border: 1px solid rgb(var(--c-yellow-500) / 0.3);
-  }
-  .badge-info {
-    @apply badge;
-    background: rgb(var(--pal-500) / 0.15);
-    color: rgb(var(--pal-300));
-    border: 1px solid rgb(var(--pal-500) / 0.3);
-  }
+	/* Brand gem: the OmniPal mark glows in the active accent and bobs
+	   gently — alive, not blinking. */
+	.brand-gem {
+		filter: drop-shadow(0 0 22px color-mix(in srgb, var(--color-primary-400) 35%, transparent));
+		animation: omnipal-gem-float 6s ease-in-out infinite;
+	}
 
-  .pal-border {
-    border: 1px solid rgb(var(--deep-500) / 0.8);
-    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  }
+	/* Palette preview: three cells pulled straight from the palette files, so
+	   a swatch can never drift from what the theme actually paints. */
+	.theme-swatch {
+		display: inline-flex;
+		width: 2rem;
+		height: 1rem;
+		flex-shrink: 0;
+		border: 1px solid var(--color-surface-600);
+		border-radius: 3px;
+		overflow: hidden;
+	}
+	.theme-swatch > i {
+		flex: 1 1 0;
+	}
 
-  /* Recessed well: panels, meters and grouped controls sit in this. */
-  .pal-slot {
-    @apply rounded-md;
-    background: rgb(var(--deep-950) / 0.55);
-    border: 1px solid rgb(var(--deep-600) / 0.5);
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.3);
-  }
+	/* Form caption above a control. */
+	.form-label {
+		display: block;
+		margin-bottom: 0.25rem;
+		font-size: 0.6875rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		color: var(--color-surface-400);
+	}
+	.form-label-optional {
+		margin-left: 0.375rem;
+		font-weight: 400;
+		text-transform: none;
+		letter-spacing: normal;
+		color: var(--color-surface-500);
+	}
 
-  /* Toast frame. */
-  .pal-toast {
-    @apply rounded-lg;
-    border: 1px solid rgb(var(--deep-500) / 0.5);
-    box-shadow:
-      0 8px 24px rgb(0 0 0 / 0.45),
-      inset 0 1px 0 rgb(255 255 255 / 0.06);
-  }
+	/* Explanatory line under a control or a card. */
+	.hint {
+		font-size: 0.75rem;
+		line-height: 1.55;
+		color: var(--color-surface-400);
+	}
 
-  /* Progress: sleek accent-gradient bar with a soft glow (theme-following,
-     no Minecraft XP segments). */
-  .pal-progress {
-    height: 6px;
-    background: rgb(var(--deep-950));
-    border: 1px solid rgb(var(--deep-600) / 0.5);
-    border-radius: 999px;
-    overflow: hidden;
-  }
-  .pal-progress > span {
-    display: block;
-    height: 100%;
-    background: linear-gradient(90deg, rgb(var(--pal-600)), rgb(var(--pal-400)));
-    box-shadow: 0 0 8px rgb(var(--pal-400) / 0.4);
-    transition: width 300ms ease;
-  }
+	/* Sub-navigation inside a page (Settings sections): the sidebar's
+	   nav-link on a transparent rail. */
+	.section-nav {
+		display: flex;
+		flex-direction: column;
+		gap: 0.125rem;
+	}
+	.section-nav-link {
+		display: flex;
+		align-items: center;
+		gap: 0.625rem;
+		padding: 0.5rem 0.75rem;
+		border-radius: 4px;
+		font-size: 0.8125rem;
+		font-weight: 500;
+		color: var(--color-surface-300);
+		border: 2px solid transparent;
+		text-align: left;
+		width: 100%;
+		transition: all 0.15s ease-out;
+	}
+	.section-nav-link:hover {
+		background: color-mix(in srgb, var(--color-surface-800) 50%, transparent);
+		color: var(--color-surface-100);
+	}
+	.section-nav-link[aria-current='page'] {
+		background: color-mix(in srgb, var(--color-primary-500) 10%, transparent);
+		border-color: color-mix(in srgb, var(--color-primary-500) 30%, transparent);
+		color: var(--color-primary-300);
+		box-shadow: 0 0 12px color-mix(in srgb, var(--color-primary-500) 10%, transparent);
+	}
+	.section-nav-hint {
+		display: block;
+		font-size: 0.6875rem;
+		font-weight: 400;
+		color: var(--color-surface-400);
+	}
 
-  /* Accent rule under page titles. */
-  .accent-divider {
-    height: 2px;
-    background: linear-gradient(90deg, rgb(var(--pal-500) / 0.9), transparent);
-    border-radius: 1px;
-  }
+	/* Segmented control: a row of exclusive choices (modes, ranges). */
+	.segmented {
+		display: inline-flex;
+		gap: 0.125rem;
+		padding: 0.125rem;
+		border: 1px solid color-mix(in srgb, var(--color-surface-600) 50%, transparent);
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--color-surface-950) 50%, transparent);
+	}
+	.segmented > * {
+		padding: 0.25rem 0.75rem;
+		border-radius: 3px;
+		font-size: 0.75rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--color-surface-300);
+		transition: all 0.15s ease-out;
+	}
+	.segmented > *:hover {
+		background: color-mix(in srgb, var(--color-surface-700) 60%, transparent);
+		color: var(--color-surface-50);
+	}
+	.segmented > [aria-pressed='true'],
+	.segmented > [aria-selected='true'] {
+		background: var(--color-primary-500);
+		color: var(--color-primary-contrast-500);
+	}
 
-  /* Brand gem: the Omnipal mark glows in the active accent color and
-     bobs gently — alive, not blinking. */
-  .brand-gem {
-    filter: drop-shadow(0 0 22px rgb(var(--pal-500) / 0.35));
-    animation: gem-float 6s ease-in-out infinite;
-  }
-  @keyframes gem-float {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-6px); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .brand-gem { animation: none; }
-  }
+	/* Pill group: same control with square joins (source switch, views). */
+	.pill-group {
+		display: inline-flex;
+		border: 1px solid color-mix(in srgb, var(--color-surface-600) 45%, transparent);
+		border-radius: 4px;
+		overflow: hidden;
+		background: color-mix(in srgb, var(--color-surface-950) 40%, transparent);
+	}
+	.pill-group > * {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		padding: 0.375rem 0.75rem;
+		font-size: 0.75rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--color-surface-300);
+		transition: all 0.15s ease-out;
+	}
+	.pill-group > * + * {
+		border-left: 1px solid color-mix(in srgb, var(--color-surface-600) 45%, transparent);
+	}
+	.pill-group > *:hover {
+		color: var(--color-surface-50);
+		background: color-mix(in srgb, var(--color-surface-700) 50%, transparent);
+	}
+	.pill-group > [aria-selected='true'] {
+		background: color-mix(in srgb, var(--color-primary-500) 15%, transparent);
+		color: var(--color-surface-50);
+	}
 
-  /* Active sidebar entry: glowing accent rail, like a selected menu row. */
-  .nav-active {
-    position: relative;
-    background: rgb(var(--pal-500) / 0.12);
-    border-color: rgb(var(--pal-400) / 0.55);
-    color: rgb(var(--pal-300));
-  }
-  .nav-active::before {
-    content: '';
-    position: absolute;
-    left: -1px;
-    top: 18%;
-    bottom: 18%;
-    width: 3px;
-    border-radius: 2px;
-    background: rgb(var(--pal-400));
-    box-shadow: 0 0 10px rgb(var(--pal-400) / 0.55);
-  }
+	/* A single pill of the same family (section filters, lone toggles). */
+	.pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		padding: 0.375rem 0.75rem;
+		border: 1px solid color-mix(in srgb, var(--color-surface-600) 45%, transparent);
+		border-radius: 4px;
+		background: color-mix(in srgb, var(--color-surface-950) 40%, transparent);
+		font-size: 0.75rem;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--color-surface-300);
+		cursor: pointer;
+		transition: all 0.15s ease-out;
+	}
+	.pill:hover {
+		color: var(--color-surface-50);
+		background: color-mix(in srgb, var(--color-surface-700) 50%, transparent);
+	}
+	.pill[aria-selected='true'],
+	.pill[aria-pressed='true'] {
+		background: color-mix(in srgb, var(--color-primary-500) 15%, transparent);
+		border-color: color-mix(in srgb, var(--color-primary-500) 55%, transparent);
+		color: var(--color-surface-50);
+	}
 
-  /* Dark scrim shared by every modal/popover backdrop. */
-  .modal-backdrop {
-    background: rgb(var(--color-overlay) / 0.85);
-    backdrop-filter: blur(4px);
-  }
-
-  /* Canonical modal overlay: a padded, scrollable fixed layer. The panel
-     centers itself with margin:auto, which is overflow-safe — a panel taller
-     than the viewport scrolls from its top edge instead of being clipped the
-     way flex/grid centering clips it. The horizontal axis never scrolls:
-     oversized content must wrap or shrink, so popups never grow a second
-     (horizontal) scrollbar. */
-  .modal-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 50;
-    display: flex;
-    padding: 1rem;
-    overflow-y: auto;
-    overflow-x: hidden;
-    overscroll-behavior: contain;
-    background: rgb(var(--color-overlay) / 0.85);
-    backdrop-filter: blur(4px);
-  }
-  /* Content box inside .modal-overlay: full width up to its max-w-* utility,
-     able to shrink below content size so wide rows can't push it out. */
-  .modal-panel {
-    width: 100%;
-    min-width: 0;
-    margin: auto;
-  }
-  /* Footer pinned to the visible bottom of a long .modal-panel: stays put
-     while the overlay scrolls. */
-  .modal-footer {
-    position: sticky;
-    bottom: 0;
-    margin: 1rem -1.25rem -1.25rem;
-    padding: 0.75rem 1.25rem 1rem;
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    border-top: 1px solid rgb(var(--deep-600) / 0.4);
-    background: rgb(var(--deep-900));
-    border-radius: 0 0 0.5rem 0.5rem;
-  }
-
-  .terminal-surface {
-    background: rgb(var(--term-bg));
-    border: 1px solid rgb(var(--deep-600) / 0.6);
-    box-shadow:
-      inset 0 2px 8px rgb(0 0 0 / 0.5),
-      0 6px 18px rgb(0 0 0 / 0.35);
-  }
-
-  .terminal-line-error { color: rgb(var(--term-error)); border-left: 2px solid rgb(var(--term-error) / 0.25); padding-left: 0.5rem; }
-  .terminal-line-warn { color: rgb(var(--term-warn)); border-left: 2px solid rgb(var(--term-warn) / 0.25); padding-left: 0.5rem; }
-  .terminal-line-info { color: rgb(var(--term-info)); border-left: 2px solid rgb(var(--term-info) / 0.25); padding-left: 0.5rem; }
-  .terminal-line-debug { color: rgb(var(--term-debug)); border-left: 2px solid rgb(var(--term-debug) / 0.25); padding-left: 0.5rem; }
-  .terminal-line-local { color: rgb(var(--term-local)); border-left: 2px solid rgb(var(--term-local) / 0.25); padding-left: 0.5rem; }
-  .terminal-line-plain { color: rgb(var(--term-text)); }
+	/* Toggle switch (role="switch"). */
+	.switch {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.switch-track {
+		position: relative;
+		display: inline-flex;
+		height: 1.25rem;
+		width: 2.25rem;
+		flex-shrink: 0;
+		align-items: center;
+		border-radius: 999px;
+		background: var(--color-surface-600);
+		transition: background-color 0.15s ease-out;
+	}
+	.switch-thumb {
+		display: inline-block;
+		height: 1rem;
+		width: 1rem;
+		border-radius: 999px;
+		background: #fff;
+		box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+		transition: transform 0.15s ease-out;
+	}
+	.switch[aria-checked='true'] .switch-track {
+		background: var(--color-primary-500);
+	}
+	.switch[aria-checked='true'] .switch-thumb {
+		transform: translateX(1rem);
+	}
+	.switch:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
 }
 
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  display: inline-block;
+@media (prefers-reduced-motion: reduce) {
+	.brand-gem {
+		animation: none;
+	}
 }
-
-.status-dot.running { background: rgb(var(--c-teal-400)); box-shadow: 0 0 8px rgb(var(--c-teal-400) / 0.6); }
-.status-dot.stopped { background: rgb(var(--c-red-400)); box-shadow: 0 0 8px rgb(var(--c-red-400) / 0.4); }
-.status-dot.starting { background: rgb(var(--c-yellow-400)); box-shadow: 0 0 8px rgb(var(--c-yellow-400) / 0.4); animation: pulse 1s infinite; }
-/* A restart in flight: the old server is going down and a new one is
-   loading. Pulsing until the new world answers. */
-.status-dot.restarting { background: rgb(var(--pal-400)); box-shadow: 0 0 8px rgb(var(--pal-400) / 0.5); animation: pulse 1s infinite; }
-.status-dot.stopping { background: rgb(var(--c-yellow-400)); box-shadow: 0 0 8px rgb(var(--c-yellow-400) / 0.4); animation: pulse 1.6s infinite; }
-.status-dot.crashed { background: rgb(var(--c-red-400)); box-shadow: 0 0 8px rgb(var(--c-red-400) / 0.6); animation: pulse 0.7s infinite; }
 
 /* -- UI density (Settings ▸ Appearance) -----------------------------------
    `compact` tightens the chrome paddings; everything else is rem-based and
@@ -735,19 +1809,18 @@
    (unlayered) rules so they always win over the component layer. */
 :root[data-density='compact'] .card { padding: 0.875rem; }
 :root[data-density='compact'] .card-header { margin-bottom: 0.625rem; padding-bottom: 0.375rem; }
-:root[data-density='compact'] .btn { padding-top: 0.5rem; padding-bottom: 0.5rem; padding-left: 0.875rem; padding-right: 0.875rem; }
+:root[data-density='compact'] .btn { padding-top: 0.375rem; padding-bottom: 0.375rem; }
 
 /* -- Phones ---------------------------------------------------------------
    16px form text stops iOS Safari zooming the page on every focus; tighter
-   chrome gives content the width back. Plain rules so they beat utilities'
-   text-xs on inputs (the !important is scoped to form controls only). */
+   chrome gives content the width back. */
 @media (max-width: 767px) {
-  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
-  select,
-  textarea {
-    font-size: 16px !important;
-  }
-  .card { padding: 1rem; }
-  .modal-overlay { padding: 0.5rem; }
-  .modal-footer { margin: 1rem -1rem -1rem; padding: 0.75rem 1rem 1rem; flex-wrap: wrap; }
+	input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+	select,
+	textarea {
+		font-size: 16px !important;
+	}
+	.card { padding: 1rem; }
+	.modal-overlay { padding: 0.5rem; }
+	.modal-footer { margin: 1rem -1rem -1rem; padding: 0.75rem 1rem 1rem; flex-wrap: wrap; }
 }

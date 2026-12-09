@@ -34,12 +34,12 @@
   }
 </script>
 
-<div class="flex items-start gap-2 p-2 bg-deep-800/50 rounded border border-deep-600/30">
+<div class="flex items-start gap-2 p-2 bg-surface-800/50 rounded border border-surface-600/30">
   <div class="flex flex-col gap-1 shrink-0">
     <select
       value={entry.type}
       onchange={(e) => handleTypeChange((e.target as HTMLSelectElement).value)}
-      class="bg-deep-900 text-deep-200 text-xs border border-deep-600/40 rounded px-1 py-1 w-20"
+      class="bg-surface-900 text-surface-200 text-xs border border-surface-600/40 rounded px-1 py-1 w-20"
     >
       {#each typeOptions as opt}
         <option value={opt} selected={entry.type === opt}>{opt}</option>
@@ -51,7 +51,7 @@
       <textarea
         value={String(entry.value)}
         oninput={(e) => handleValueChange((e.target as HTMLTextAreaElement).value)}
-        class="w-full bg-deep-900 text-deep-100 text-xs border border-deep-600/40 rounded px-2 py-1 font-mono"
+        class="w-full bg-surface-900 text-surface-100 text-xs border border-surface-600/40 rounded px-2 py-1 font-mono"
         rows="2"
         placeholder="Shell command..."
       ></textarea>
@@ -62,31 +62,31 @@
           value={Number(entry.value) || 5}
           oninput={(e) => handleValueChange(parseInt((e.target as HTMLInputElement).value) || 5)}
           min="1" max="600"
-          class="w-20 bg-deep-900 text-deep-100 text-xs border border-deep-600/40 rounded px-2 py-1"
+          class="w-20 bg-surface-900 text-surface-100 text-xs border border-surface-600/40 rounded px-2 py-1"
         />
-        <span class="text-deep-400 text-xs">seconds</span>
+        <span class="text-muted text-xs">seconds</span>
       </div>
     {:else}
       <input
         type="text"
         value={String(entry.value)}
         oninput={(e) => handleValueChange((e.target as HTMLInputElement).value)}
-        class="w-full bg-deep-900 text-deep-100 text-xs border border-deep-600/40 rounded px-2 py-1"
+        class="w-full bg-surface-900 text-surface-100 text-xs border border-surface-600/40 rounded px-2 py-1"
         placeholder={entry.type === 'announce' ? 'Backing up…' : 'Comment text...'}
       />
     {/if}
     {#if testResult}
-      <div class="mt-1.5 p-1.5 rounded bg-deep-900/80 border border-deep-600/30 font-mono text-xs max-h-24 overflow-y-auto">
+      <div class="mt-1.5 p-1.5 rounded bg-surface-900/80 border border-surface-600/30 font-mono text-xs max-h-24 overflow-y-auto">
         <div class="flex items-center gap-2 mb-0.5">
-          <span class="text-deep-400 uppercase tracking-wider text-[10px]">exit {testResult.exit_code}</span>
+          <span class="text-muted uppercase tracking-wider text-[10px]">exit {testResult.exit_code}</span>
           {#if testResult.exit_code === 0}
-            <span class="text-green-500 text-[10px]">OK</span>
+            <span class="text-success-500 text-[10px]">OK</span>
           {:else}
-            <span class="text-red-400 text-[10px]">FAIL</span>
+            <span class="text-error-400 text-[10px]">FAIL</span>
           {/if}
-          <button onclick={() => testResult = null} class="ml-auto text-deep-400 hover:text-deep-300 text-[10px]">&times;</button>
+          <button onclick={() => testResult = null} class="ml-auto text-muted hover:text-surface-300 text-[10px]">&times;</button>
         </div>
-        <pre class="text-deep-200 whitespace-pre-wrap break-all">{testResult.output}</pre>
+        <pre class="text-surface-200 whitespace-pre-wrap break-all">{testResult.output}</pre>
       </div>
     {/if}
   </div>
@@ -94,9 +94,9 @@
     <button
       onclick={testEntry}
       disabled={testing}
-      class="text-pal-400 hover:text-pal-300 transition text-xs px-1 py-0.5 disabled:opacity-30"
+      class="text-primary-400 hover:text-primary-300 transition text-xs px-1 py-0.5 disabled:opacity-30"
       title="Test this command"
     >{testing ? '...' : 'Test'}</button>
-    <button onclick={ondelete} class="text-deep-400 hover:text-red-400 transition text-xs px-1 py-0.5">&times;</button>
+    <button onclick={ondelete} class="text-muted hover:text-error-400 transition text-xs px-1 py-0.5">&times;</button>
   </div>
 </div>

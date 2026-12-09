@@ -1,12 +1,18 @@
 <script lang="ts">
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { activeInstanceId, activePermissions } from '$stores/instances';
+  import { activeInstance, activeInstanceId, activePermissions } from '$stores/instances';
   import type { PlayerRecord, WhitelistDoc, WhitelistEntry, BanEntry, Player } from '$types/index';
   import PlayerTable from '$lib/components/players/PlayerTable.svelte';
   import PlayerActionDialog from '$lib/components/players/PlayerActionDialog.svelte';
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
-  import { Users, RotateCw, Search, ListChecks, Ban as BanIcon, History, Plus, X, Loader2, ShieldOff } from '@lucide/svelte';
+  import PageHeader from '$components/ui/PageHeader.svelte';
+  import Tabs from '$components/ui/Tabs.svelte';
+  import Callout from '$components/ui/Callout.svelte';
+  import Field from '$components/ui/Field.svelte';
+  import Switch from '$components/ui/Switch.svelte';
+  import type { TabItem } from '$components/ui/types';
+  import { Users, RotateCw, Search, ListChecks, Ban as BanIcon, History, Plus, X, Loader2 } from '@lucide/svelte';
 
   type Tab = 'online' | 'all' | 'whitelist' | 'bans';
   type PlayerAction = 'kick' | 'ban' | 'unban' | 'whitelist_add' | 'whitelist_remove' | 'forget';
@@ -153,58 +159,48 @@
     busy = false;
   }
 
-  const tabs = $derived([
-    { id: 'online' as const, label: 'Online', icon: Users, count: onlinePlayers.length },
-    { id: 'all' as const, label: 'All players', icon: History, count: history.length },
-    { id: 'whitelist' as const, label: 'Whitelist', icon: ListChecks, count: whitelistEntries.length },
-    { id: 'bans' as const, label: 'Bans', icon: BanIcon, count: bans.length },
+  const tabs = $derived<TabItem<Tab>[]>([
+    { id: 'online', label: 'Online', icon: Users, count: onlinePlayers.length },
+    { id: 'all', label: 'All players', icon: History, count: history.length },
+    { id: 'whitelist', label: 'Whitelist', icon: ListChecks, count: whitelistEntries.length },
+    { id: 'bans', label: 'Bans', icon: BanIcon, count: bans.length },
   ]);
 </script>
 
-<div class="space-y-4">
-  <div class="flex flex-wrap items-end justify-between gap-3">
-    <div>
-      <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Players</h1>
-      <div class="accent-divider mt-2 w-32"></div>
-    </div>
-    <button onclick={() => load()} class="btn-ghost p-2" title="Refresh"><RotateCw size={14} /></button>
-  </div>
+<div class="page">
+  <PageHeader title="Players" subtitle={$activeInstance ? `Who is on ${$activeInstance.name}, and who has been` : ''}>
+    {#snippet actions()}
+      <button type="button" onclick={() => load()} disabled={loading} class="btn btn-neutral btn-sm gap-2">
+        <RotateCw size={13} /> Refresh
+      </button>
+    {/snippet}
+  </PageHeader>
 
   {#if !restOk}
-    <div class="card border-yellow-500/40 text-xs text-deep-300 flex items-start gap-2">
-      <ShieldOff size={14} class="text-yellow-400 mt-0.5 shrink-0" />
-      <span>
+    <Callout tone="warning">
+      <p>
         {running
           ? 'The game REST API is not answering — is RESTAPIEnabled pinned and the AdminPassword set? The online list and moderation need it.'
           : 'The server is stopped; the online list needs it running.'}
-        {#if restError}<span class="text-deep-400 block font-mono text-[10px] mt-1">{restError}</span>{/if}
-      </span>
-    </div>
+      </p>
+      {#if restError}<p class="mt-1 font-mono text-xs opacity-80">{restError}</p>{/if}
+    </Callout>
   {/if}
 
-  <div class="flex flex-wrap gap-1 border-b border-deep-600/30 pb-px" role="tablist">
-    {#each tabs as t (t.id)}
-      <button role="tab" aria-selected={tab === t.id} onclick={() => (tab = t.id)}
-              class="text-xs px-4 py-2 uppercase tracking-wider font-semibold transition rounded-t flex items-center gap-1.5
-                     {tab === t.id ? 'bg-deep-800/60 text-strong border-b-2 border-pal-500' : 'text-deep-400 hover:text-deep-200'}">
-        <t.icon size={12} /> {t.label}
-        {#if t.count !== undefined}<span class="text-deep-400">({t.count})</span>{/if}
-      </button>
-    {/each}
-  </div>
+  <Tabs tabs={tabs} bind:value={tab} label="Player views" />
 
   {#if tab === 'online' || tab === 'all'}
     <div class="card">
-      <div class="flex flex-wrap items-center gap-2 mb-3">
-        <div class="relative flex-1 min-w-48">
-          <Search size={13} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-deep-400" />
-          <input bind:value={query} class="input w-full text-xs py-1.5 pl-8" placeholder="Search name or userId…" />
+      <div class="mb-3 flex flex-wrap items-center gap-2">
+        <div class="relative min-w-48 flex-1">
+          <Search size={13} class="text-muted pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2" />
+          <input bind:value={query} class="input pl-8" placeholder="Search name or userId…" aria-label="Search players" />
         </div>
       </div>
       {#if loading && history.length === 0}
-        <p class="text-center py-8 text-xs text-deep-400"><Loader2 size={14} class="inline animate-spin" /> Loading…</p>
+        <p class="text-muted flex items-center justify-center gap-2 py-8 text-sm"><Loader2 size={14} class="animate-spin" /> Loading…</p>
       {:else if filtered.length === 0}
-        <p class="text-center py-8 text-xs text-deep-400">
+        <p class="text-muted py-8 text-center text-sm">
           {tab === 'online' ? 'Nobody is online right now.' : 'No player history yet — records appear when players join.'}
         </p>
       {:else}
@@ -213,88 +209,76 @@
       {/if}
     </div>
   {:else if tab === 'whitelist'}
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <div class="card lg:col-span-2">
-        <div class="flex items-center justify-between mb-3">
-          <h2 class="card-header !mb-0">Whitelist ({whitelistEntries.length})</h2>
-          <button onclick={() => whitelist && api.updateWhitelist({ enabled: !whitelist.enabled }).then(() => load(true))}
-                  disabled={!can.ban || !whitelist}
-                  class="text-xs px-3 py-1.5 border {whitelist?.enabled ? 'border-teal-500/40 text-teal-300' : 'border-deep-600/40 text-deep-300'} uppercase tracking-wider">
-            {whitelist?.enabled ? 'Enforced — click to disable' : 'Disabled — click to enforce'}
-          </button>
+        <div class="mb-1 flex flex-wrap items-center justify-between gap-3">
+          <h2 class="card-header mb-0!">Whitelist ({whitelistEntries.length})</h2>
+          <Switch checked={whitelist?.enabled ?? false} disabled={!can.ban || !whitelist} name="Enforce the whitelist"
+                  onchange={() => whitelist && api.updateWhitelist({ enabled: !whitelist.enabled }).then(() => load(true)).catch((e: any) => addToast(e.message, 'error'))} />
         </div>
-        <p class="text-[11px] text-deep-400 leading-relaxed mb-3">
-          Palworld has no native whitelist. When enabled, the panel polls the game's online list every few seconds and
-          <b class="text-deep-200">kicks any player who is not on this list</b> (by userId or name — names can be spoofed,
+        <p class="hint mb-4">
+          Palworld has no native whitelist. When enforced, the panel polls the game's online list every few seconds and
+          <b class="text-surface-100">kicks any player who is not on this list</b> (by userId or name — names can be spoofed,
           so add the userId once they have joined once). There is a short window between join and kick.
         </p>
-        <div class="space-y-1">
+        <div class="space-y-1.5">
           {#each whitelistEntries as entry (entry.userid ?? entry.name)}
-            <div class="flex justify-between items-center gap-3 p-2 pal-slot text-xs">
+            <div class="well flex items-center justify-between gap-3 px-3 py-2 text-sm">
               <span class="min-w-0">
-                <span class="block font-mono text-deep-200 truncate">{entry.name ?? entry.userid}</span>
-                {#if entry.name && entry.userid}<span class="text-[10px] text-deep-400 font-mono">{entry.userid}</span>{/if}
-                <span class="text-[10px] text-deep-500 block">added by {entry.added_by || '—'}</span>
+                <span class="text-surface-100 block truncate font-mono">{entry.name ?? entry.userid}</span>
+                {#if entry.name && entry.userid}<span class="text-muted font-mono text-xs">{entry.userid}</span>{/if}
+                <span class="text-muted block text-xs">added by {entry.added_by || '—'}</span>
               </span>
               {#if can.ban}
-                <button onclick={() => removeEntry(entry)} class="btn-ghost text-[10px] px-2 py-1 text-red-300 flex items-center gap-1 shrink-0"><X size={11} /> Remove</button>
+                <button type="button" onclick={() => removeEntry(entry)} class="btn btn-ghost btn-sm text-error-300 shrink-0 gap-1"><X size={11} /> Remove</button>
               {/if}
             </div>
           {:else}
-            <p class="text-deep-400 text-center py-6 text-xs">No entries. Whitelist a player from the Players tab, or add one below.</p>
+            <p class="text-muted py-6 text-center text-sm">No entries. Whitelist a player from the Players tab, or add one here.</p>
           {/each}
         </div>
       </div>
-      <div class="card space-y-3">
-        <h2 class="card-header">Add entry</h2>
-        <form onsubmit={addEntry} class="space-y-2 text-xs">
-          <label class="block">
-            <span class="block text-deep-400 uppercase tracking-wider mb-1">userId</span>
-            <input bind:value={newUserId} class="input w-full font-mono" placeholder="steam_7656…" />
-          </label>
-          <label class="block">
-            <span class="block text-deep-400 uppercase tracking-wider mb-1">or name</span>
-            <input bind:value={newName} class="input w-full" placeholder="PlayerName" />
-          </label>
-          <button type="submit" disabled={!can.ban || busy || (!newUserId.trim() && !newName.trim())}
-                  class="btn-primary w-full text-xs py-2 flex items-center justify-center gap-1.5 disabled:opacity-40">
+      <div class="card space-y-4 self-start">
+        <h2 class="card-header">Add an entry</h2>
+        <form onsubmit={addEntry} class="space-y-4">
+          <Field label="userId"><input bind:value={newUserId} class="input font-mono" placeholder="steam_7656…" /></Field>
+          <Field label="or name"><input bind:value={newName} class="input" placeholder="PlayerName" /></Field>
+          <button type="submit" disabled={!can.ban || busy || (!newUserId.trim() && !newName.trim())} class="btn btn-primary w-full gap-1.5">
             <Plus size={13} /> Add to whitelist
           </button>
         </form>
         {#if whitelist}
-          <label class="block text-xs">
-            <span class="block text-deep-400 uppercase tracking-wider mb-1">Kick message</span>
-            <input value={whitelist.message}
-                   onchange={(e) => api.updateWhitelist({ message: (e.currentTarget as HTMLInputElement).value }).then(() => load(true))}
-                   class="input w-full" maxlength="200" />
-          </label>
+          <Field label="Kick message" hint="Shown to a player who is kicked for not being on the list.">
+            <input value={whitelist.message} class="input" maxlength="200"
+                   onchange={(e) => api.updateWhitelist({ message: (e.currentTarget as HTMLInputElement).value }).then(() => load(true)).catch((err: any) => addToast(err.message, 'error'))} />
+          </Field>
         {/if}
       </div>
     </div>
   {:else if tab === 'bans'}
     <div class="card">
       <h2 class="card-header">Ban ledger ({bans.length})</h2>
-      <p class="text-[11px] text-deep-400 leading-relaxed mb-3">
+      <p class="hint mb-4">
         Palworld never lists its bans back, so the panel keeps this ledger for every ban it performs. Unbanning calls the
         game REST API and drops the ledger row.
       </p>
-      <div class="space-y-1">
+      <div class="space-y-1.5">
         {#each bans as b (b.userid)}
-          <div class="flex justify-between items-center gap-3 p-2 pal-slot text-xs">
+          <div class="well flex items-center justify-between gap-3 px-3 py-2 text-sm">
             <span class="min-w-0">
-              <span class="block font-mono text-deep-200 truncate">{b.name ?? b.userid}</span>
-              <span class="text-[10px] text-deep-400">
+              <span class="text-surface-100 block truncate font-mono">{b.name ?? b.userid}</span>
+              <span class="text-muted text-xs">
                 {#if b.name}{b.userid} · {/if}
                 {#if b.reason}{b.reason} · {/if}
                 banned by {b.banned_by || '—'} {new Date(b.banned_at).toLocaleDateString()}
               </span>
             </span>
             {#if can.ban}
-              <button onclick={() => unban(b.userid)} class="btn-ghost text-[10px] px-2 py-1 text-teal-300">Unban</button>
+              <button type="button" onclick={() => unban(b.userid)} class="btn btn-ghost btn-sm text-success-300 shrink-0">Unban</button>
             {/if}
           </div>
         {:else}
-          <p class="text-deep-400 text-center py-6 text-xs">No bans recorded.</p>
+          <p class="text-muted py-6 text-center text-sm">No bans recorded.</p>
         {/each}
       </div>
     </div>

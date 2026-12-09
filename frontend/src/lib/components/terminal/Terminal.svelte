@@ -7,6 +7,7 @@
 <script lang="ts">
   import { Filter, ArrowUp, ArrowDown, Binary, Download, Trash2, Eraser, WrapText, Clock, Send } from '@lucide/svelte';
   import { parseAnsi, sanitizeConsoleHtml, highlightMatches, matchesQuery, nearBottom, stickToBottom, collapseRuns } from '$lib/console';
+  import { cn } from '$lib/utils';
   import type { FeedLine, CollapsedLine } from '$lib/console';
 
   let {
@@ -224,39 +225,34 @@
     }
   }
 
-  const btnClass = 'flex items-center justify-center w-7 h-7 rounded text-deep-400 hover:text-strong hover:bg-deep-700/50 transition-colors text-[11px] font-mono shrink-0';
-  const btnActive = 'text-pal-400 bg-deep-700/50';
 </script>
 
-<div class="terminal-surface relative border-2 border-deep-600/50 overflow-hidden rounded-sm">
+<div class="terminal-surface relative overflow-hidden">
   <!-- chrome -->
-  <div class="flex items-center gap-2 px-4 py-2 bg-white/5 border-b border-white/10">
-    <span class="w-2.5 h-2.5 bg-red-500/80"></span>
-    <span class="w-2.5 h-2.5 bg-yellow-500/80"></span>
-    <span class="w-2.5 h-2.5 bg-teal-500/80"></span>
-    <span class="text-deep-300 text-[10px] uppercase tracking-wider ml-2 font-mono">{title}</span>
-    <span class="text-deep-400 text-[10px] font-mono">{lines.length} lines</span>
+  <div class="border-b border-white/10 flex items-center gap-2 px-4 py-2">
+    <span class="bg-error-500/80 h-2.5 w-2.5 rounded-full"></span>
+    <span class="bg-warning-500/80 h-2.5 w-2.5 rounded-full"></span>
+    <span class="bg-success-500/80 h-2.5 w-2.5 rounded-full"></span>
+    <span class="text-surface-200 ml-2 font-mono text-xs tracking-wider uppercase">{title}</span>
+    <span class="text-surface-400 text-xs font-mono">{lines.length} lines</span>
     {#if filterActive() && stick}
-      <span class="ml-auto text-[10px] font-mono text-deep-300">{filtered.length} / {lines.length}</span>
+      <span class="text-surface-200 ml-auto text-xs font-mono">{filtered.length} / {lines.length}</span>
     {:else if newCount > 0}
-      <span class="ml-auto text-[10px] font-mono text-yellow-400">+{newCount} frozen</span>
+      <span class="text-warning-300 ml-auto text-xs font-mono">+{newCount} frozen</span>
     {/if}
   </div>
 
   <!-- controls -->
-  <div class="flex flex-wrap items-center gap-1.5 px-3 py-1.5 bg-black/20 border-b border-white/5">
+  <div class="border-b border-white/5 flex flex-wrap items-center gap-2 bg-black/25 px-3 py-2">
     <div class="relative">
-      <Filter size={12} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-deep-400 pointer-events-none" />
-      <input type="text" bind:value={filterText} placeholder="Filter"
-             class="input pl-7 py-1 text-xs w-36 font-mono" />
+      <Filter size={12} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-surface-400" />
+      <input type="text" bind:value={filterText} placeholder="Filter" class="term-input w-40 pl-7" aria-label="Filter lines" />
     </div>
-    <button onclick={() => (useRegex = !useRegex)} title={useRegex ? 'Regex mode on' : 'Regex mode off'}
-            class="{btnClass} {useRegex ? btnActive : ''}">
+    <button type="button" onclick={() => (useRegex = !useRegex)} title={useRegex ? 'Regex mode on' : 'Regex mode off'}
+            class={cn('term-btn', useRegex && 'is-on')} aria-pressed={useRegex}>
       <Binary size={12} />
     </button>
-    <select bind:value={levelFilter}
-            class="input py-1 text-xs w-20 font-mono appearance-none bg-deep-900/80 cursor-pointer"
-            aria-label="Level filter">
+    <select bind:value={levelFilter} class="term-input w-auto" aria-label="Level filter">
       <option value="">All</option>
       <option value="error">Error</option>
       <option value="warn">Warn</option>
@@ -266,39 +262,34 @@
     </select>
 
     {#if matchCount > 0}
-      <div class="flex items-center gap-1 text-xs font-mono text-deep-400">
-        <button onclick={() => navigateMatch(-1)} class="{btnClass}" title="Previous match"><ArrowUp size={12} /></button>
-        <span class="tabular-nums w-14 text-center">{currentMatch + 1}/{matchCount}</span>
-        <button onclick={() => navigateMatch(1)} class="{btnClass}" title="Next match"><ArrowDown size={12} /></button>
+      <div class="flex items-center gap-1 text-xs font-mono text-surface-300">
+        <button type="button" onclick={() => navigateMatch(-1)} class="term-btn" title="Previous match"><ArrowUp size={12} /></button>
+        <span class="w-14 text-center tabular-nums">{currentMatch + 1}/{matchCount}</span>
+        <button type="button" onclick={() => navigateMatch(1)} class="term-btn" title="Next match"><ArrowDown size={12} /></button>
       </div>
     {/if}
 
-    <div class="flex items-center gap-1 ml-auto">
-      <button onclick={() => (wrap = !wrap)} title={wrap ? 'Word wrap on' : 'Word wrap off (horizontal scroll)'}
-              class="{btnClass} {wrap ? btnActive : ''}">
+    <div class="ml-auto flex flex-wrap items-center gap-1">
+      <button type="button" onclick={() => (wrap = !wrap)} title={wrap ? 'Word wrap on' : 'Word wrap off (horizontal scroll)'}
+              class={cn('term-btn', wrap && 'is-on')} aria-pressed={wrap}>
         <WrapText size={12} />
       </button>
-      <button onclick={() => (timestamps = !timestamps)} title={timestamps ? 'Timestamps on' : 'Timestamps off'}
-              class="{btnClass} {timestamps ? btnActive : ''}">
+      <button type="button" onclick={() => (timestamps = !timestamps)} title={timestamps ? 'Timestamps on' : 'Timestamps off'}
+              class={cn('term-btn', timestamps && 'is-on')} aria-pressed={timestamps}>
         <Clock size={12} />
       </button>
-      <button onclick={downloadLog} class="{btnClass}" title="Download log"><Download size={12} /></button>
+      <button type="button" onclick={downloadLog} class="term-btn" title="Download log"><Download size={12} /></button>
       {#if onclear}
-        <button onclick={onclear} class="{btnClass}" title="Clear view (backend history keeps flowing)"><Trash2 size={12} /></button>
+        <button type="button" onclick={onclear} class="term-btn" title="Clear view (backend history keeps flowing)"><Trash2 size={12} /></button>
       {/if}
-      <label class="flex items-center gap-1 text-[10px] uppercase tracking-wider text-deep-400 cursor-pointer select-none ml-1">
-        <input type="checkbox" bind:checked={autoScroll} class="accent-pal-500" />
-        Scroll
+      <label class="text-surface-200 ml-1 flex cursor-pointer select-none items-center gap-1.5 text-xs">
+        <input type="checkbox" bind:checked={autoScroll} /> Follow
       </label>
     </div>
   </div>
 
   <!-- viewport -->
-  <div
-    bind:this={surfaceEl}
-    class="relative"
-    style="height: {heightStyle}"
-  >
+  <div bind:this={surfaceEl} class="relative" style="height: {heightStyle}">
     <div
       bind:this={terminalEl}
       onscroll={onTerminalScroll}
@@ -315,19 +306,18 @@
                f.level === 'local' ? 'terminal-line-local' :
                'terminal-line-info'
              )}>
-          {#if timestamps && timeOf(f)}<span class="text-deep-600 select-none mr-2 text-[0.8em]">{timeOf(f)}</span>{/if}{@html renderLine(f.text)}{#if f.count > 1}<span class="run-badge" title="Same line repeated {f.count} times in a row">× {f.count}</span>{/if}
+          {#if timestamps && timeOf(f)}<span class="text-surface-500 mr-2 select-none text-[0.8em]">{timeOf(f)}</span>{/if}{@html renderLine(f.text)}{#if f.count > 1}<span class="run-badge" title="Same line repeated {f.count} times in a row">× {f.count}</span>{/if}
         </div>
       {/each}
       {#if visibleRuns.length === 0}
-        <div class="terminal-line-plain opacity-60 font-mono">
+        <div class="terminal-line-plain font-mono opacity-60">
           {filterActive() ? '> No matches' : emptyHint}
         </div>
       {/if}
     </div>
     {#if (!stick && lines.length > 0) || newCount > 0}
-      <button onclick={jumpToLatest}
-              class="absolute bottom-4 right-4 z-10 flex items-center gap-1.5 px-3 py-1.5 text-[11px] uppercase tracking-wider
-                     bg-deep-900/95 border-2 border-pal-500/60 text-pal-300 hover:text-strong hover:border-pal-400 shadow-block transition-colors">
+      <button type="button" onclick={jumpToLatest}
+              class="absolute right-4 bottom-4 z-10 flex items-center gap-1.5 rounded border border-primary-400/60 bg-black/70 px-3 py-1.5 text-primary-200 text-xs font-semibold tracking-wider uppercase backdrop-blur transition-colors hover:border-primary-300">
         <ArrowDown size={12} />
         {newCount > 0 ? `Jump to latest (+${newCount})` : 'Jump to latest'}
       </button>
@@ -337,19 +327,19 @@
       role="separator"
       aria-orientation="horizontal"
       aria-label="Resize terminal"
-      class="absolute bottom-0 left-0 right-0 h-1.5 cursor-ns-resize hover:bg-pal-500/40 transition-colors {dragging ? 'bg-pal-500/60' : ''}"
+      class="absolute right-0 bottom-0 left-0 h-1.5 cursor-ns-resize transition-colors hover:bg-primary-500/40 {dragging ? 'bg-primary-500/60' : ''}"
       onpointerdown={onResizeStart}
     ></div>
   </div>
 
   <!-- command input -->
   {#if onsend && canSend}
-    <div class="flex gap-2 p-3 border-t border-white/10">
+    <div class="flex gap-2 border-t border-white/10 p-3">
       <input type="text" bind:value={input} onkeydown={onKeyDown}
              placeholder={sendPlaceholder}
-             class="input flex-1 font-terminal text-base tracking-wider" />
-      <button onclick={() => void send()} class="btn-primary flex items-center gap-2 text-xs">
-        <Send size={14} /> Send
+             class="term-input flex-1 tracking-wider" aria-label={sendPlaceholder} />
+      <button type="button" onclick={() => void send()} class="btn btn-primary gap-2">
+        <Send size={13} /> Send
       </button>
     </div>
   {/if}
@@ -374,9 +364,9 @@
     font-size: 10px;
     font-family: 'JetBrains Mono', 'VT323', monospace;
     border-radius: 2px;
-    color: rgb(var(--pal-300));
-    background: rgb(var(--pal-500) / 0.12);
-    border: 1px solid rgb(var(--pal-500) / 0.35);
+    color: rgb(var(--term-info));
+    background: rgb(var(--term-info) / 0.12);
+    border: 1px solid rgb(var(--term-info) / 0.35);
   }
   :global(.console-match-active) {
     background: rgb(var(--term-info) / 0.15);

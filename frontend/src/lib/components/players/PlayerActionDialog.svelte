@@ -1,6 +1,7 @@
 <script lang="ts">
   /** Reason prompt for one player action (kick / ban). */
   import { X } from '@lucide/svelte';
+  import Field from '$components/ui/Field.svelte';
 
   type PlayerAction = 'kick' | 'ban';
 
@@ -27,33 +28,32 @@
     }
   });
 
-  function submit(e: Event) {
-    e.preventDefault();
+  const variant = $derived(meta?.danger ? 'btn btn-danger' : 'btn btn-primary');
+
+  function submit() {
     if (!meta) return;
     onsubmit({ reason: text.trim() });
   }
 </script>
 
 {#if action && meta}
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-4 modal-backdrop" role="presentation"
+  <div class="modal-overlay" role="presentation"
        onclick={(e) => { if (e.target === e.currentTarget && !busy) oncancel(); }}
        onkeydown={(e) => e.key === 'Escape' && !busy && oncancel()}>
-    <div class="card w-full max-w-md" role="dialog" aria-modal="true" aria-label={meta.title}>
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="text-sm font-bold text-strong uppercase tracking-widest {meta.danger ? 'text-red-300' : ''}">{meta.title}</h2>
-        <button type="button" class="btn-ghost p-1" onclick={oncancel} aria-label="Close" disabled={busy}><X size={14} /></button>
+    <div class="card modal-panel max-w-md" role="dialog" aria-modal="true" aria-label={meta.title}>
+      <div class="mb-3 flex items-center justify-between">
+        <h2 class="text-surface-50 text-base leading-snug font-bold">{meta.title}</h2>
+        <button type="button" class="btn btn-ghost btn-icon -mt-1 -mr-2" onclick={oncancel} aria-label="Close" disabled={busy}><X size={15} /></button>
       </div>
-      <label class="block text-xs">
-        <span class="block text-deep-400 uppercase tracking-wider mb-1">{meta.label}</span>
-        <input bind:value={text} class="input w-full" maxlength="200" />
-      </label>
-      <p class="text-[10px] text-deep-400 mt-2">
+      <Field label={meta.label}>
+        <input bind:value={text} class="input" maxlength="200" />
+      </Field>
+      <p class="hint mt-2">
         Palworld identifies players by userId ({target.length >= 6 && target.startsWith('steam_') ? 'looked up from their history' : 'from the history'}); the action fails if they have never joined.
       </p>
-      <div class="flex justify-end gap-2 mt-4">
-        <button type="button" class="btn-ghost text-xs px-3 py-1.5" onclick={oncancel} disabled={busy}>Cancel</button>
-        <button type="button" class="{meta.danger ? 'btn-danger' : 'btn-primary'} text-xs px-4 py-1.5" disabled={busy}
-                onclick={() => submit(new Event('submit'))}>
+      <div class="mt-4 flex justify-end gap-2">
+        <button type="button" class="btn btn-neutral btn-sm" onclick={oncancel} disabled={busy}>Cancel</button>
+        <button type="button" class="btn btn-sm {variant}" disabled={busy} onclick={submit}>
           {busy ? 'Working…' : meta.button}
         </button>
       </div>

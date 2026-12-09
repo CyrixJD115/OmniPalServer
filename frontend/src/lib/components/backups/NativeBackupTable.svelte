@@ -32,7 +32,7 @@
 <div class="overflow-x-auto">
   <table class="w-full text-xs">
     <thead>
-      <tr class="text-deep-400 border-b border-deep-600/30 uppercase tracking-wider text-[10px]">
+      <tr class="text-muted border-b border-surface-600/30 uppercase tracking-wider text-[10px]">
         <th class="text-left py-2 px-3 font-medium">Backup</th>
         <th class="text-left py-2 px-3 font-medium hidden sm:table-cell">World</th>
         <th class="text-left py-2 px-3 font-medium">Type</th>
@@ -43,34 +43,34 @@
     </thead>
     <tbody>
       {#each backups as b (b.id)}
-        <tr class="border-b border-deep-700/20 hover:bg-deep-800/30">
+        <tr class="border-b border-surface-700/20 hover:bg-surface-800/30">
           <td class="py-2 px-3 min-w-0">
-            <p class="font-mono text-strong">{leaf(b.name)}</p>
-            <p class="font-mono text-[10px] text-deep-400 truncate max-w-[20rem]" title={b.id}>{b.id}</p>
+            <p class="font-mono text-surface-50">{leaf(b.name)}</p>
+            <p class="font-mono text-[10px] text-muted truncate max-w-[20rem]" title={b.id}>{b.id}</p>
           </td>
           <td class="py-2 px-3 hidden sm:table-cell whitespace-nowrap">
-            <span class="font-mono text-deep-300" title={b.world}>{b.world.length > 14 ? `${b.world.slice(0, 12)}…` : b.world}</span>
-            {#if b.active}<span class="ml-1.5 badge-running !text-[8px] !py-0 !px-1">active</span>{/if}
+            <span class="font-mono text-surface-300" title={b.world}>{b.world.length > 14 ? `${b.world.slice(0, 12)}…` : b.world}</span>
+            {#if b.active}<span class="ml-1.5 chip chip-success text-[8px]! py-0! px-1!">active</span>{/if}
           </td>
           <td class="py-2 px-3 whitespace-nowrap">
             {#if b.kind === 'world'}
-              <span class="text-deep-300" title="Level.sav plus every player file">Full world</span>
+              <span class="text-surface-300" title="Level.sav plus every player file">Full world</span>
             {:else}
-              <span class="text-amber-300" title="An older format: only Level.sav was copied, so restoring it leaves player files untouched">World only</span>
+              <span class="text-warning-300" title="An older format: only Level.sav was copied, so restoring it leaves player files untouched">World only</span>
             {/if}
           </td>
           <td class="py-2 px-3 text-right font-mono whitespace-nowrap">
             {formatBytes(b.bytes)}
-            <span class="text-deep-400 text-[10px] block">{b.files} files</span>
+            <span class="text-muted text-[10px] block">{b.files} files</span>
           </td>
-          <td class="py-2 px-3 text-right text-deep-300 whitespace-nowrap" title={new Date(b.created).toLocaleString()}>{when(b.created)}</td>
+          <td class="py-2 px-3 text-right text-surface-300 whitespace-nowrap" title={new Date(b.created).toLocaleString()}>{when(b.created)}</td>
           <td class="py-2 px-3">
             <div class="flex justify-end gap-0.5">
               {#if canExport && b.kind === 'world'}
-                <button onclick={() => onexport(b)} class="btn-ghost p-1.5" title="Export as a compressed archive (with settings)"><Archive size={12} /></button>
+                <button onclick={() => onexport(b)} class="btn btn-ghost btn-icon" title="Export as a compressed archive (with settings)"><Archive size={12} /></button>
               {/if}
               {#if canRestore}
-                <button onclick={() => onrestore(b)} class="btn-ghost p-1.5 text-teal-300" title="Restore this backup over the world" disabled={restoring}>
+                <button onclick={() => onrestore(b)} class="btn btn-ghost btn-icon text-success-300" title="Restore this backup over the world" disabled={restoring}>
                   {#if restoring}<Loader2 size={12} class="animate-spin" />{:else}<RotateCcw size={12} />{/if}
                 </button>
               {/if}
@@ -79,7 +79,7 @@
         </tr>
       {:else}
         <tr>
-          <td colspan="6" class="text-center py-10 text-deep-400">
+          <td colspan="6" class="text-center py-10 text-muted">
             {#if loading}
               Loading…
             {:else if !enabled}

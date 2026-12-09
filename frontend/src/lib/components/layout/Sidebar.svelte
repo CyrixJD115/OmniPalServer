@@ -3,13 +3,13 @@
   import { serverStatus } from '$stores/index';
   import { currentUser, userPermissions } from '$stores/auth';
   import { instances, activeInstanceId, activeInstance, switchInstance } from '$stores/instances';
-  import { themeMode, cycleMode } from '$lib/theme';
   import {
-    LayoutDashboard, Terminal, FileCode, HardDrive, Package, Globe, Puzzle,
-    Users, UserCog, FileText, BarChart3, Settings, ChevronLeft, Power, LogOut,
-    UserCircle, ClipboardList, Sun, Moon, Monitor, Layers, ChevronsUpDown, Save, X, ShieldCheck
+    LayoutDashboard, Terminal, FileCode, HardDrive, Package, Globe,
+    UserCog, FileText, BarChart3, Settings, ChevronLeft, LogOut,
+    Layers, ChevronsUpDown, X, ShieldCheck, Users, CalendarClock, ClipboardList,
   } from '@lucide/svelte';
-  import { goto } from '$app/navigation';
+  import type { LucideIcon } from '$components/ui/types';
+  import ThemeMenu from '$components/ui/ThemeMenu.svelte';
 
   let { sidebarOpen = $bindable(true), mobile = false, onclose, onlogout }: {
     sidebarOpen?: boolean;
@@ -23,7 +23,7 @@
   // Groups whose items are all permission-hidden collapse away entirely.
   interface NavItem {
     href: string;
-    icon: typeof LayoutDashboard;
+    icon: LucideIcon;
     label: string;
     perm: string;
   }
@@ -37,6 +37,7 @@
         { href: '/properties', icon: FileCode, label: 'World Settings', perm: 'PROPERTIES_VIEW' },
         { href: '/files', icon: FileText, label: 'Files', perm: 'FILES_VIEW' },
         { href: '/backups', icon: HardDrive, label: 'Backups', perm: 'BACKUPS_VIEW' },
+        { href: '/restarts', icon: CalendarClock, label: 'Restart Schedule', perm: 'SERVER_VIEW' },
         { href: '/players', icon: Users, label: 'Players', perm: 'PLAYERS_VIEW' },
         { href: '/saves', icon: Globe, label: 'Saves', perm: '' },
         { href: '/performance', icon: BarChart3, label: 'Performance', perm: '' },
@@ -45,7 +46,7 @@
     {
       label: 'Content',
       items: [
-        { href: '/mods', icon: Puzzle, label: 'Mods', perm: 'MODS_VIEW' },
+        { href: '/mods', icon: Package, label: 'Mods', perm: 'MODS_VIEW' },
         // Only while the active instance has the anti-cheat mod installed.
         { href: '/paldefender', icon: ShieldCheck, label: 'PalDefender', perm: 'MODS_VIEW' },
       ],
@@ -55,13 +56,23 @@
       items: [
         { href: '/users', icon: UserCog, label: 'Users & Roles', perm: 'USERS_VIEW' },
         { href: '/audit', icon: ClipboardList, label: 'Audit', perm: 'AUDIT_VIEW' },
-        { href: '/settings', icon: Settings, label: 'Settings', perm: 'SETTINGS_VIEW' },
+        // No gate: appearance and API keys are everyone's own, and what the
+        // other sections show is decided per section.
+        { href: '/settings', icon: Settings, label: 'Settings', perm: '' },
       ],
     },
   ];
 
   let currentPath = $state('/');
   $effect(() => { currentPath = $page.url.pathname; });
+
+  let root = $state<HTMLElement | null>(null);
+  // A short viewport scrolls the nav; keep the page the user is on in view.
+  $effect(() => {
+    currentPath;
+    const id = requestAnimationFrame(() => root?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' }));
+    return () => cancelAnimationFrame(id);
+  });
 
   /** A page is offered when the account may use it somewhere: through its
    *  global role, or on any instance it owns or is shared on. Which
@@ -71,143 +82,119 @@
     return $userPermissions.includes(perm) || $instances.some((i) => i.permissions?.includes(perm));
   }
 
-  /** The anti-cheat's page exists only for an instance that has the mod. */
+  /** The anti-cheat's pages exist only for an instance that has the mod. */
   function paldefenderInstalled(): boolean {
     return $activeInstance?.paldefender?.installed === true;
   }
 
-  function navClass(href: string): string {
-    const active = currentPath === href;
-    const base = (mobile ? 'py-3 ' : 'py-2.5 ') + 'flex items-center gap-3 px-3 text-sm font-medium uppercase tracking-wider transition-all duration-150 border-l-2 rounded-r-md';
-    if (active) return `${base} nav-active`;
-    return `${base} border-transparent text-deep-300 hover:bg-deep-700/60 hover:border-deep-500 hover:text-deep-100`;
+  /** A section stays highlighted on all of its sub-pages. */
+  function isActive(href: string): boolean {
+    return currentPath === href || (href !== '/' && currentPath.startsWith(`${href}/`));
   }
 
-  // Icon reflecting the *effective* mode; the label shows the choice.
-  const ModeIcon = $derived($themeMode === 'light' ? Sun : $themeMode === 'dark' ? Moon : Monitor);
-  const modeTitle = $derived(
-    $themeMode === 'light' ? 'Light mode — click to switch'
-    : $themeMode === 'dark' ? 'Dark mode — click to switch'
-    : 'Following system — click to switch'
+  const groups = $derived(
+    navGroups
+      .map((group) => ({ ...group, items: group.items.filter((item) => canAccess(item.perm) && (item.href !== '/paldefender' || paldefenderInstalled())) }))
+      .filter((group) => group.items.length > 0),
+  );
+
+  const roleLabel = $derived(
+    ($currentUser?.roles?.length ? $currentUser.roles.join(' · ') : $currentUser?.role) ?? '',
   );
 </script>
 
-<aside class={"h-full bg-deep-900 border-r border-deep-700/60 flex flex-col transition-all duration-200 " + (mobile ? 'w-full' : sidebarOpen ? 'w-56' : 'w-16')}>
-  <div class="flex items-center justify-between p-4 border-b border-deep-700/60">
-    {#if sidebarOpen}
-      <div class="flex items-center gap-2.5 min-w-0">
-        <div class="w-4 h-4 shrink-0 rounded-full bg-gradient-to-b from-pal-400 to-pal-600 shadow-glow-accent"></div>
-        <span class="pal-heading font-bold text-strong text-sm uppercase tracking-widest truncate">OmniPal</span>
-      </div>
-    {/if}
+<aside bind:this={root} class="{mobile ? 'sidebar-skin w-full' : 'sidebar ' + (sidebarOpen ? '' : 'collapsed')} h-full flex flex-col">
+  <div class="flex shrink-0 items-center justify-between gap-2 border-b border-surface-700/40 px-4 py-3.5">
     {#if mobile}
-      <button onclick={() => onclose?.()}
-              class="p-2 hover:bg-deep-700/60 text-deep-400 hover:text-strong transition-colors rounded-md shrink-0"
-              aria-label="Close navigation">
+      <span class="heading-gradient text-sm font-extrabold tracking-wide">OmniPal</span>
+      <button type="button" onclick={() => onclose?.()} class="btn btn-ghost btn-icon" aria-label="Close navigation">
         <X size={18} />
       </button>
     {:else}
-      <button onclick={() => sidebarOpen = !sidebarOpen}
-              class="p-1.5 hover:bg-deep-700/60 text-deep-400 hover:text-strong transition-colors rounded-md shrink-0"
-              aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}>
+      {#if sidebarOpen}
+        <a href="/" class="flex min-w-0 items-center gap-2.5" title="OmniPal">
+          <img src="/gem.png" alt="" width={22} height={22} class="h-5.5 w-5.5 shrink-0 object-contain" />
+          <span class="heading-gradient truncate text-sm font-extrabold tracking-wide">OmniPal</span>
+        </a>
+      {/if}
+      <button type="button" onclick={() => (sidebarOpen = !sidebarOpen)} class="btn btn-ghost btn-icon" aria-label={sidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}>
         <ChevronLeft size={16} class={!sidebarOpen ? 'rotate-180' : ''} />
       </button>
     {/if}
   </div>
 
-  <!-- User info -->
   {#if sidebarOpen && $currentUser}
-    <div class="px-4 py-3 border-b border-deep-700/40 flex items-center gap-2.5">
-      <UserCircle size={18} class="text-pal-400 shrink-0" />
+    <!-- User info -->
+    <div class="flex shrink-0 items-center gap-2.5 border-b border-surface-700/30 px-4 py-3">
+      <span class="bg-primary-500/15 border-primary-500/40 text-primary-300 grid h-8 w-8 shrink-0 place-items-center rounded-full border text-xs font-bold uppercase">
+        {($currentUser.display_name || $currentUser.username || '?').slice(0, 1)}
+      </span>
       <div class="min-w-0">
-        <p class="text-xs font-medium text-strong truncate">{$currentUser.display_name}</p>
-        <p class="text-[10px] uppercase tracking-wider text-deep-400 truncate">{$currentUser.roles?.join(' · ') || $currentUser.role}</p>
+        <p class="text-surface-50 truncate text-sm font-medium">{$currentUser.display_name}</p>
+        <p class="text-muted truncate text-xs">{roleLabel}</p>
       </div>
     </div>
   {/if}
 
-  <!-- Instance switcher -->
   {#if sidebarOpen && $instances.length > 0}
-    <div class="px-3 py-3 border-b border-deep-700/40">
-      <p class="text-[10px] uppercase tracking-wider text-deep-400 mb-1.5 px-1">Instance</p>
-      <div class="relative" >
+    <!-- Instance switcher -->
+    <div class="shrink-0 border-b border-surface-700/30 px-3 py-3">
+      <p class="nav-group-label mt-0! mb-1.5!">Instance</p>
+      <div class="relative">
         <select
-          class="input w-full text-xs appearance-none pr-7 cursor-pointer"
+          class="input w-full cursor-pointer appearance-none pr-8 text-xs"
           value={$activeInstanceId}
           onchange={(e) => switchInstance((e.currentTarget as HTMLSelectElement).value)}
           aria-label="Active instance">
-          {#each $instances as i}
+          {#each $instances as i (i.id)}
             <option value={i.id}>{i.name}</option>
           {/each}
         </select>
-        <ChevronsUpDown size={12} class="absolute right-2.5 top-1/2 -translate-y-1/2 text-deep-400 pointer-events-none" />
+        <ChevronsUpDown size={12} class="text-muted pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2" />
       </div>
       {#if $activeInstance}
-        <div class="flex items-center gap-2 mt-2 px-1">
+        <div class="mt-2 flex items-center gap-2 px-1">
           <span class="status-dot {$activeInstance.status}"></span>
-          <span class="text-[10px] uppercase tracking-wider text-deep-300 truncate">
-            {$activeInstance.status} · {$activeInstance.port}
-          </span>
+          <span class="text-surface-300 truncate text-xs">{$activeInstance.status} · port {$activeInstance.port}</span>
         </div>
       {/if}
-      <button onclick={() => goto('/instances')}
-              class="mt-2 w-full text-left text-[10px] uppercase tracking-wider text-pal-400 hover:text-pal-300 transition-colors px-1 flex items-center gap-1">
-        <Layers size={10} /> Manage instances
-      </button>
+      <a href="/instances" class="text-primary-400 hover:text-primary-200 mt-1.5 flex items-center gap-1.5 px-1 text-xs transition-colors">
+        <Layers size={12} /> Manage instances
+      </a>
     </div>
   {/if}
 
-  <nav class="flex-1 overflow-y-auto p-2 space-y-0.5">
-    {#each navGroups as group}
-      {@const visible = group.items.filter((item) => canAccess(item.perm) && (item.href !== '/paldefender' || paldefenderInstalled()))}
-      {#if visible.length > 0}
-        {#if sidebarOpen}
-          <p class="px-3 pt-2 pb-1 text-[9px] uppercase tracking-[0.2em] text-deep-500 font-bold select-none">{group.label}</p>
-        {:else}
-          <div class="my-1 border-t border-deep-700/40"></div>
-        {/if}
-        {#each visible as item}
-          <a href={item.href} class={navClass(item.href)} title={sidebarOpen ? undefined : item.label}>
-            <item.icon size={16} class="shrink-0" />
-            {#if sidebarOpen}
-              <span>{item.label}</span>
-            {/if}
-          </a>
-        {/each}
-      {/if}
+  <nav class="min-h-0 flex-1 overflow-y-auto py-2" aria-label="Main">
+    {#each groups as group (group.label)}
+      <div class="nav-group-label">{group.label}</div>
+      {#each group.items as item (item.href)}
+        <a href={item.href} class="nav-link nav-link-{isActive(item.href) ? 'active' : 'inactive'}"
+           title={item.label} aria-current={isActive(item.href) ? 'page' : undefined} onclick={() => mobile && onclose?.()}>
+          
+          <item.icon size={16} class="shrink-0" />
+          <span class="sidebar-label truncate">{item.label}</span>
+        </a>
+      {/each}
     {/each}
   </nav>
 
-  <div class="p-3 border-t border-deep-700/60 space-y-2">
+  <div class="shrink-0 space-y-0.5 border-t border-surface-700/30 p-2">
     {#if sidebarOpen}
-      <div class="flex items-center gap-2">
+      <div class="mb-1 flex items-center gap-2.5 px-3 py-1" title="Server status">
         <span class="status-dot {$serverStatus.status}"></span>
-        <span class="text-xs uppercase tracking-wider {$serverStatus.status === 'running' ? 'text-teal-400' : 'text-red-400'}">
+        <span class="text-xs font-semibold tracking-wider uppercase {$serverStatus.status === 'running' ? 'text-success-300' : $serverStatus.status === 'crashed' ? 'text-error-300' : 'text-surface-300'}">
           {$serverStatus.status}
         </span>
       </div>
     {:else}
-      <div class="flex justify-center" title="Server {$serverStatus.status}">
+      <div class="mb-1 flex justify-center py-1" title="Server {$serverStatus.status}">
         <span class="status-dot {$serverStatus.status}"></span>
       </div>
     {/if}
-    <div class="flex items-center {sidebarOpen ? 'gap-2' : 'justify-center'}">
-      <button onclick={cycleMode} title={modeTitle} aria-label={modeTitle}
-              class="flex items-center {sidebarOpen ? 'gap-3 px-3 py-2 flex-1' : 'p-2'} text-xs uppercase tracking-wider text-deep-400 hover:text-pal-300 hover:bg-deep-700/60 transition-colors rounded-md">
-        {#key $themeMode}
-          <ModeIcon size={14} class="shrink-0" />
-        {/key}
-        {#if sidebarOpen}
-          <span class="capitalize">{$themeMode}</span>
-        {/if}
-      </button>
-    </div>
-    <button onclick={onlogout}
-            class="flex items-center gap-3 px-3 py-2 w-full text-xs uppercase tracking-wider text-deep-400 hover:text-red-400 hover:bg-deep-700/60 transition-colors rounded-md {sidebarOpen ? '' : 'justify-center'}">
-      <LogOut size={14} class="shrink-0" />
-      {#if sidebarOpen}
-        <span>Disconnect</span>
-      {/if}
+    <ThemeMenu label={sidebarOpen ? 'Theme' : ''} />
+    <button type="button" onclick={onlogout} class="nav-link nav-link-inactive w-full" title="Disconnect">
+      <LogOut size={16} class="shrink-0" />
+      {#if sidebarOpen}<span class="sidebar-label truncate">Disconnect</span>{/if}
     </button>
   </div>
 </aside>

@@ -476,8 +476,8 @@
     },
     "/settings/": {
       "get": {
-        "summary": "Panel configuration (secrets omitted)",
-        "x-permission": "SETTINGS_VIEW"
+        "summary": "Panel configuration (secrets omitted). SETTINGS_VIEW gets the whole file; any other signed-in account gets only the non-sensitive keys (app_name, api_prefix, debug, the feature switches and the console limits)",
+        "x-permission": "any signed-in account; SETTINGS_VIEW for the full configuration"
       }
     },
     "/settings/server": {

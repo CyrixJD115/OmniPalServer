@@ -14,6 +14,9 @@
   import CreateInstanceModal from '$lib/components/instances/CreateInstanceModal.svelte';
   import EditInstanceModal from '$lib/components/instances/EditInstanceModal.svelte';
   import DeleteInstanceModal from '$lib/components/instances/DeleteInstanceModal.svelte';
+  import PageHeader from '$components/ui/PageHeader.svelte';
+  import Callout from '$components/ui/Callout.svelte';
+  import EmptyState from '$components/ui/EmptyState.svelte';
 
   let loading = $state(true);
   let acting = $state<string | null>(null);
@@ -286,34 +289,29 @@
   let diskPercent = $derived($hostInfo?.disk_percent ? Math.min(100, $hostInfo.disk_percent) : 0);
 </script>
 
-<div class="space-y-4">
-  <div class="flex flex-wrap items-center justify-between gap-3">
-    <div>
-      <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Instances</h1>
-      <div class="accent-divider mt-2 w-32"></div>
-    </div>
-    <div class="flex flex-wrap gap-2">
-      <button onclick={() => { void refreshInstances(); void loadHost(); }} class="btn-secondary text-xs flex items-center gap-1.5">
-        <RefreshCw size={12} /> Refresh
+<div class="page">
+  <PageHeader title="Instances" subtitle="Every server this panel runs">
+    {#snippet actions()}
+      <button type="button" onclick={() => { void refreshInstances(); void loadHost(); }} class="btn btn-neutral btn-sm gap-2">
+        <RefreshCw size={13} /> Refresh
       </button>
       {#if $userPermissions.includes('INSTANCES_CREATE')}
-        <button onclick={() => { form = emptyForm(); showCreate = true; }}
-                class="btn-primary text-xs flex items-center gap-1.5">
-          <Plus size={12} /> New Instance
+        <button type="button" onclick={() => { form = emptyForm(); showCreate = true; }} class="btn btn-primary btn-sm gap-2">
+          <Plus size={13} /> New instance
         </button>
       {/if}
-    </div>
-  </div>
+    {/snippet}
+  </PageHeader>
 
   {#if $userPermissions.includes('SERVER_VIEW') && $hostInfo && ($hostInfo.overcommit.memory_exceeded || $hostInfo.overcommit.cpu_exceeded)}
-    <div class="card border-l-4 {($hostInfo.overcommit.memory_exceeded && $hostInfo.memory_percent > 90) ? 'border-red-500' : 'border-amber-500'}">
-      <h2 class="card-header flex items-center gap-2 text-amber-400">Overcommitment warning</h2>
-      <ul class="text-xs text-deep-200 space-y-1 list-disc pl-4">
+    <Callout tone={($hostInfo.overcommit.memory_exceeded && $hostInfo.memory_percent > 90) ? 'danger' : 'warning'}>
+      <p class="mb-1 font-semibold">Overcommitment warning</p>
+      <ul class="list-disc space-y-1 pl-4">
         {#if $hostInfo.overcommit.memory_warning}<li>{$hostInfo.overcommit.memory_warning}</li>{/if}
         {#if $hostInfo.overcommit.cpu_warning}<li>{$hostInfo.overcommit.cpu_warning}</li>{/if}
       </ul>
-      <p class="text-[10px] text-deep-400 mt-2">Warnings are advisory; per-instance limits stay enforced. Lower allocations or raise the host reserve (HOST_RESERVE_MB / config.toml).</p>
-    </div>
+      <p class="mt-2 text-xs opacity-80">Warnings are advisory; per-instance limits stay enforced. Lower allocations or raise the host reserve (HOST_RESERVE_MB / config.toml).</p>
+    </Callout>
   {/if}
 
   {#if $userPermissions.includes('SERVER_VIEW') && $hostInfo}
@@ -334,12 +332,13 @@
                     onedit={() => openEdit(i)}
                     ondelete={() => { deleting = i; deleteKeepData = false; }} />
     {:else}
-      <div class="card col-span-full text-center py-10 text-deep-400 text-xs">
-        {#if loading}Loading…{:else}
-          <Layers size={24} class="mx-auto mb-3 opacity-50" />
-          No instances yet{#if $userPermissions.includes('INSTANCES_CREATE')} — create one to get started{/if}
-        {/if}
-      </div>
+      {#if loading}
+        <div class="card col-span-full h-24 animate-pulse"></div>
+      {:else}
+        <EmptyState icon={Layers} title="No instances yet">
+          {#if $userPermissions.includes('INSTANCES_CREATE')}<p>Create one to get started.</p>{:else}<p>None of the instances on this host are shared with this account.</p>{/if}
+        </EmptyState>
+      {/if}
     {/each}
   </div>
 </div>

@@ -71,48 +71,48 @@
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
     <div class="card lg:col-span-2 space-y-4">
       <div class="flex items-center justify-between">
-        <h2 class="card-header !mb-0">Schedule</h2>
+        <h2 class="card-header mb-0!">Schedule</h2>
         <label class="flex items-center gap-2 text-xs cursor-pointer select-none">
-          <input type="checkbox" bind:checked={cfg.enabled} onchange={touch} disabled={!canEdit} class="accent-pal-500" />
-          <span class="uppercase tracking-wider font-semibold {cfg.enabled ? 'text-teal-300' : 'text-deep-300'}">{cfg.enabled ? 'Enabled' : 'Disabled'}</span>
+          <input type="checkbox" bind:checked={cfg.enabled} onchange={touch} disabled={!canEdit} class="accent-primary-500" />
+          <span class="uppercase tracking-wider font-semibold {cfg.enabled ? 'text-success-300' : 'text-surface-300'}">{cfg.enabled ? 'Enabled' : 'Disabled'}</span>
         </label>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-        <label class="block"><span class="block text-deep-400 uppercase tracking-wider mb-1">Every (min)</span>
+        <label class="block"><span class="block text-muted uppercase tracking-wider mb-1">Every (min)</span>
           <input type="number" min="1" max="525600" bind:value={cfg.interval_minutes} oninput={touch} disabled={!canEdit} class="input w-full text-xs py-1.5" /></label>
-        <label class="block"><span class="block text-deep-400 uppercase tracking-wider mb-1">Keep newest</span>
+        <label class="block"><span class="block text-muted uppercase tracking-wider mb-1">Keep newest</span>
           <input type="number" min="1" max="10000" bind:value={cfg.keep_count} oninput={touch} disabled={!canEdit} class="input w-full text-xs py-1.5" /></label>
-        <label class="block"><span class="block text-deep-400 uppercase tracking-wider mb-1" title="0 = off; the newest backup is always kept">Max age (days)</span>
+        <label class="block"><span class="block text-muted uppercase tracking-wider mb-1" title="0 = off; the newest backup is always kept">Max age (days)</span>
           <input type="number" min="0" max="3650" bind:value={cfg.keep_days} oninput={touch} disabled={!canEdit} class="input w-full text-xs py-1.5" /></label>
-        <label class="block"><span class="block text-deep-400 uppercase tracking-wider mb-1" title="Trashed backups are deleted for good after this many days (0 = never)">Empty trash after</span>
+        <label class="block"><span class="block text-muted uppercase tracking-wider mb-1" title="Trashed backups are deleted for good after this many days (0 = never)">Empty trash after</span>
           <input type="number" min="0" max="3650" bind:value={cfg.trash_days} oninput={touch} disabled={!canEdit} class="input w-full text-xs py-1.5" /></label>
       </div>
-      <div class="flex flex-wrap gap-x-5 gap-y-2 text-xs text-deep-300">
-        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" bind:checked={cfg.verify} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Verify each backup</label>
+      <div class="flex flex-wrap gap-x-5 gap-y-2 text-xs text-surface-300">
+        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" bind:checked={cfg.verify} onchange={touch} disabled={!canEdit} class="accent-primary-500" /> Verify each backup</label>
         <label class="flex items-center gap-2 cursor-pointer" title="When the server is stopped and no save file changed since the last backup, skip the run">
-          <input type="checkbox" bind:checked={cfg.skip_if_idle} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Skip unchanged saves</label>
+          <input type="checkbox" bind:checked={cfg.skip_if_idle} onchange={touch} disabled={!canEdit} class="accent-primary-500" /> Skip unchanged saves</label>
         <label class="flex items-center gap-2" title="Save the world through the game REST API before archiving (when running)">
-          <input type="checkbox" bind:checked={cfg.save_first} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Save world first</label>
+          <input type="checkbox" bind:checked={cfg.save_first} onchange={touch} disabled={!canEdit} class="accent-primary-500" /> Save world first</label>
         <label class="flex items-center gap-2">Compression
           <select bind:value={cfg.compression} onchange={touch} disabled={!canEdit} class="input text-xs py-1">
             <option value="deflate">Compressed</option><option value="store">Stored</option>
           </select></label>
       </div>
-      <div class="text-xs text-deep-300">
-        <span class="block text-deep-400 uppercase tracking-wider mb-1.5 text-[10px]">Include in each scheduled export</span>
+      <div class="text-xs text-surface-300">
+        <span class="block text-muted uppercase tracking-wider mb-1.5 text-[10px]">Include in each scheduled export</span>
         <div class="flex flex-wrap gap-x-5 gap-y-2">
           <label class="flex items-center gap-2 cursor-pointer" title="PalWorldSettings.ini, Engine.ini, GameUserSettings.ini">
-            <input type="checkbox" bind:checked={cfg.include_configs} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Server settings</label>
+            <input type="checkbox" bind:checked={cfg.include_configs} onchange={touch} disabled={!canEdit} class="accent-primary-500" /> Server settings</label>
           <label class="flex items-center gap-2 cursor-pointer">
-            <input type="checkbox" bind:checked={cfg.include_whitelist_bans} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Whitelist and bans</label>
+            <input type="checkbox" bind:checked={cfg.include_whitelist_bans} onchange={touch} disabled={!canEdit} class="accent-primary-500" /> Whitelist and bans</label>
           <label class="flex items-center gap-2 cursor-pointer" title="UE4SS, logic and native mods; can be large">
-            <input type="checkbox" bind:checked={cfg.include_mods} onchange={touch} disabled={!canEdit} class="accent-pal-500" /> Mods</label>
+            <input type="checkbox" bind:checked={cfg.include_mods} onchange={touch} disabled={!canEdit} class="accent-primary-500" /> Mods</label>
         </div>
       </div>
       {#if canEdit}
         <div class="flex items-center gap-3">
-          <button onclick={save} disabled={saving || !dirty} class="btn-primary text-xs py-1.5 px-4 flex items-center gap-1.5 disabled:opacity-40"><Save size={12} /> Save schedule</button>
-          {#if dirty}<span class="text-[10px] text-yellow-300 uppercase tracking-wider">Unsaved changes</span>{/if}
+          <button onclick={save} disabled={saving || !dirty} class="btn btn-primary flex items-center gap-1.5 disabled:opacity-40 btn-sm"><Save size={12} /> Save schedule</button>
+          {#if dirty}<span class="text-[10px] text-warning-300 uppercase tracking-wider">Unsaved changes</span>{/if}
         </div>
       {/if}
     </div>
@@ -120,12 +120,12 @@
     <div class="card text-xs space-y-3">
       <h2 class="card-header flex items-center gap-2"><CalendarClock size={14} /> Status</h2>
       <div class="space-y-2">
-        <div class="flex justify-between gap-2"><span class="text-deep-400">State</span><span class={cfg.enabled ? 'text-teal-300' : 'text-deep-300'}>{cfg.enabled ? (cfg.status?.deferred ? 'Waiting for another operation' : 'Active') : 'Disabled'}</span></div>
-        <div><span class="text-deep-400 block">Next run</span><span class="text-strong">{cfg.enabled ? rel(cfg.status?.next_run) : '—'}</span></div>
-        <div><span class="text-deep-400 block">Last run</span><span class="text-strong">{rel(cfg.status?.last_run)}</span></div>
-        {#if cfg.status?.last_result}<div><span class="text-deep-400 block">Last result</span><span class={cfg.status.last_result.startsWith('failed') ? 'text-red-300' : 'text-deep-200'}>{cfg.status.last_result}</span></div>{/if}
+        <div class="flex justify-between gap-2"><span class="text-muted">State</span><span class={cfg.enabled ? 'text-success-300' : 'text-surface-300'}>{cfg.enabled ? (cfg.status?.deferred ? 'Waiting for another operation' : 'Active') : 'Disabled'}</span></div>
+        <div><span class="text-muted block">Next run</span><span class="text-surface-50">{cfg.enabled ? rel(cfg.status?.next_run) : '—'}</span></div>
+        <div><span class="text-muted block">Last run</span><span class="text-surface-50">{rel(cfg.status?.last_run)}</span></div>
+        {#if cfg.status?.last_result}<div><span class="text-muted block">Last result</span><span class={cfg.status.last_result.startsWith('failed') ? 'text-error-300' : 'text-surface-200'}>{cfg.status.last_result}</span></div>{/if}
       </div>
-      <p class="text-[11px] text-deep-400 leading-relaxed">
+      <p class="text-[11px] text-muted leading-relaxed">
         The schedule makes a compressed export of the save tree, so you keep copies for longer than the game's own backups last (about 7 days).
         It continues from the last run, so restarting the panel or editing settings does not postpone it.
         Scheduled exports beyond "keep newest" or older than "max age" go to the trash; manual and safety archives are never removed automatically.

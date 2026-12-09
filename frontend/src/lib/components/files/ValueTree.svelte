@@ -36,10 +36,10 @@
   );
   const scalarClass = $derived.by(() => {
     const v = value;
-    if (typeof v === 'number') return 'text-teal-300';
-    if (typeof v === 'boolean') return 'text-pal-300';
-    if (v === null || v === undefined) return 'text-deep-500';
-    return 'text-deep-100';
+    if (typeof v === 'number') return 'text-success-300';
+    if (typeof v === 'boolean') return 'text-primary-300';
+    if (v === null || v === undefined) return 'text-surface-500';
+    return 'text-surface-100';
   });
   const scalarText = $derived(
     value === null || value === undefined
@@ -53,19 +53,19 @@
 {#if isObject}
   <div class="leading-6">
     <button
-      class="flex items-center gap-1 text-left hover:text-strong transition-colors w-full"
+      class="flex items-center gap-1 text-left hover:text-surface-50 transition-colors w-full"
       onclick={() => (open = !open)}
       aria-expanded={open}
     >
-      {#if open}<ChevronDown size={11} class="text-deep-400 shrink-0" />
-      {:else}<ChevronRight size={11} class="text-deep-400 shrink-0" />{/if}
-      {#if label}<span class="text-pal-300">{label}</span><span class="text-deep-500">:</span>{/if}
-      <span class="text-deep-400 text-[10px] font-mono">
+      {#if open}<ChevronDown size={11} class="text-muted shrink-0" />
+      {:else}<ChevronRight size={11} class="text-muted shrink-0" />{/if}
+      {#if label}<span class="text-primary-300">{label}</span><span class="text-surface-500">:</span>{/if}
+      <span class="text-muted text-[10px] font-mono">
         {Array.isArray(value) ? `[${entries.length}]` : `{${entries.length}}`}
       </span>
     </button>
     {#if open}
-      <div class="pl-4 border-l border-deep-700/40 ml-2">
+      <div class="pl-4 border-l border-surface-700/40 ml-2">
         {#each entries as [key, child] (key)}
           <ValueTree label={key} value={child} depth={depth + 1} {defaultDepth} />
         {/each}
@@ -75,7 +75,7 @@
 {:else}
   <div class="leading-6 flex items-baseline gap-1.5">
     <span class="w-[11px] shrink-0"></span>
-    {#if label}<span class="text-pal-300">{label}</span><span class="text-deep-500">:</span>{/if}
+    {#if label}<span class="text-primary-300">{label}</span><span class="text-surface-500">:</span>{/if}
     <span class={scalarClass + ' break-all'}>{scalarText}</span>
   </div>
 {/if}

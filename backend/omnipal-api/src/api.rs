@@ -16,6 +16,7 @@ mod rest;
 mod router;
 mod routes_list;
 mod saves;
+mod settings;
 mod state;
 mod whitelist;
 mod worldsettings;

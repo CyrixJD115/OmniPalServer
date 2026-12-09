@@ -15,6 +15,7 @@
   import type { ApiKeyRecord } from '$types/index';
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
   import { KeyRound, Copy, Plus, Trash2, Eye, BookOpen } from '@lucide/svelte';
+  import Field from '$components/ui/Field.svelte';
 
   let keys = $state<ApiKeyRecord[]>([]);
   let loading = $state(true);
@@ -94,124 +95,117 @@
   onMount(load);
 </script>
 
-<div class="card">
-  <div class="flex items-center justify-between gap-2">
-    <h2 class="card-header flex items-center gap-2"><KeyRound size={13} /> API Keys</h2>
-    <a href="/api-docs" target="_blank" rel="noopener" class="text-[10px] uppercase tracking-wider text-pal-300 hover:underline flex items-center gap-1">
-      <BookOpen size={11} /> API reference
+<div class="card space-y-5">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="card-header mb-0! flex items-center gap-2"><KeyRound size={14} /> API keys</h2>
+    <a href="/api-docs" target="_blank" rel="noopener" class="text-primary-400 hover:text-primary-200 flex items-center gap-1.5 text-xs underline-offset-2 hover:underline">
+      <BookOpen size={12} /> API reference
     </a>
   </div>
 
-  <div class="space-y-4">
-    <!-- Where to call -->
-    <div class="pal-slot p-3 space-y-2 text-xs">
-      <div class="flex items-center justify-between gap-2">
-        <span class="text-deep-400 uppercase tracking-wider text-[10px]">Base URL — same address &amp; port as this panel</span>
-        <button onclick={() => copy(baseUrl, 'Base URL copied')} class="text-pal-400 hover:text-pal-300" title="Copy base URL"><Copy size={12} /></button>
-      </div>
-      <code class="block font-mono text-strong break-all">{baseUrl}</code>
-      <div class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-[11px] pt-1">
-        <span class="text-deep-400">X-API-User</span><span class="text-strong">{username}</span>
-        <span class="text-deep-400">X-API-Key</span><span class="text-strong">op_…</span>
-        <span class="text-deep-400">X-Instance</span><span class="text-deep-300">{instanceId} <span class="text-deep-500">(optional, picks the server)</span></span>
-      </div>
-      <p class="text-[10px] text-deep-400 leading-snug">
-        <span class="font-mono">Authorization: Bearer op_…</span> works too. WebSockets: call
-        <span class="font-mono">POST /auth/download-token</span> with your key and pass the result as <span class="font-mono">?dt=</span>.
-      </p>
+  <!-- Where to call -->
+  <div class="well space-y-2.5 p-4 text-sm">
+    <div class="flex items-center justify-between gap-2">
+      <span class="form-label mb-0!">Base URL — the same address and port as this panel</span>
+      <button type="button" onclick={() => copy(baseUrl, 'Base URL copied')} class="btn btn-ghost btn-icon" title="Copy base URL"><Copy size={13} /></button>
     </div>
-
-    <!-- Freshly created key (shown once) -->
-    {#if created}
-      <div class="border-2 border-teal-500/50 bg-teal-500/5 p-3 space-y-2">
-        <p class="text-[10px] uppercase tracking-widest text-teal-300 flex items-center gap-1.5">
-          <Eye size={12} /> New key "{created.record.name}" — copy it now, it is never shown again
-        </p>
-        <div class="flex items-center gap-2">
-          <code class="flex-1 font-mono text-xs text-strong break-all select-all bg-black/30 px-2 py-1.5">{created.key}</code>
-          <button onclick={() => copy(created!.key, 'API key copied')} class="btn-primary text-xs px-3 py-1.5 flex items-center gap-1.5"><Copy size={12} /> Copy</button>
-        </div>
-        <pre class="font-mono text-[10px] text-deep-300 bg-black/30 p-2 overflow-x-auto whitespace-pre">{curlExample(created.key)}</pre>
-        <div class="flex justify-between items-center">
-          <button onclick={() => copy(curlExample(created!.key), 'curl example copied')} class="text-[10px] text-pal-400 hover:underline">copy curl example</button>
-          <button onclick={() => (created = null)} class="text-[10px] text-deep-400 hover:text-strong">I saved it — hide</button>
-        </div>
-      </div>
-    {/if}
-
-    <!-- Create -->
-    <form class="flex flex-wrap items-end gap-2" onsubmit={(e) => { e.preventDefault(); void create(); }}>
-      <label class="space-y-1 block flex-1 min-w-40">
-        <span class="text-[10px] text-deep-400 uppercase tracking-wider">Name</span>
-        <input bind:value={name} maxlength="64" placeholder="e.g. discord-bot, uptime-check" class="input w-full text-xs" />
-      </label>
-      <label class="space-y-1 block">
-        <span class="text-[10px] text-deep-400 uppercase tracking-wider">Access</span>
-        <select bind:value={scope} class="input text-xs">
-          <option value="full">Full (your permissions)</option>
-          <option value="read_only">Read-only (GET)</option>
-        </select>
-      </label>
-      <label class="space-y-1 block">
-        <span class="text-[10px] text-deep-400 uppercase tracking-wider">Expires</span>
-        <select bind:value={expiresDays} class="input text-xs">
-          <option value={0}>Never</option>
-          <option value={30}>30 days</option>
-          <option value={90}>90 days</option>
-          <option value={365}>1 year</option>
-        </select>
-      </label>
-      <button type="submit" disabled={busy || !name.trim()} class="btn-primary text-xs px-3 py-2 flex items-center gap-1.5 disabled:opacity-40">
-        <Plus size={13} /> {busy ? 'Creating…' : 'Create key'}
-      </button>
-    </form>
-
-    <!-- List -->
-    <div class="space-y-2">
-      <div class="flex items-center justify-between">
-        <span class="text-[10px] uppercase tracking-wider text-deep-400">{keys.length} key{keys.length === 1 ? '' : 's'}</span>
-        {#if canSeeAll}
-          <label class="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-deep-400">
-            <input type="checkbox" bind:checked={showAll} onchange={load} class="accent-pal-500" /> all accounts
-          </label>
-        {/if}
-      </div>
-      {#if loading}
-        <p class="text-xs text-deep-400">Loading…</p>
-      {:else if keys.length === 0}
-        <p class="text-xs text-deep-400">No API keys yet.</p>
-      {:else}
-        <ul class="divide-y divide-deep-600/20 border border-deep-600/30">
-          {#each keys as key (key.id)}
-            <li class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
-              <div class="min-w-0 space-y-0.5">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-strong font-semibold">{key.name}</span>
-                  <span class="font-mono text-[10px] text-deep-400">{key.prefix}…</span>
-                  <span class="text-[9px] uppercase tracking-wider px-1.5 py-0.5 border {key.scope === 'full' ? 'border-pal-500/40 text-pal-300' : 'border-teal-500/40 text-teal-300'}">
-                    {key.scope === 'full' ? 'full' : 'read-only'}
-                  </span>
-                  {#if key.expired}<span class="text-[9px] uppercase tracking-wider px-1.5 py-0.5 border border-red-500/40 text-red-300">expired</span>{/if}
-                  {#if showAll}<span class="text-[10px] text-deep-400">· {key.user}</span>{/if}
-                </div>
-                <div class="text-[10px] text-deep-400">
-                  created {when(key.created_at)} · last used {when(key.last_used)}{key.last_ip ? ` from ${key.last_ip}` : ''}
-                  {#if key.expires_at} · expires {when(key.expires_at)}{/if}
-                </div>
-              </div>
-              <button onclick={() => (revokeTarget = key)} class="btn-ghost text-[11px] px-2 py-1 flex items-center gap-1 text-red-400" title="Revoke">
-                <Trash2 size={12} /> Revoke
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-    <p class="text-[10px] text-deep-400 leading-snug">
-      Keys act with the permissions of the account that owns them — never more — and stop working when that
-      account is deleted. Only a hash is stored. Keys cannot create, list, or revoke other keys.
+    <code class="text-surface-50 block break-all font-mono">{baseUrl}</code>
+    <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 pt-1 font-mono text-xs">
+      <dt class="text-muted">X-API-User</dt><dd class="text-surface-50">{username}</dd>
+      <dt class="text-muted">X-API-Key</dt><dd class="text-surface-50">op_…</dd>
+      <dt class="text-muted">X-Instance</dt><dd class="text-surface-200 truncate">{instanceId} <span class="text-muted">(optional — picks the server)</span></dd>
+    </dl>
+    <p class="hint">
+      <code>Authorization: Bearer op_…</code> works too. For WebSockets call
+      <code>POST /auth/download-token</code> with your key and pass the result as <code>?dt=</code>.
     </p>
   </div>
+
+  <!-- Freshly created key (shown once) -->
+  {#if created}
+    <div class="callout callout-success !flex-col !items-stretch gap-2">
+      <p class="flex items-center gap-1.5 font-semibold">
+        <Eye size={13} /> New key "{created.record.name}" — copy it now, it is never shown again
+      </p>
+      <div class="flex items-center gap-2">
+        <code class="code-pane flex-1 select-all">{created.key}</code>
+        <button type="button" onclick={() => copy(created!.key, 'API key copied')} class="btn btn-primary btn-sm shrink-0 gap-1.5"><Copy size={12} /> Copy</button>
+      </div>
+      <pre class="code-pane">{curlExample(created.key)}</pre>
+      <div class="flex items-center justify-between">
+        <button type="button" onclick={() => copy(curlExample(created!.key), 'curl example copied')} class="text-primary-400 hover:underline text-xs">copy curl example</button>
+        <button type="button" onclick={() => (created = null)} class="btn btn-ghost btn-sm">I saved it — hide</button>
+      </div>
+    </div>
+  {/if}
+
+  <!-- Create -->
+  <form class="flex flex-wrap items-start gap-3" onsubmit={(e) => { e.preventDefault(); void create(); }}>
+    <Field label="Name" optional class="min-w-40 flex-1">
+      <input bind:value={name} maxlength="64" placeholder="discord-bot, uptime-check" class="input" />
+    </Field>
+    <Field label="Access">
+      <select bind:value={scope} class="input w-44">
+        <option value="full">Full (your permissions)</option>
+        <option value="read_only">Read-only (GET)</option>
+      </select>
+    </Field>
+    <Field label="Expires">
+      <select bind:value={expiresDays} class="input w-36">
+        <option value={0}>Never</option>
+        <option value={30}>30 days</option>
+        <option value={90}>90 days</option>
+        <option value={365}>1 year</option>
+      </select>
+    </Field>
+    <button type="submit" disabled={busy || !name.trim()} class="btn btn-primary shrink-0 gap-1.5">
+      <Plus size={13} /> {busy ? 'Creating…' : 'Create key'}
+    </button>
+  </form>
+
+  <!-- List -->
+  <div class="space-y-2">
+    <div class="flex items-center justify-between">
+      <span class="form-label mb-0!">{keys.length} key{keys.length === 1 ? '' : 's'}</span>
+      {#if canSeeAll}
+        <label class="text-muted flex cursor-pointer items-center gap-2 text-xs">
+          <input type="checkbox" bind:checked={showAll} onchange={load} /> all accounts
+        </label>
+      {/if}
+    </div>
+    {#if loading}
+      <div class="bg-surface-900/40 h-16 animate-pulse rounded"></div>
+    {:else if keys.length === 0}
+      <p class="text-muted py-4 text-center text-sm">No API keys yet.</p>
+    {:else}
+      <ul class="border-surface-700/50 divide-surface-700/50 divide-y rounded border">
+        {#each keys as key (key.id)}
+          <li class="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+            <div class="min-w-0 space-y-0.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-surface-50 text-sm font-semibold">{key.name}</span>
+                <span class="text-muted font-mono text-xs">{key.prefix}…</span>
+                <span class="chip {key.scope === 'full' ? 'chip-primary' : 'chip-success'}">{key.scope === 'full' ? 'full' : 'read-only'}</span>
+                {#if key.expired}<span class="chip chip-error">expired</span>{/if}
+                {#if showAll}<span class="text-muted text-xs">· {key.user}</span>{/if}
+              </div>
+              <div class="text-muted text-xs">
+                created {when(key.created_at)} · last used {when(key.last_used)}{key.last_ip ? ` from ${key.last_ip}` : ''}
+                {#if key.expires_at} · expires {when(key.expires_at)}{/if}
+              </div>
+            </div>
+            <button type="button" onclick={() => (revokeTarget = key)} class="btn btn-ghost btn-sm text-error-300 gap-1" title="Revoke">
+              <Trash2 size={12} /> Revoke
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+  <p class="hint">
+    Keys act with the permissions of the account that owns them — never more — and stop working when that
+    account is deleted. Only a hash is stored. Keys cannot create, list, or revoke other keys.
+  </p>
 </div>
 
 <ConfirmDialog

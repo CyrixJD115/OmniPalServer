@@ -20,6 +20,8 @@ daemon.
   is actually up, and every action carries an id and a state to follow (see *Restarts*).
 - **Scheduled restarts**: every N hours from a wall-clock time in a named time zone ("every 6
   hours starting at 2 PM"), with in-game warnings beforehand. A stopped server is left alone.
+  The schedule has its own page next to Backups, with the supervisor's crash recovery under
+  Settings.
 - **World settings editor**: every `PalWorldSettings.ini` option typed, grouped and validated
   (the game reverts the whole file on one bad value, so every write is checked), plus an
   `Engine.ini` tab for tick rate/netcode tuning and a raw INI editor.
@@ -29,10 +31,11 @@ daemon.
   and kicks anyone not on yours.
 - **Mods**: UE4SS script mods (`mods.txt` toggles), logic mods (`.pak`) and native/proxy DLL mods
   (synced by the game image with `WINEDLLOVERRIDES`); archive uploads are auto-classified.
-- **PalDefender** (anti-cheat mod, optional): when the mod is installed the panel grows a page
-  for it — its REST API (enable, port, tokens, a connection test that names the real problem),
-  every known player with guild and world position, moderation and messaging, its 78 admin
-  commands over RCON, a typed editor for its `Config.json`, Pal templates/summons, and its logs.
+- **PalDefender** (anti-cheat mod, optional): when the mod is installed the panel grows a section
+  for it, one page per area — overview, its REST API (enable, port, tokens, a connection test that
+  names the real problem), every known player with guild and world position, moderation,
+  messages and the MOTD, its 78 admin commands over RCON, a typed editor for its `Config.json`,
+  Pal templates/summons, and its logs.
 - **Saves**: world browser with sizes, parsed character names/levels (via
   [uesave-rs](https://github.com/oMaN-Rod/uesave-rs)) and the `WorldOption.sav` override warning.
 - **Backups**: Palworld's own rolling backups, listed and restorable in place; compressed
@@ -196,9 +199,9 @@ UE4SS: new instances default to **v4.0.0** (`UE4SS v4+` zips ship their files un
 `MemberVariableLayout.ini` v4 needs for native mods, preserves your `mods.txt`, and backs up
 replaced files to `Win64/ue4ss-<old>-backup/`). Pin a different version per instance
 (instances → edit → UE4SS version; a version change force-reinstalls on the next start).
-UE4SS writes its own log to `Pal/Binaries/Win64/UE4SS.log` — the Console page's UE4SS tab
-tails it, and the PalDefender tab tails the newest `PalDefender/Logs/*.log`, or the REST API log
-(`Logs/RESTAPI/`) on builds that write one.
+UE4SS writes its own log to `Pal/Binaries/Win64/UE4SS.log` — the Console page's *UE4SS log* tab
+tails it. PalDefender's own logs are on PalDefender › Logs: the newest `PalDefender/Logs/*.log`,
+or the REST API log (`Logs/RESTAPI/`) on builds that write one.
 
 ## Restarts
 
@@ -206,7 +209,7 @@ Palworld's REST API starts answering **before** its world has finished loading, 
 answered" was never proof that a server is up. The panel therefore:
 
 - keeps an instance `starting` (or `restarting`) until the game REST API has answered steadily
-  for a settle window (30 s by default; *Settings ▸ Server ▸ World-ready settle*), and only then
+  for a settle window (30 s by default; *Settings › Server › World-ready settle*), and only then
   marks it `running`;
 - relays nothing through `/server/rest/*` until then: a call during a start, restart or stop is
   refused with `503` + `Retry-After`, and with `409` while the server is simply off — so a
@@ -217,7 +220,7 @@ answered" was never proof that a server is up. The panel therefore:
   keeps reporting the action. `state: "running"` is a success for the caller — the request was
   accepted and is being carried out.
 
-**Scheduled restart** (*Settings ▸ Server*): every N hours or minutes counted on the wall clock
+**Scheduled restart** (*Restart Schedule*, next to *Backups*): every N hours or minutes counted on the wall clock
 of a time zone you pick (your browser's by default), from one time of day. "Every 6 hours
 starting at 2 PM" restarts at 14:00, 20:00, 02:00 and 08:00 there; daylight-saving changes keep
 2 PM meaning 2 PM. Palworld gets a `save` first, players get in-game warnings (10, 5 and 1
@@ -232,12 +235,15 @@ differ between instances — neighbouring ports are free for the next server.
 
 Everything below exists only when `Pal/Binaries/Win64/PalDefender.dll` is present; otherwise the
 API answers 404 and the page is not offered. The mod loads through a proxy DLL beside it
-(`d3d9.dll` or `version.dll`) — without that file it is installed but will not load, and the page
-says so. Its own routes are `/v1/pdapi/*` (not the game's `/v1/api/*`), Bearer-token
+(`d3d9.dll` or `version.dll`) — without that file it is installed but will not load, and the
+section's overview says so. Each area is its own page under `/paldefender/` (a tab row links
+them), so a page loads only its own data and can be linked to. Its own routes are `/v1/pdapi/*` (not the game's `/v1/api/*`), Bearer-token
 authenticated, on port 17993 by default, and never published: the panel reaches them from inside
 the container.
 
-- **REST API tab**: `RESTConfig.json` (`Enabled`, `Port`; every other key the mod wrote is kept),
+- **Overview**: what is installed, whether the game will load it, a REST connection test, and
+  the way into every other page.
+- **REST API page**: `RESTConfig.json` (`Enabled`, `Port`; every other key the mod wrote is kept),
   token files (create — the secret is shown once — list, delete), and a connection test that
   tells a disabled API, an unloaded token, a missing permission and a wrong port apart, where the
   mod itself answers 404 for all of them.
@@ -249,15 +255,20 @@ the container.
   `MODS_MANAGE` — so a shared instance cannot do more through the panel than the panel allows.
 - **Players**: every player the mod knows, online or saved, with guild, status and world/map
   coordinates — the game REST API only ever lists who is online right now.
-- **Moderation**: kick, ban (optionally by IP too), unban, IP bans, broadcast, alert and direct
-  messages, plus the mod's `Banlist.json`.
+- **Moderation**: kick, ban (optionally by IP too), unban and IP bans, plus the mod's
+  `Banlist.json`.
+- **Messages**: a broadcast to everyone, an alert shown prominently on screen, and direct
+  messages to one or more players.
+- **MOTD**: the lines a player is sent when they join, with the mod's `{Placeholder}` values
+  picked from a list and a live preview.
 - **Commands**: its 78 admin commands over the game's RCON (the wiki's list, with the syntax and
   each argument's meaning); RCON has no player character, so targets and coordinates are passed
   explicitly. One click turns `RCONEnabled` on if needed. PalDefender has no `/save`,
   `/shutdown` or `/info` — the panel's own server controls cover those.
-- **Settings**: its `Config.json` (anti-cheat enforcement, logging, MOTD, announcements, admin
+- **Settings**: its `Config.json` (anti-cheat enforcement, logging, announcements, admin
   whitelist, gameplay limits, anti-cheat switches, Discord webhooks) edited by key with every
   value kept in its type. The mod writes this file back itself; reload or restart after saving.
+- **Logs**: its main log and, on builds that write one, the REST API log.
 - **Pals**: templates, summons and import rules, plus "give a template to a player" and
   "summon at coordinates".
 
@@ -277,6 +288,11 @@ Scripts deciding what to show or allow should read that list, not the global rol
 owner holding the plain "user" role may restart the server and edit its backup schedule even
 though `SETTINGS_EDIT` is not among their global permissions.
 
+Settings follows the same rule: the palette and API keys are everyone's own, the supervisor and
+the restart schedule belong to the active instance, and `GET /settings` answers every signed-in
+account with the non-sensitive part of the panel configuration (the full file, with its paths
+and bind address, needs `SETTINGS_VIEW`).
+
 ## Development
 
 ```bash
@@ -290,7 +306,10 @@ cd frontend && npm ci && cp vite.config.example.ts vite.config.ts && npm run che
 - `backend/omnipal-server` — docker supervision, palworld domain (settings/engine/rest/ue4ss/
   saves/gvas/whitelist), players, metrics, backups
 - `backend/omnipal-api` — axum routes, WebSockets, auth; the release binary embeds the UI
-- `frontend` — SvelteKit + Tailwind, dark navy/yellow Palworld theme
+- `frontend` — SvelteKit + Tailwind v4 + Skeleton, in PalStudio's design system: the palettes
+  (`frontend/src/themes/*.css`) and the shared design layer at the top of
+  `frontend/src/app.css` are copied from PalStudio and can be re-synced by copying again; the
+  panel's own additions live below the `END PalStudio design layer` marker
 
 ## Credits & licenses
 

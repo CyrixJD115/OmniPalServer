@@ -357,12 +357,12 @@
   <div class="flex flex-wrap items-center gap-2">
     <div class="flex items-center gap-1 flex-1 min-w-0 overflow-x-auto">
       {#each crumbs as crumb, i}
-        {#if i > 0}<span class="text-deep-500 text-xs">/</span>{/if}
+        {#if i > 0}<span class="text-surface-500 text-xs">/</span>{/if}
         <button
           onclick={() => void load(epoch, crumb.path)}
           class="text-xs px-1 py-0.5 truncate transition-colors {i === crumbs.length - 1
-            ? 'text-strong font-semibold'
-            : 'text-pal-400 hover:text-pal-300'}"
+            ? 'text-surface-50 font-semibold'
+            : 'text-primary-400 hover:text-primary-300'}"
         >{crumb.name}</button>
       {/each}
     </div>
@@ -376,16 +376,16 @@
         placeholder="Jump to path…"
         aria-label="Path"
       />
-      <button type="submit" class="btn-ghost text-xs px-2 py-1.5">Go</button>
+      <button type="submit" class="btn btn-ghost btn-sm">Go</button>
     </form>
     {#if canWrite}
-      <button onclick={askMkdir} class="btn-secondary flex items-center gap-1.5 text-xs">
+      <button onclick={askMkdir} class="btn btn-neutral flex items-center gap-1.5 btn-sm">
         <FolderPlus size={13} /> New folder
       </button>
       <button
         onclick={() => fileInput?.click()}
         disabled={uploading}
-        class="btn-primary flex items-center gap-1.5 text-xs"
+        class="btn btn-primary flex items-center gap-1.5 btn-sm"
       >
         <Upload size={13} /> {uploading ? 'Uploading…' : 'Upload'}
       </button>
@@ -401,18 +401,18 @@
         }}
       />
     {/if}
-    <button onclick={() => void load()} class="btn-ghost p-1.5" title="Refresh">
+    <button onclick={() => void load()} class="btn btn-ghost btn-icon" title="Refresh">
       <RotateCw size={14} />
     </button>
   </div>
 
   <!-- status line: live indicator + caps + restart banner -->
-  <div class="flex flex-wrap items-center gap-3 text-[10px] uppercase tracking-wider text-deep-400">
-    <span class="text-deep-300 normal-case tracking-normal">
-      The server folder, /palworld in the container — saves under <span class="font-mono text-pal-300">Pal/Saved/SaveGames</span>, UE4SS and PalDefender under <span class="font-mono text-pal-300">Pal/Binaries/Win64</span>.
+  <div class="flex flex-wrap items-center gap-3 text-[10px] uppercase tracking-wider text-muted">
+    <span class="text-surface-300 normal-case tracking-normal">
+      The server folder, /palworld in the container — saves under <span class="font-mono text-primary-300">Pal/Saved/SaveGames</span>, UE4SS and PalDefender under <span class="font-mono text-primary-300">Pal/Binaries/Win64</span>.
     </span>
     {#if serverRunning}
-      <span class="flex items-center gap-1.5 text-teal-400">
+      <span class="flex items-center gap-1.5 text-success-400">
         <span class="status-dot running"></span> Server running — files are live
       </span>
     {/if}
@@ -420,16 +420,16 @@
       <input class="input text-xs py-1 w-48 normal-case tracking-normal" placeholder="Filter this folder…" bind:value={filter} aria-label="Filter files" />
     {/if}
     {#if listing?.truncated}
-      <span class="text-yellow-400">Listing truncated at 2000 entries</span>
+      <span class="text-warning-400">Listing truncated at 2000 entries</span>
     {/if}
   </div>
   {#if restartNeeded}
-    <div class="flex items-center justify-between gap-3 border border-yellow-500/40 bg-yellow-500/5 px-3 py-2">
-      <p class="flex items-center gap-2 text-xs text-yellow-300">
+    <div class="flex items-center justify-between gap-3 border border-warning-500/40 bg-warning-500/5 px-3 py-2">
+      <p class="flex items-center gap-2 text-xs text-warning-300">
         <TriangleAlert size={14} class="shrink-0" />
         The server reads its files at startup — restart it for this change to take effect.
       </p>
-      <button onclick={() => (restartNeeded = false)} class="text-yellow-400 hover:text-yellow-300 text-xs uppercase tracking-wider">
+      <button onclick={() => (restartNeeded = false)} class="text-warning-400 hover:text-warning-300 text-xs uppercase tracking-wider">
         <Check size={14} />
       </button>
     </div>
@@ -444,22 +444,22 @@
     ondragleave={onDragLeave}
     ondrop={onDrop}
   >
-    <div class={'overflow-x-auto ' + (dragOver ? 'border-2 border-dashed border-pal-400/60 -m-1 p-1' : '')}>
+    <div class={'overflow-x-auto ' + (dragOver ? 'border-2 border-dashed border-primary-400/60 -m-1 p-1' : '')}>
       <table class="w-full text-xs">
         <thead>
-          <tr class="text-left text-deep-400 uppercase tracking-wider text-[10px]">
-            <th class="py-2 pr-2"><button class="hover:text-deep-200 uppercase tracking-wider" onclick={() => sortBy('name')}>Name{sortMark('name')}</button></th>
-            <th class="py-2 pr-2 w-24"><button class="hover:text-deep-200 uppercase tracking-wider" onclick={() => sortBy('size')}>Size{sortMark('size')}</button></th>
-            <th class="py-2 pr-2 w-28"><button class="hover:text-deep-200 uppercase tracking-wider" onclick={() => sortBy('modified')}>Modified{sortMark('modified')}</button></th>
+          <tr class="text-left text-muted uppercase tracking-wider text-[10px]">
+            <th class="py-2 pr-2"><button class="hover:text-surface-200 uppercase tracking-wider" onclick={() => sortBy('name')}>Name{sortMark('name')}</button></th>
+            <th class="py-2 pr-2 w-24"><button class="hover:text-surface-200 uppercase tracking-wider" onclick={() => sortBy('size')}>Size{sortMark('size')}</button></th>
+            <th class="py-2 pr-2 w-28"><button class="hover:text-surface-200 uppercase tracking-wider" onclick={() => sortBy('modified')}>Modified{sortMark('modified')}</button></th>
             <th class="py-2 w-24 text-right">Actions</th>
           </tr>
         </thead>
         <tbody>
           {#if loading}
-            <tr><td colspan="4" class="py-8 text-center text-deep-400">Loading…</td></tr>
+            <tr><td colspan="4" class="py-8 text-center text-muted">Loading…</td></tr>
           {:else if listing && entries.length > 0}
             {#each entries as entry (entry.name)}
-              <tr class="group border-t border-deep-700/40 hover:bg-deep-800/40 transition-colors">
+              <tr class="group border-t border-surface-700/40 hover:bg-surface-800/40 transition-colors">
                 <td class="py-1.5 pr-2">
                   <button
                     class="flex items-center gap-2 min-w-0 w-full text-left"
@@ -467,29 +467,29 @@
                     title={entry.is_dir ? `Open ${entry.name}` : `View ${entry.name}`}
                   >
                     {#if entry.is_dir}
-                      <Folder size={13} class="text-pal-400 shrink-0" />
+                      <Folder size={13} class="text-primary-400 shrink-0" />
                     {:else}
-                      <FileText size={13} class="text-deep-400 shrink-0" />
+                      <FileText size={13} class="text-muted shrink-0" />
                     {/if}
-                    <span class="truncate {entry.is_dir ? 'text-pal-300' : 'text-deep-200'}">{entry.name}</span>
+                    <span class="truncate {entry.is_dir ? 'text-primary-300' : 'text-surface-200'}">{entry.name}</span>
                   </button>
                 </td>
-                <td class="py-1.5 pr-2 font-mono text-deep-400">{entry.is_dir ? '—' : fmtSize(entry.size)}</td>
-                <td class="py-1.5 pr-2 text-deep-400">{fmtDate(entry.modified)}</td>
+                <td class="py-1.5 pr-2 font-mono text-muted">{entry.is_dir ? '—' : fmtSize(entry.size)}</td>
+                <td class="py-1.5 pr-2 text-muted">{fmtDate(entry.modified)}</td>
                 <td class="py-1.5 text-right">
                   <div class="flex items-center justify-end gap-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
                     {#if !entry.is_dir}
                       <button
                         onclick={() => void api.downloadExplorerFile(instanceId, joinPath(path, entry.name), root).catch((e: any) => addToast(`Download failed: ${e.message}`, 'error'))}
-                        class="btn-ghost p-1"
+                        class="btn btn-ghost btn-icon"
                         title="Download"
                       ><Download size={12} /></button>
                     {/if}
                     {#if canWrite}
-                      <button onclick={() => askRename(entry)} class="btn-ghost p-1" title="Rename">
+                      <button onclick={() => askRename(entry)} class="btn btn-ghost btn-icon" title="Rename">
                         <Pencil size={12} />
                       </button>
-                      <button onclick={() => askDelete(entry)} class="btn-ghost p-1 text-red-400 hover:text-red-300" title="Delete">
+                      <button onclick={() => askDelete(entry)} class="btn btn-ghost btn-icon text-error-400 hover:text-error-300" title="Delete">
                         <Trash2 size={12} />
                       </button>
                     {/if}
@@ -499,7 +499,7 @@
             {/each}
           {:else}
             <tr>
-              <td colspan="4" class="py-10 text-center text-deep-400 text-xs">
+              <td colspan="4" class="py-10 text-center text-muted text-xs">
                 {#if filter.trim() && listing?.entries.length}
                   Nothing in this folder matches “{filter}”
                 {:else if canWrite}
@@ -514,7 +514,7 @@
       </table>
       {#if path !== ''}
         <div class="pt-2">
-          <button onclick={() => void load(epoch, parentPath(path))} class="text-[10px] uppercase tracking-wider text-pal-400 hover:text-pal-300 px-2 flex items-center gap-1">
+          <button onclick={() => void load(epoch, parentPath(path))} class="text-[10px] uppercase tracking-wider text-primary-400 hover:text-primary-300 px-2 flex items-center gap-1">
             .. up one level
           </button>
         </div>
@@ -527,40 +527,40 @@
     <div class="card">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h3 class="card-header mb-0 font-mono flex items-center gap-2">
-          <FileCode size={13} class="text-pal-400" />
+          <FileCode size={13} class="text-primary-400" />
           {editPath}
-          {#if editDirty}<span class="text-yellow-400 text-[10px] uppercase tracking-wider">unsaved</span>{/if}
-          {#if jsonProblem}<span class="text-red-300 text-[10px] normal-case tracking-normal font-sans" title="Comments and a byte-order mark are allowed">JSON error: {jsonProblem}</span>{/if}
+          {#if editDirty}<span class="text-warning-400 text-[10px] uppercase tracking-wider">unsaved</span>{/if}
+          {#if jsonProblem}<span class="text-error-300 text-[10px] normal-case tracking-normal font-sans" title="Comments and a byte-order mark are allowed">JSON error: {jsonProblem}</span>{/if}
         </h3>
         <div class="flex items-center gap-2">
           {#if pretty}
-            <div class="flex border-2 border-deep-600/40 overflow-hidden">
+            <div class="flex border-2 border-surface-600/40 overflow-hidden">
               <button onclick={() => switchView('pretty')}
-                      class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors " + (viewMode === 'pretty' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
+                      class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors " + (viewMode === 'pretty' ? 'bg-primary-500/20 text-primary-300' : 'text-muted hover:text-surface-50')}
                       title="Rendered view">
                 <Eye size={11} /> Pretty
               </button>
               <button onclick={() => switchView('raw')}
-                      class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors border-l-2 border-deep-600/40 " + (viewMode === 'raw' ? 'bg-pal-500/20 text-pal-300' : 'text-deep-400 hover:text-strong')}
+                      class={"flex items-center gap-1 px-2.5 py-1 text-[11px] uppercase tracking-wider transition-colors border-l-2 border-surface-600/40 " + (viewMode === 'raw' ? 'bg-primary-500/20 text-primary-300' : 'text-muted hover:text-surface-50')}
                       title="Raw text editor">
                 <FileCode size={11} /> Raw
               </button>
             </div>
           {/if}
-          <button onclick={saveEditor} disabled={!editDirty} class="btn-primary text-xs disabled:opacity-40">Save</button>
-          <button onclick={requestClose} class="btn-secondary text-xs">Close</button>
+          <button onclick={saveEditor} disabled={!editDirty} class="btn btn-primary disabled:opacity-40 btn-sm">Save</button>
+          <button onclick={requestClose} class="btn btn-neutral btn-sm">Close</button>
         </div>
       </div>
 
       {#if viewMode === 'pretty' && pretty?.kind === 'tree'}
-        <div class="border-2 border-deep-600/40 bg-black/30 p-4 overflow-auto max-h-[55vh] font-mono text-xs">
+        <div class="border-2 border-surface-600/40 bg-black/30 p-4 overflow-auto max-h-[55vh] font-mono text-xs">
           <ValueTree value={pretty.data} defaultDepth={1} />
         </div>
       {:else if viewMode === 'pretty' && pretty?.kind === 'properties'}
-        <div class="border-2 border-deep-600/40 overflow-auto max-h-[55vh]">
+        <div class="border-2 border-surface-600/40 overflow-auto max-h-[55vh]">
           <table class="w-full text-xs font-mono">
             <thead>
-              <tr class="text-left text-deep-400 uppercase tracking-wider text-[10px] border-b border-deep-600/40">
+              <tr class="text-left text-muted uppercase tracking-wider text-[10px] border-b border-surface-600/40">
                 <th class="py-2 px-3 w-1/3">Key</th>
                 <th class="py-2 px-3">Value</th>
               </tr>
@@ -568,15 +568,15 @@
             <tbody>
               {#each pretty.rows as row, i}
                 {#if row.kind === 'pair'}
-                  <tr class="border-b border-deep-700/30 hover:bg-deep-800/40 transition-colors">
-                    <td class="py-1 px-3 text-pal-300 align-top">{row.key}</td>
-                    <td class="py-1 px-3 text-deep-100 break-all">
+                  <tr class="border-b border-surface-700/30 hover:bg-surface-800/40 transition-colors">
+                    <td class="py-1 px-3 text-primary-300 align-top">{row.key}</td>
+                    <td class="py-1 px-3 text-surface-100 break-all">
                       {row.value}
-                      {#if row.comment}<span class="text-deep-500 ml-2">{row.comment}</span>{/if}
+                      {#if row.comment}<span class="text-surface-500 ml-2">{row.comment}</span>{/if}
                     </td>
                   </tr>
                 {:else if row.kind === 'comment'}
-                  <tr class="border-b border-deep-700/30"><td colspan="2" class="py-1 px-3 text-deep-500 italic">{row.comment}</td></tr>
+                  <tr class="border-b border-surface-700/30"><td colspan="2" class="py-1 px-3 text-surface-500 italic">{row.comment}</td></tr>
                 {/if}
               {/each}
             </tbody>
@@ -584,10 +584,10 @@
         </div>
       {:else}
         <!-- Line numbers live in a gutter that mirrors the textarea's scroll. -->
-        <div class="flex border-2 border-deep-600/40 bg-black/30 font-mono text-sm max-h-[55vh] overflow-hidden">
+        <div class="flex border-2 border-surface-600/40 bg-black/30 font-mono text-sm max-h-[55vh] overflow-hidden">
           <div
             bind:this={gutterEl}
-            class="select-none text-right py-3 px-2 text-deep-600 text-xs leading-6 overflow-hidden bg-black/20"
+            class="select-none text-right py-3 px-2 text-surface-600 text-xs leading-6 overflow-hidden bg-black/20"
             aria-hidden="true"
           >
             {#each Array(editLines) as _, i (i)}<div>{i + 1}</div>{/each}
@@ -599,7 +599,7 @@
             onkeydown={onEditorTab}
             onscroll={() => { if (gutterEl && editorEl) gutterEl.scrollTop = editorEl.scrollTop; }}
             spellcheck="false"
-            class="w-full h-[55vh] bg-transparent p-3 leading-6 outline-none resize-none text-deep-100"
+            class="w-full h-[55vh] bg-transparent p-3 leading-6 outline-none resize-none text-surface-100"
           ></textarea>
         </div>
       {/if}
@@ -623,12 +623,12 @@
     role="dialog"
     aria-modal="true"
   >
-    <form onsubmit={submitModal} class="bg-deep-900 border-2 border-deep-600/60 p-6 w-full max-w-sm shadow-block-lg">
-      <h2 class="text-sm font-bold text-strong uppercase tracking-widest mb-3">
+    <form onsubmit={submitModal} class="bg-surface-900 border-2 border-surface-600/60 p-6 w-full max-w-sm shadow-block-lg">
+      <h2 class="text-sm font-bold text-surface-50 uppercase tracking-widest mb-3">
         {modalMode === 'mkdir' ? 'New folder' : 'Rename'}
       </h2>
       {#if modalMode === 'rename'}
-        <p class="text-xs text-deep-400 mb-2 font-mono truncate">{modalTarget}</p>
+        <p class="text-xs text-muted mb-2 font-mono truncate">{modalTarget}</p>
       {/if}
       <input
         class="input w-full text-xs font-mono mb-4"
@@ -637,8 +637,8 @@
         aria-label="Name"
       />
       <div class="flex gap-2 justify-end">
-        <button type="button" onclick={() => (modalOpen = false)} class="btn-secondary text-xs">Cancel</button>
-        <button type="submit" class="btn-primary text-xs">
+        <button type="button" onclick={() => (modalOpen = false)} class="btn btn-neutral btn-sm">Cancel</button>
+        <button type="submit" class="btn btn-primary btn-sm">
           {modalMode === 'mkdir' ? 'Create' : 'Rename'}
         </button>
       </div>

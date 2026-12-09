@@ -1,46 +1,36 @@
 <script lang="ts">
+  /**
+   * Toasts in PalStudio's style: a solid status colour with its own glow,
+   * white text, and an optional action. Anchored bottom-right.
+   */
   import { toasts, dismissToast, type Toast } from '$stores/toast';
   import { X } from '@lucide/svelte';
 
   let visibleToasts = $state<Toast[]>([]);
-  toasts.subscribe(t => { visibleToasts = t; });
+  toasts.subscribe((t) => { visibleToasts = t; });
+
+  const TONE: Record<Toast['type'], string> = {
+    success: 'bg-success-700/90 border-success-600/50 shadow-glow-toxic-sm',
+    error: 'bg-error-700/90 border-error-600/50 shadow-glow-red',
+    info: 'bg-surface-800/95 border-surface-600/70 shadow-block',
+  };
 </script>
 
-<div class="fixed bottom-4 right-4 z-[9999] flex flex-col gap-2 max-w-sm pointer-events-none">
+<div class="fixed right-4 bottom-4 z-[9999] flex max-w-sm flex-col gap-2" aria-live="polite">
   {#each visibleToasts as toast (toast.id)}
-    <!-- Success/error toasts sit on solid dark status colors (white text in
-         both modes); info toasts follow the themed surface ramp instead. -->
-    {#if toast.type === 'info'}
-      <div class="pointer-events-auto flex items-start gap-3 px-4 py-3 bg-deep-700 text-strong text-sm rounded-sm border-l-4 border-pal-400 pal-toast animate-slide-up">
-        <span class="flex-1">{toast.message}</span>
-        {#if toast.action}
-          <button onclick={() => { toast.action!.callback(); dismissToast(toast.id); }}
-                  class="px-2 py-0.5 text-xs uppercase tracking-wider font-semibold
-                         hover:bg-black/10 rounded-sm border border-deep-500/60">
-            {toast.action.label}
-          </button>
-        {/if}
-        <button onclick={() => dismissToast(toast.id)}
-                class="p-0.5 hover:bg-black/10 rounded-sm shrink-0">
-          <X size={14} />
+    <div class="pal-toast pointer-events-auto flex items-start gap-3 rounded-md border p-3.5 text-sm backdrop-blur-sm animate-slide-up {TONE[toast.type]} {toast.type === 'info' ? 'text-surface-50' : 'text-white'}">
+      <span class="min-w-0 flex-1 break-words {toast.type === 'info' ? '' : 'font-semibold'}">{toast.message}</span>
+      {#if toast.action}
+        <button type="button" onclick={() => { toast.action!.callback(); dismissToast(toast.id); }}
+                class="shrink-0 rounded-sm border px-2 py-0.5 text-xs font-semibold tracking-wider uppercase hover:bg-white/15
+                       {toast.type === 'info' ? 'border-surface-500' : 'border-white/40'}">
+          {toast.action.label}
         </button>
-      </div>
-    {:else}
-      <div class={"pointer-events-auto flex items-start gap-3 px-4 py-3 text-white text-sm rounded-sm border-l-4 pal-toast animate-slide-up " +
-                  (toast.type === 'success' ? 'bg-teal-700 border-teal-400' : 'bg-red-700 border-red-400')}>
-        <span class="flex-1">{toast.message}</span>
-        {#if toast.action}
-          <button onclick={() => { toast.action!.callback(); dismissToast(toast.id); }}
-                  class="px-2 py-0.5 text-xs uppercase tracking-wider font-semibold
-                         hover:bg-white/20 rounded-sm border border-white/40">
-            {toast.action.label}
-          </button>
-        {/if}
-        <button onclick={() => dismissToast(toast.id)}
-                class="p-0.5 hover:bg-white/20 rounded-sm shrink-0">
-          <X size={14} />
-        </button>
-      </div>
-    {/if}
+      {/if}
+      <button type="button" onclick={() => dismissToast(toast.id)} aria-label="Dismiss"
+              class="-mt-0.5 shrink-0 rounded-sm p-0.5 hover:bg-white/15">
+        <X size={14} />
+      </button>
+    </div>
   {/each}
 </div>

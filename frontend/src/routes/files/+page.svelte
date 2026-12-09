@@ -3,6 +3,8 @@
   import { activeInstanceId, activePermissions } from '$stores/instances';
   import { isServerRunning } from '$stores/index';
   import { FolderTree, Info } from '@lucide/svelte';
+  import PageHeader from '$components/ui/PageHeader.svelte';
+  import EmptyState from '$components/ui/EmptyState.svelte';
 
   const canWrite = $derived($activePermissions.includes('FILES_WRITE'));
   // The explorer shows one tree: the server folder, laid out exactly like a
@@ -20,36 +22,31 @@
   ];
 </script>
 
-<div class="space-y-4">
-  <div>
-    <h1 class="text-lg font-bold text-strong uppercase tracking-widest flex items-center gap-2">
-      <FolderTree size={18} class="text-pal-400" /> Files
-    </h1>
-    <div class="accent-divider mt-2 w-28"></div>
-  </div>
+<div class="page">
+  <PageHeader title="Files" subtitle="The server folder, exactly as the game sees it" />
 
-  <details class="card !p-3 text-xs">
-    <summary class="cursor-pointer flex items-center gap-2 text-deep-300 hover:text-deep-100 select-none">
-      <Info size={14} class="text-pal-400" /> Where things live in the server folder
+  <details class="card p-3! text-xs">
+    <summary class="cursor-pointer flex items-center gap-2 text-surface-300 hover:text-surface-100 select-none">
+      <Info size={14} class="text-primary-400" /> Where things live in the server folder
     </summary>
     <div class="mt-2 overflow-x-auto">
-      <table class="w-full text-[11px]">
+      <table class="data-table text-xs">
         <thead>
-          <tr class="text-deep-400 uppercase tracking-wider text-[10px] border-b border-deep-600/30">
-            <th class="text-left py-1 pr-3 font-medium">Folder</th>
-            <th class="text-left py-1 font-medium">Contains</th>
+          <tr>
+            <th>Folder</th>
+            <th>Contains</th>
           </tr>
         </thead>
         <tbody>
           {#each layout as row (row.dir)}
-            <tr class="border-b border-deep-700/20 last:border-0">
-              <td class="py-1 pr-3 font-mono text-pal-300">{row.dir}</td>
-              <td class="py-1 text-deep-400">{row.note}</td>
+            <tr>
+              <td class="font-mono text-primary-300">{row.dir}</td>
+              <td class="text-surface-200">{row.note}</td>
             </tr>
           {/each}
         </tbody>
       </table>
-      <p class="text-[10px] text-deep-500 mt-2">
+      <p class="text-[10px] text-surface-500 mt-2">
         This is /palworld in the game container: one tree, exactly like a bare-metal PalServer folder. The server reads it at startup, so edits take effect on the next start.
         UE4SS is installed flat into Win64 (its Lua mods in Win64/Mods rather than Win64/ue4ss/Mods) because the nested layout crashes the server under Wine.
         Backups, logs and panel settings are managed on their own pages.
@@ -58,10 +55,9 @@
   </details>
 
   {#if !$activeInstanceId}
-    <div class="card text-center py-10 text-deep-400 text-xs">
-      <FolderTree size={24} class="mx-auto mb-3 opacity-50" />
-      No instances yet — create one on the Instances page, then browse its files here.
-    </div>
+    <EmptyState icon={FolderTree} title="No instances yet">
+      <p>Create one on the Instances page, then browse its files here.</p>
+    </EmptyState>
   {:else}
     <FileExplorer
       instanceId={$activeInstanceId}

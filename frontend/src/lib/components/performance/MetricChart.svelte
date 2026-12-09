@@ -69,30 +69,30 @@
   const hovered = $derived(hover !== null ? valid[hover] : null);
 </script>
 
-<div class="card !p-3">
+<div class="card p-3!">
   <div class="flex items-baseline justify-between gap-2 mb-2">
-    <span class="text-[10px] uppercase tracking-wider text-deep-400">{label}</span>
-    <span class="font-mono text-lg font-bold text-strong">{fmt(hovered ? hovered.v : latest)}</span>
+    <span class="text-[10px] uppercase tracking-wider text-muted">{label}</span>
+    <span class="font-mono text-lg font-bold text-surface-50">{fmt(hovered ? hovered.v : latest)}</span>
   </div>
   {#if valid.length < 2}
-    <div class="h-[140px] flex items-center justify-center text-xs text-deep-400 pal-slot">Waiting for samples…</div>
+    <div class="h-[140px] flex items-center justify-center text-xs text-muted well">Waiting for samples…</div>
   {:else}
-    <svg bind:this={svg} viewBox="0 0 {W} {H}" preserveAspectRatio="none" class="w-full h-[140px] pal-slot overflow-visible"
+    <svg bind:this={svg} viewBox="0 0 {W} {H}" preserveAspectRatio="none" class="w-full h-[140px] well overflow-visible"
          role="img" aria-label="{label} over time" onpointermove={move} onpointerleave={() => (hover = null)}>
       {#each [0.25, 0.5, 0.75] as g (g)}
-        <line x1="0" x2={W} y1={H * g} y2={H * g} stroke="currentColor" class="text-deep-600/30" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
+        <line x1="0" x2={W} y1={H * g} y2={H * g} stroke="currentColor" class="text-surface-600/30" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" />
       {/each}
       {#each segments as seg, i (i)}
         <path d={area(seg)} fill={stroke[color]} fill-opacity="0.12" />
         <path d={line(seg)} fill="none" stroke={stroke[color]} stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" />
       {/each}
       {#if hovered}
-        <line x1={x(hovered.t)} x2={x(hovered.t)} y1="0" y2={H} stroke="currentColor" class="text-deep-300" vector-effect="non-scaling-stroke" />
+        <line x1={x(hovered.t)} x2={x(hovered.t)} y1="0" y2={H} stroke="currentColor" class="text-surface-300" vector-effect="non-scaling-stroke" />
         <circle cx={x(hovered.t)} cy={y(hovered.v)} r="3" fill={stroke[color]} vector-effect="non-scaling-stroke" />
       {/if}
     </svg>
   {/if}
-  <div class="mt-2 flex justify-between text-[10px] text-deep-400 font-mono">
+  <div class="mt-2 flex justify-between text-[10px] text-muted font-mono">
     <span>{hovered ? new Date(hovered.t * 1000).toLocaleTimeString() : `avg ${fmt(avg)}`}</span>
     <span>peak {fmt(peak)}</span>
   </div>

@@ -13,4 +13,4 @@
   });
 </script>
 
-<pre class="font-mono text-[11px] leading-5 text-deep-200 whitespace-pre-wrap break-all max-h-96 overflow-auto p-3 border border-deep-600/40 bg-black/40">{text}</pre>
+<pre class="code-pane max-h-96">{text}</pre>

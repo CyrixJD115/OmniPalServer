@@ -6,15 +6,16 @@
   import { api } from '$lib/api/client';
   import { instances } from '$stores/instances';
   import { Search, RotateCw, ClipboardList, Loader2 } from '@lucide/svelte';
+  import PageHeader from '$components/ui/PageHeader.svelte';
 
   type Entry = Awaited<ReturnType<typeof api.listAudit>>[number];
   const PAGE = 100;
   const CATEGORIES = ['auth', 'backup', 'console', 'files', 'general', 'instances', 'mods', 'player', 'properties', 'rest', 'server', 'settings', 'whitelist'];
   const COLORS: Record<string, string> = {
-    server: 'text-teal-300', instances: 'text-teal-300', console: 'text-teal-300',
-    player: 'text-pal-300', auth: 'text-red-300', settings: 'text-purple-300',
-    backup: 'text-green-300', files: 'text-yellow-300', properties: 'text-yellow-300',
-    mods: 'text-pal-300', whitelist: 'text-teal-300', rest: 'text-purple-300',
+    server: 'text-success-300', instances: 'text-success-300', console: 'text-success-300',
+    player: 'text-primary-300', auth: 'text-error-300', settings: 'text-secondary-300',
+    backup: 'text-success-300', files: 'text-warning-300', properties: 'text-warning-300',
+    mods: 'text-primary-300', whitelist: 'text-success-300', rest: 'text-secondary-300',
   };
 
   let entries = $state<Entry[]>([]);
@@ -66,19 +67,17 @@
   }
 </script>
 
-<div class="space-y-4">
-  <div class="flex items-center justify-between">
-    <div>
-      <h1 class="text-lg font-bold text-strong uppercase tracking-widest">Audit Log</h1>
-      <div class="accent-divider mt-2 w-28"></div>
-    </div>
-    <button onclick={() => load()} class="btn-ghost p-2" aria-label="Refresh" disabled={loading}><RotateCw size={14} /></button>
-  </div>
+<div class="page">
+  <PageHeader title="Audit Log" subtitle="Who changed what, where and when">
+    {#snippet actions()}
+      <button type="button" onclick={() => load()} class="btn btn-ghost btn-icon" aria-label="Refresh" disabled={loading}><RotateCw size={14} /></button>
+    {/snippet}
+  </PageHeader>
 
   <div class="card">
     <div class="flex flex-wrap gap-2 mb-4">
       <div class="relative flex-1 min-w-[10rem]">
-        <Search size={13} class="absolute left-3 top-1/2 -translate-y-1/2 text-deep-400" />
+        <Search size={13} class="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
         <input type="text" bind:value={user} placeholder="User (exact)" aria-label="Filter by user" class="input pl-8 py-1.5 text-xs w-full" />
       </div>
       <input type="text" bind:value={action} placeholder="Action contains…" aria-label="Filter by action" class="input py-1.5 text-xs w-48" />
@@ -89,32 +88,32 @@
     </div>
 
     {#if error}
-      <p class="text-xs text-red-300 py-6 text-center">{error}</p>
+      <p class="text-xs text-error-300 py-6 text-center">{error}</p>
     {:else}
       <div class="overflow-x-auto">
-        <table class="w-full text-xs">
+        <table class="data-table text-xs">
           <thead>
-            <tr class="text-deep-400 border-b border-deep-600/30 uppercase tracking-wider text-[10px]">
-              <th class="text-left py-2 px-3 font-medium">When</th>
-              <th class="text-left py-2 px-3 font-medium">User</th>
-              <th class="text-left py-2 px-3 font-medium">Category</th>
-              <th class="text-left py-2 px-3 font-medium">Action</th>
-              <th class="text-left py-2 px-3 font-medium hidden md:table-cell">Instance</th>
-              <th class="text-left py-2 px-3 font-medium">Detail</th>
+            <tr>
+              <th>When</th>
+              <th>User</th>
+              <th>Category</th>
+              <th>Action</th>
+              <th class="hidden md:table-cell">Instance</th>
+              <th>Detail</th>
             </tr>
           </thead>
           <tbody>
             {#each entries as e, i (i)}
-              <tr class="border-b border-deep-700/20 hover:bg-deep-800/30 align-top">
-                <td class="py-1.5 px-3 text-deep-300 whitespace-nowrap" title={new Date(e.timestamp).toLocaleString()}>{when(e.timestamp)}</td>
-                <td class="py-1.5 px-3 font-medium text-strong">{e.username}</td>
-                <td class="py-1.5 px-3"><span class="uppercase tracking-wider text-[10px] font-semibold {COLORS[e.category] ?? 'text-deep-300'}">{e.category}</span></td>
+              <tr class="align-top">
+                <td class="text-surface-300 whitespace-nowrap" title={new Date(e.timestamp).toLocaleString()}>{when(e.timestamp)}</td>
+                <td class="py-1.5 px-3 font-medium text-surface-50">{e.username}</td>
+                <td class="py-1.5 px-3"><span class="uppercase tracking-wider text-[10px] font-semibold {COLORS[e.category] ?? 'text-surface-300'}">{e.category}</span></td>
                 <td class="py-1.5 px-3 font-mono">{e.action}</td>
-                <td class="py-1.5 px-3 text-deep-400 hidden md:table-cell">{e.instance ? instanceName(e.instance) : '—'}</td>
-                <td class="py-1.5 px-3 text-deep-300 max-w-sm truncate" title={e.detail}>{e.detail}</td>
+                <td class="py-1.5 px-3 text-muted hidden md:table-cell">{e.instance ? instanceName(e.instance) : '—'}</td>
+                <td class="py-1.5 px-3 text-surface-300 max-w-sm truncate" title={e.detail}>{e.detail}</td>
               </tr>
             {:else}
-              <tr><td colspan="6" class="text-center py-10 text-deep-400">
+              <tr><td colspan="6" class="text-center py-10 text-muted">
                 {#if loading}<Loader2 size={14} class="inline animate-spin" /> Loading…{:else}<ClipboardList size={16} class="inline mr-1" /> No entries match these filters{/if}
               </td></tr>
             {/each}
@@ -122,7 +121,7 @@
         </table>
       </div>
       {#if more}
-        <button onclick={() => load(true)} disabled={loading} class="btn-ghost w-full text-xs py-2 mt-2">
+        <button onclick={() => load(true)} disabled={loading} class="btn btn-ghost w-full mt-2 btn-sm">
           {loading ? 'Loading…' : 'Load older entries'}
         </button>
       {/if}

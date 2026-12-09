@@ -4,6 +4,7 @@
   import { addToast } from '$stores/toast';
   import { currentUser, authToken } from '$stores/auth';
   import { goto } from '$app/navigation';
+  import Field from '$components/ui/Field.svelte';
 
   let username = $state('');
   let password = $state('');
@@ -38,47 +39,41 @@
       addToast('Logged in', 'success');
       goto('/');
     } catch (e: any) {
-      error = e.message.includes('401') ? 'Invalid username or password' : 'Server unreachable';
+      error = e.message.includes('401') ? 'Invalid username or password' : e.message.includes('Failed to fetch') ? 'Server unreachable' : 'Could not sign in';
     }
     loading = false;
   }
 </script>
 
-<div class="min-h-screen bg-deep-950 flex items-center justify-center p-4 relative overflow-hidden"
-     style="background-image:
-       radial-gradient(ellipse at 50% 12%, rgb(var(--pal-500) / 0.10) 0%, transparent 55%),
-       radial-gradient(ellipse at 50% 115%, rgb(var(--deep-500) / 0.30) 0%, transparent 60%);">
-  <div class="w-full max-w-sm relative">
-    <!-- Brand: the Omnipal gem over the wordmark. -->
-    <div class="flex flex-col items-center mb-7 text-center">
-      <img src="/gem.png" alt="" width={96} height={96}
-           class="brand-gem w-24 h-24 object-contain" />
-      <h1 class="pal-heading text-strong font-bold text-xl uppercase tracking-[0.35em] mt-4 [text-indent:0.35em]">OmniPal</h1>
-      <p class="text-deep-400 text-[11px] uppercase tracking-[0.28em] mt-1.5 [text-indent:0.28em]">Palworld Server Control</p>
+<div class="relative flex min-h-dvh items-center justify-center p-4">
+  <div class="relative w-full max-w-sm">
+    <!-- Brand: the OmniPal gem over the wordmark. -->
+    <div class="mb-7 flex flex-col items-center text-center">
+      <img src="/gem.png" alt="" width={96} height={96} class="brand-gem h-24 w-24 object-contain" />
+      <h1 class="heading-gradient mt-4 text-2xl font-extrabold tracking-[0.2em] [text-indent:0.2em]">OmniPal</h1>
+      <p class="text-muted mt-1.5 text-xs tracking-[0.28em] uppercase [text-indent:0.28em]">Palworld Server Control</p>
     </div>
 
-    <div class="card p-8">
-      <p class="text-deep-300 text-xs uppercase tracking-wider mb-4">Sign In</p>
-
-      <form onsubmit={handleSubmit} class="space-y-3">
-        <input type="text" bind:value={username} placeholder="Username"
-               class="input w-full text-sm" autocomplete="username" />
-        <input type="password" bind:value={password} placeholder="Password"
-               class="input w-full text-sm" autocomplete="current-password" />
+    <div class="card space-y-4">
+      <form onsubmit={handleSubmit} class="space-y-4">
+        <Field label="Username">
+          <input type="text" bind:value={username} autocomplete="username" class="input" />
+        </Field>
+        <Field label="Password">
+          <input type="password" bind:value={password} autocomplete="current-password" class="input" />
+        </Field>
         {#if error}
-          <p class="text-red-400 text-xs uppercase tracking-wider" role="alert">{error}</p>
+          <p class="callout callout-danger" role="alert">{error}</p>
         {/if}
-        <button type="submit" disabled={loading} class="btn-primary w-full text-xs">
-          {loading ? 'Signing in...' : 'Sign In'}
+        <button type="submit" disabled={loading} class="btn btn-primary w-full">
+          {loading ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
 
-      <div class="mt-5 pt-4 border-t border-deep-600/30">
-        <p class="text-[10px] text-deep-400 uppercase tracking-wider leading-relaxed">
-          First run? Sign in with the credentials printed in the server log at
-          first boot (default Admin / 123456) and change the password in Users.
-        </p>
-      </div>
+      <p class="hint">
+        First run? Sign in with the credentials printed in the server log at first boot and change the
+        password in Users.
+      </p>
     </div>
   </div>
 </div>

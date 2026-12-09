@@ -114,9 +114,9 @@
   <div class="flex items-center justify-between">
     <div></div>
     <div class="flex gap-2">
-      <button onclick={loadAll} class="btn-secondary text-xs" title="Refresh"><RefreshCw size={12} /></button>
+      <button onclick={loadAll} class="btn btn-neutral btn-sm" title="Refresh"><RefreshCw size={12} /></button>
       {#if $userPermissions.includes('USERS_CREATE')}
-        <button onclick={openCreate} class="btn-primary text-xs flex items-center gap-1.5">
+        <button onclick={openCreate} class="btn btn-primary flex items-center gap-1.5 btn-sm">
           <UserPlus size={12} /> New User
         </button>
       {/if}
@@ -127,7 +127,7 @@
     <div class="overflow-x-auto">
       <table class="w-full text-xs">
         <thead>
-          <tr class="text-deep-400 border-b border-deep-600/30 uppercase tracking-wider">
+          <tr class="text-muted border-b border-surface-600/30 uppercase tracking-wider">
             <th class="text-left py-2 px-3 font-medium">Username</th>
             <th class="text-left py-2 px-3 font-medium">Display Name</th>
             <th class="text-left py-2 px-3 font-medium">Roles</th>
@@ -139,8 +139,8 @@
         </thead>
         <tbody>
           {#each users as u (u.username)}
-            <tr class="border-b border-deep-700/20 hover:bg-deep-800/30">
-              <td class="py-1.5 px-3 font-medium text-strong">{u.username}</td>
+            <tr class="border-b border-surface-700/20 hover:bg-surface-800/30">
+              <td class="py-1.5 px-3 font-medium text-surface-50">{u.username}</td>
               <td class="py-1.5 px-3">{u.display_name}</td>
               <td class="py-1.5 px-3">
                 <div class="flex flex-wrap gap-1">
@@ -153,27 +153,27 @@
                   {/each}
                 </div>
               </td>
-              <td class="py-1.5 px-3 text-deep-400">{new Date(u.created_at).toLocaleDateString()}</td>
+              <td class="py-1.5 px-3 text-muted">{new Date(u.created_at).toLocaleDateString()}</td>
               {#if canEdit || canDelete}
                 <td class="py-1.5 px-3 text-right">
                   {#if canEdit}
-                    <button onclick={() => openEdit(u)} class="btn-ghost p-1 text-pal-400" title="Edit"><UserCog size={12} /></button>
+                    <button onclick={() => openEdit(u)} class="btn btn-ghost btn-icon text-primary-400" title="Edit"><UserCog size={12} /></button>
                   {/if}
                   {#if canDelete}
-                    <button onclick={() => deleting = u.username} class="btn-ghost p-1 text-red-400" title="Delete"><ShieldOff size={12} /></button>
+                    <button onclick={() => deleting = u.username} class="btn btn-ghost btn-icon text-error-400" title="Delete"><ShieldOff size={12} /></button>
                   {/if}
                 </td>
               {/if}
             </tr>
           {:else}
-            <tr><td colspan="{canEdit || canDelete ? 5 : 4}" class="text-center py-8 text-deep-400">{loading ? 'Loading…' : 'No users'}</td></tr>
+            <tr><td colspan="{canEdit || canDelete ? 5 : 4}" class="text-center py-8 text-muted">{loading ? 'Loading…' : 'No users'}</td></tr>
           {/each}
         </tbody>
       </table>
     </div>
   </div>
 
-  <p class="text-[10px] text-deep-400">
+  <p class="text-[10px] text-muted">
     Users hold any number of roles and get the union of their permissions. Instance shares
     (Instances → Edit) grant the same roles on a single server. Only owners may edit owner
     accounts; editors cannot grant permissions they do not hold themselves.
@@ -186,20 +186,20 @@
        onclick={(e) => { if (e.target === e.currentTarget) showCreateModal = false; }}
        onkeydown={(e) => { if (e.key === 'Escape') showCreateModal = false; }}>
     <div class="card modal-panel max-w-md">
-      <h2 class="text-sm font-bold text-strong uppercase tracking-wider mb-4">Create User</h2>
+      <h2 class="text-sm font-bold text-surface-50 uppercase tracking-wider mb-4">Create User</h2>
       <div class="space-y-3">
         <input bind:value={form.username} placeholder="Username" class="input w-full text-xs" />
         <input bind:value={form.password} type="password" placeholder="Password" class="input w-full text-xs" />
         <input bind:value={form.display_name} placeholder="Display Name" class="input w-full text-xs" />
         <div>
-          <p class="text-[10px] uppercase tracking-wider text-deep-400 mb-1.5">Roles (any number)</p>
+          <p class="text-[10px] uppercase tracking-wider text-muted mb-1.5">Roles (any number)</p>
           <div class="flex flex-wrap gap-1.5">
             {#each roles as r (r.name)}
               <label class="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2 py-1 border cursor-pointer transition-colors"
                      style={form.roles.has(r.name)
                        ? `color:${hexColor(r.color)}; border-color:${hexColor(r.color)}88; background:${hexColor(r.color)}1a`
                        : 'color:var(--deep-300); border-color:rgb(var(--deep-600) / 0.5)'}>
-                <input type="checkbox" class="accent-pal-500 w-3 h-3" checked={form.roles.has(r.name)}
+                <input type="checkbox" class="accent-primary-500 w-3 h-3" checked={form.roles.has(r.name)}
                        onchange={() => form.roles = toggleRole(form.roles, r.name)} />
                 {r.display_name}
               </label>
@@ -207,8 +207,8 @@
           </div>
         </div>
         <div class="flex justify-end gap-2 pt-2">
-          <button onclick={() => showCreateModal = false} class="btn-secondary text-xs">Cancel</button>
-          <button onclick={createUser} disabled={busy} class="btn-primary text-xs">{busy ? 'Creating…' : 'Create'}</button>
+          <button onclick={() => showCreateModal = false} class="btn btn-neutral btn-sm">Cancel</button>
+          <button onclick={createUser} disabled={busy} class="btn btn-primary btn-sm">{busy ? 'Creating…' : 'Create'}</button>
         </div>
       </div>
     </div>
@@ -221,29 +221,29 @@
        onclick={(e) => { if (e.target === e.currentTarget) { showEditModal = false; editingUser = null; } }}
        onkeydown={(e) => { if (e.key === 'Escape') { showEditModal = false; editingUser = null; } }}>
     <div class="card modal-panel max-w-md">
-      <h2 class="text-sm font-bold text-strong uppercase tracking-wider mb-4">Edit {editingUser.username}</h2>
+      <h2 class="text-sm font-bold text-surface-50 uppercase tracking-wider mb-4">Edit {editingUser.username}</h2>
       <div class="space-y-3">
         <input bind:value={editForm.display_name} placeholder="Display Name" class="input w-full text-xs" />
         <div>
-          <p class="text-[10px] uppercase tracking-wider text-deep-400 mb-1.5">Roles (any number)</p>
+          <p class="text-[10px] uppercase tracking-wider text-muted mb-1.5">Roles (any number)</p>
           <div class="flex flex-wrap gap-1.5">
             {#each roles as r (r.name)}
               <label class="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2 py-1 border cursor-pointer transition-colors"
                      style={editForm.roles.has(r.name)
                        ? `color:${hexColor(r.color)}; border-color:${hexColor(r.color)}88; background:${hexColor(r.color)}1a`
                        : 'color:var(--deep-300); border-color:rgb(var(--deep-600) / 0.5)'}>
-                <input type="checkbox" class="accent-pal-500 w-3 h-3" checked={editForm.roles.has(r.name)}
+                <input type="checkbox" class="accent-primary-500 w-3 h-3" checked={editForm.roles.has(r.name)}
                        onchange={() => editForm.roles = toggleRole(editForm.roles, r.name)} />
                 {r.display_name}
               </label>
             {/each}
           </div>
-          <p class="text-[10px] text-deep-400 mt-1">Assigning or removing the Owner role requires being an owner.</p>
+          <p class="text-[10px] text-muted mt-1">Assigning or removing the Owner role requires being an owner.</p>
         </div>
         <input bind:value={editForm.password} type="password" placeholder="New password (leave empty to keep)" class="input w-full text-xs" />
         <div class="flex justify-end gap-2 pt-2">
-          <button onclick={() => { showEditModal = false; editingUser = null; }} class="btn-secondary text-xs">Cancel</button>
-          <button onclick={updateUser} disabled={busy} class="btn-primary text-xs">{busy ? 'Saving…' : 'Save'}</button>
+          <button onclick={() => { showEditModal = false; editingUser = null; }} class="btn btn-neutral btn-sm">Cancel</button>
+          <button onclick={updateUser} disabled={busy} class="btn btn-primary btn-sm">{busy ? 'Saving…' : 'Save'}</button>
         </div>
       </div>
     </div>
@@ -256,11 +256,11 @@
        onclick={(e) => { if (e.target === e.currentTarget) deleting = null; }}
        onkeydown={(e) => { if (e.key === 'Escape') deleting = null; }}>
     <div class="card modal-panel max-w-sm">
-      <h2 class="text-sm font-bold text-strong uppercase tracking-wider mb-2">Delete User</h2>
-      <p class="text-xs text-deep-300 mb-4">Are you sure you want to delete <strong>{deleting}</strong>? This cannot be undone.</p>
+      <h2 class="text-sm font-bold text-surface-50 uppercase tracking-wider mb-2">Delete User</h2>
+      <p class="text-xs text-surface-300 mb-4">Are you sure you want to delete <strong>{deleting}</strong>? This cannot be undone.</p>
       <div class="flex justify-end gap-2">
-        <button onclick={() => deleting = null} class="btn-secondary text-xs">Cancel</button>
-        <button onclick={() => deleteUser(deleting!)} disabled={busy} class="btn-danger text-xs">{busy ? 'Deleting…' : 'Delete'}</button>
+        <button onclick={() => deleting = null} class="btn btn-neutral btn-sm">Cancel</button>
+        <button onclick={() => deleteUser(deleting!)} disabled={busy} class="btn btn-danger btn-sm">{busy ? 'Deleting…' : 'Delete'}</button>
       </div>
     </div>
   </div>

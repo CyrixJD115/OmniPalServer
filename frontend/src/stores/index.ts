@@ -30,5 +30,3 @@ export function playersHint(count: number | null | undefined): string {
   if (!count) return '';
   return count === 1 ? '1 player online will be disconnected' : `${count} players online will be disconnected`;
 }
-
-export const theme = writable<'dark' | 'light'>('dark');

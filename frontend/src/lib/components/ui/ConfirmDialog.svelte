@@ -1,45 +1,42 @@
 <script lang="ts">
+  /**
+   * A modal question with one confirm button. `variant` colours it: danger
+   * (the default, for destructive actions), primary, or warning.
+   */
+  import { X } from '@lucide/svelte';
+
   let { open = false, title = 'Confirm', message = '', confirmText = 'Confirm', cancelText = 'Cancel',
         variant = 'danger', onconfirm, oncancel }: {
     open: boolean; title?: string; message?: string; confirmText?: string; cancelText?: string;
     variant?: 'danger' | 'primary' | 'warning'; onconfirm: () => void; oncancel?: () => void;
   } = $props();
 
-  function handleBgClick(e: MouseEvent) {
-    if ((e.target as HTMLElement).classList.contains('modal-bg')) {
-      oncancel?.();
-    }
-  }
-
   function handleKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') oncancel?.();
   }
 </script>
 
-<svelte:window onkeydown={handleKeyDown} />
+<svelte:window onkeydown={open ? handleKeyDown : undefined} />
 
 {#if open}
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-4 modal-bg"
-       style="background: rgb(var(--color-overlay) / 0.85); backdrop-filter: blur(4px);"
-       onclick={handleBgClick}
-       onkeydown={(e) => { if (e.key === 'Escape') handleKeyDown(e); }}
-       role="dialog" aria-modal="true" tabindex="-1">
-    <div class="bg-deep-900 border-2 border-deep-600/60 p-6 w-full max-w-sm shadow-block-lg"
->
-      <h2 class="text-sm font-bold text-strong uppercase tracking-widest mb-3">{title}</h2>
+  <div class="modal-overlay" onclick={(e) => { if (e.target === e.currentTarget) oncancel?.(); }}
+       onkeydown={handleKeyDown} role="dialog" aria-modal="true" aria-label={title} tabindex="-1">
+    <div class="card modal-panel max-w-sm" role="none">
+      <div class="flex items-start justify-between gap-3">
+        <h2 class="text-surface-50 text-base leading-snug font-bold">{title}</h2>
+        <button type="button" class="btn btn-ghost btn-icon -mt-1 -mr-2" onclick={() => oncancel?.()} aria-label="Close">
+          <X size={15} />
+        </button>
+      </div>
 
       {#if message}
-        <p class="text-xs text-deep-300 mb-5 leading-relaxed">{message}</p>
+        <p class="text-surface-200 mt-2 mb-5 text-sm leading-relaxed">{message}</p>
       {/if}
 
-      <div class="flex gap-2 justify-end">
-        <button onclick={oncancel} class="btn-secondary text-xs">{cancelText}</button>
-        <button onclick={onconfirm}
-                class="btn-ghost text-xs px-4 py-2 rounded uppercase tracking-wider font-semibold
-                       {variant === 'danger' ? 'text-red-400 hover:bg-red-500/10 border-red-500/30' :
-                        variant === 'warning' ? 'text-yellow-400 hover:bg-yellow-500/10 border-yellow-500/30' :
-                        'text-pal-400 hover:bg-pal-500/10 border-pal-500/30'}
-                       border">
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick={() => oncancel?.()} class="btn btn-neutral btn-sm">{cancelText}</button>
+        <button type="button" onclick={() => onconfirm?.()}
+                class="btn btn-sm {variant === 'danger' ? 'btn btn-danger' : variant === 'warning' ? 'btn btn-warning' : 'btn btn-primary'}">
           {confirmText}
         </button>
       </div>
