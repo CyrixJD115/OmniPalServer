@@ -22,3 +22,7 @@ vite.config.ts
 /target/
 .data/
 backend/omnipal-api/backend/
+
+# local bug notes
+omnipal_bugs*.txt
+omnipalserver_bugs*.txt
