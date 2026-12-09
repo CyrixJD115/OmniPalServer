@@ -15,7 +15,7 @@
 
   /** The placeholders the mod documents; the sample shows how a line reads. */
   const PLACEHOLDERS: [string, string][] = [
-    ['ServerName', 'Palworld Main'], ['PlayerName', 'Cyrix'], ['Difficulty', 'None'], ['DeathPenalty', 'All'],
+    ['ServerName', 'My Server'], ['PlayerName', 'PalTamer'], ['Difficulty', 'None'], ['DeathPenalty', 'All'],
     ['AllowGlobalPalboxExport', 'False'], ['AllowGlobalPalboxImport', 'False'], ['IsPvP', 'False'], ['IsHardcore', 'False'],
   ];
 

@@ -1,7 +1,10 @@
 <script lang="ts">
   /**
    * The palette picker that hangs off the sidebar footer: every palette with
-   * its swatch, plus the custom accent. Clicking outside or Escape closes it.
+   * its swatch, plus the custom accent. The panel is positioned FIXED at the
+   * trigger's screen position — the rail is narrow (4rem collapsed) and its
+   * backdrop blur would otherwise clip or re-anchor an absolutely positioned
+   * menu. Clicking outside or Escape closes it.
    */
   import { onMount } from 'svelte';
   import { Palette, Check } from '@lucide/svelte';
@@ -10,8 +13,25 @@
 
   let { label = '' }: { label?: string } = $props();
 
+  const WIDTH = 240; // w-60
   let open = $state(false);
   let root = $state<HTMLElement | null>(null);
+  /** Viewport-relative spot for the fixed panel. */
+  let at = $state({ left: 12, bottom: 12 });
+
+  function toggle() {
+    if (open || !root) {
+      open = !open;
+      return;
+    }
+    const r = root.getBoundingClientRect();
+    const vw = window.innerWidth;
+    at = {
+      left: Math.max(8, Math.min(r.left, vw - WIDTH - 8)),
+      bottom: window.innerHeight - r.top + 8,
+    };
+    open = true;
+  }
 
   function onOutside(e: MouseEvent) {
     if (open && root && !root.contains(e.target as Node)) open = false;
@@ -31,13 +51,14 @@
 
 <div bind:this={root} class="relative">
   <button type="button" class="nav-link nav-link-inactive w-full" aria-haspopup="listbox" aria-expanded={open}
-          title="Theme" onclick={() => (open = !open)}>
+          title="Theme" onclick={toggle}>
     <Palette size={16} class="shrink-0" />
     {#if label}<span class="truncate">{label}</span>{/if}
   </button>
 
   {#if open}
-    <div class="card absolute bottom-full left-0 z-40 mb-2 w-60 p-2!" role="listbox" aria-label="Theme">
+    <div class="card fixed z-50 max-h-[60vh] overflow-y-auto p-2!" role="listbox" aria-label="Theme"
+         style="left: {at.left}px; bottom: {at.bottom}px; width: {WIDTH}px">
       {#each THEMES as t (t.id)}
         {@const active = $theme === t.id}
         <button type="button" role="option" aria-selected={active} class="section-nav-link" onclick={() => { theme.set(t.id); open = false; }}>

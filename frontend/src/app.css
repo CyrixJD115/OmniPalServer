@@ -1101,6 +1101,15 @@ body {
 		inset 0 2px 4px rgb(0 0 0 / 0.3) !important;
 }
 
+/* The rail's backdrop blur makes it the containing block for fixed
+   descendants (a fixed-position menu inside it would be measured against
+   the rail, not the viewport), so it is dropped here; the glass look
+   keeps its translucent gradient. */
+.sidebar,
+.sidebar-skin {
+	backdrop-filter: none;
+}
+
 /* The rail lists more entries than PalStudio's; a slightly tighter link
    keeps every group reachable on a laptop screen. */
 .sidebar .nav-link {

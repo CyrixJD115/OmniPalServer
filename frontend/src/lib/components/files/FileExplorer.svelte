@@ -225,6 +225,9 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       void saveEditor();
+    } else if (e.key === 'Escape') {
+      // The editor is an overlay; Escape asks before throwing away changes.
+      requestClose();
     }
   }
 
@@ -522,9 +525,13 @@
     </div>
   </div>
 
-  <!-- inline editor / pretty viewer -->
+  <!-- inline editor / pretty viewer, as an overlay so the listing keeps
+       its place underneath -->
   {#if editPath}
-    <div class="card">
+    <div class="modal-overlay" role="dialog" aria-modal="true" aria-label={`Editing ${editPath}`} tabindex="-1"
+         onclick={(e) => { if (e.target === e.currentTarget) requestClose(); }}
+         onkeydown={(e) => { if (e.key === 'Escape') requestClose(); }}>
+      <div class="card modal-panel max-w-5xl">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
         <h3 class="card-header mb-0 font-mono flex items-center gap-2">
           <FileCode size={13} class="text-primary-400" />
@@ -553,11 +560,11 @@
       </div>
 
       {#if viewMode === 'pretty' && pretty?.kind === 'tree'}
-        <div class="border-2 border-surface-600/40 bg-black/30 p-4 overflow-auto max-h-[55vh] font-mono text-xs">
+        <div class="border-2 border-surface-600/40 bg-black/30 p-4 overflow-auto max-h-[60vh] font-mono text-xs">
           <ValueTree value={pretty.data} defaultDepth={1} />
         </div>
       {:else if viewMode === 'pretty' && pretty?.kind === 'properties'}
-        <div class="border-2 border-surface-600/40 overflow-auto max-h-[55vh]">
+        <div class="border-2 border-surface-600/40 overflow-auto max-h-[60vh]">
           <table class="w-full text-xs font-mono">
             <thead>
               <tr class="text-left text-muted uppercase tracking-wider text-[10px] border-b border-surface-600/40">
@@ -584,7 +591,7 @@
         </div>
       {:else}
         <!-- Line numbers live in a gutter that mirrors the textarea's scroll. -->
-        <div class="flex border-2 border-surface-600/40 bg-black/30 font-mono text-sm max-h-[55vh] overflow-hidden">
+        <div class="flex border-2 border-surface-600/40 bg-black/30 font-mono text-sm max-h-[60vh] overflow-hidden">
           <div
             bind:this={gutterEl}
             class="select-none text-right py-3 px-2 text-surface-600 text-xs leading-6 overflow-hidden bg-black/20"
@@ -599,10 +606,11 @@
             onkeydown={onEditorTab}
             onscroll={() => { if (gutterEl && editorEl) gutterEl.scrollTop = editorEl.scrollTop; }}
             spellcheck="false"
-            class="w-full h-[55vh] bg-transparent p-3 leading-6 outline-none resize-none text-surface-100"
+            class="w-full h-[60vh] bg-transparent p-3 leading-6 outline-none resize-none text-surface-100"
           ></textarea>
         </div>
       {/if}
+      </div>
     </div>
   {/if}
 </div>
