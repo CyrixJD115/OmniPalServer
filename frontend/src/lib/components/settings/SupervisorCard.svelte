@@ -90,7 +90,7 @@
         <p class="text-surface-50 text-sm font-semibold">Restart on crash</p>
         <p class="hint">Bring the server back when it exits on its own. A manual stop stays stopped.</p>
       </div>
-      <Switch checked={draft.auto_restart} disabled={!canEdit} name="Restart on crash" />
+      <Switch bind:checked={draft.auto_restart} disabled={!canEdit} name="Restart on crash" />
     </div>
 
     <div class="grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-2 xl:grid-cols-3">

@@ -34,15 +34,51 @@
     };
   }
 
-  // Offered in the picker, the browser's own zone last. Deduplicated: the
-  // browser zone is often one of these, and a keyed list with two equal
-  // keys throws and takes the whole section down with it.
-  const COMMON_ZONES = [
+  // Every IANA zone the browser knows, grouped by region for the picker.
+  // Older browsers without Intl.supportedValuesOf get a short common list.
+  const FALLBACK_ZONES = [
     'UTC', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles',
     'America/Sao_Paulo', 'Europe/London', 'Europe/Berlin', 'Europe/Paris', 'Europe/Warsaw',
     'Africa/Johannesburg', 'Asia/Dubai', 'Asia/Kolkata', 'Asia/Singapore', 'Asia/Tokyo',
     'Australia/Sydney', 'Pacific/Auckland',
   ];
+  function allZones(): string[] {
+    try {
+      const list = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone');
+      if (list?.length) return list;
+    } catch { /* fall through */ }
+    return FALLBACK_ZONES;
+  }
+  /** "UTC+05:30" for the zone right now; empty when the browser cannot say. */
+  const offsets = new Map<string, string>();
+  function offsetLabel(zone: string): string {
+    if (!offsets.has(zone)) offsets.set(zone, computeOffset(zone));
+    return offsets.get(zone)!;
+  }
+  function computeOffset(zone: string): string {
+    try {
+      const part = new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'longOffset' })
+        .formatToParts(new Date())
+        .find((p) => p.type === 'timeZoneName')?.value;
+      return part === 'GMT' ? 'UTC+00:00' : (part ?? '').replace('GMT', 'UTC');
+    } catch {
+      return '';
+    }
+  }
+  type ZoneGroup = { region: string; zones: { id: string; label: string }[] };
+  function groupZones(ids: string[]): ZoneGroup[] {
+    const groups = new Map<string, ZoneGroup['zones']>();
+    for (const id of unique(ids).sort()) {
+      const slash = id.indexOf('/');
+      const region = slash > 0 ? id.slice(0, slash) : 'Other';
+      const offset = offsetLabel(id);
+      const label = `${id.replaceAll('_', ' ')}${offset ? ` (${offset})` : ''}`;
+      if (!groups.has(region)) groups.set(region, []);
+      groups.get(region)!.push({ id, label });
+    }
+    return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([region, zones]) => ({ region, zones }));
+  }
+  const ZONE_IDS = allZones();
 
   let saved = $state<RestartSchedule | null>(null);
   let schedule = $state<RestartSchedule>(defaultSchedule());
@@ -80,7 +116,9 @@
   }
 
   const dirty = $derived(JSON.stringify(schedule) !== JSON.stringify(saved));
-  const zones = $derived(unique([...COMMON_ZONES, browserZone(), schedule.timezone || browserZone()]));
+  // The saved zone and the browser's are always offered, even when the
+  // browser's list spells them differently (an alias such as Asia/Calcutta).
+  const zoneGroups = $derived(groupZones([...ZONE_IDS, 'UTC', browserZone(), schedule.timezone || browserZone()]));
 
   function localTime(hhmm: string): string {
     const [h, m] = hhmm.split(':').map(Number);
@@ -113,7 +151,7 @@
 <div class="card space-y-5">
   <div class="flex items-center justify-between gap-3">
     <h2 class="card-header mb-0! flex items-center gap-2">Schedule</h2>
-    <Switch checked={schedule.enabled} disabled={!canEdit} name="Scheduled restart" text={(on) => (on ? 'Enabled' : 'Disabled')} />
+    <Switch bind:checked={schedule.enabled} disabled={!canEdit} name="Scheduled restart" text={(on) => (on ? 'Enabled' : 'Disabled')} />
   </div>
 
   {#if loading}
@@ -132,11 +170,18 @@
       <Field label="Starting at" hint="The first restart of the day; the rest follow every interval.">
         <input type="time" bind:value={schedule.at} disabled={!canEdit} class="input font-mono" />
       </Field>
-      <Field label="Time zone">
-        <input type="text" bind:value={schedule.timezone} disabled={!canEdit} list="tz-list" spellcheck="false" class="input font-mono" />
-        <datalist id="tz-list">
-          {#each zones as z (z)}<option value={z}></option>{/each}
-        </datalist>
+      <Field label="Time zone" hint="The zone “Starting at” is read in; daylight saving follows its rules.">
+        <select bind:value={schedule.timezone} disabled={!canEdit} class="input font-mono" aria-label="Time zone">
+          <optgroup label="Suggested">
+            <option value={browserZone()}>{browserZone().replaceAll('_', ' ')} — this browser</option>
+            {#if browserZone() !== 'UTC'}<option value="UTC">UTC</option>{/if}
+          </optgroup>
+          {#each zoneGroups as g (g.region)}
+            <optgroup label={g.region}>
+              {#each g.zones as z (z.id)}<option value={z.id}>{z.label}</option>{/each}
+            </optgroup>
+          {/each}
+        </select>
       </Field>
       <Field label="Warn players" hint="Minutes before the restart of the first warning; more follow at 5 and 1. 0 turns warnings off.">
         <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
