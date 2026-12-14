@@ -32,13 +32,38 @@ pub async fn state(container: &str) -> Option<String> {
 /// `(State.Status, State.ExitCode)` for one container. Exit codes are only
 /// meaningful once the container has exited.
 pub async fn state_and_exit(container: &str) -> Option<(String, Option<i32>)> {
+    run_state(container).await.map(|r| (r.status, r.exit_code))
+}
+
+/// One `docker inspect` of a container's current run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunState {
+    pub status: String,
+    pub exit_code: Option<i32>,
+    /// `.State.StartedAt` verbatim: it changes whenever the container is
+    /// restarted or replaced by one of the same name.
+    pub started_at: String,
+}
+
+impl RunState {
+    /// `started_at` as a time; `None` for a container that never started
+    /// (Docker reports the zero time `0001-01-01T00:00:00Z`).
+    pub fn started(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        chrono::DateTime::parse_from_rfc3339(&self.started_at)
+            .ok()
+            .map(|t| t.with_timezone(&chrono::Utc))
+            .filter(|t| chrono::Datelike::year(t) > 1)
+    }
+}
+
+pub async fn run_state(container: &str) -> Option<RunState> {
     let output = tokio::time::timeout(
         DOCKER_TIMEOUT,
         tokio::process::Command::new("docker")
             .args([
                 "inspect",
                 "-f",
-                "{{.State.Status}} {{.State.ExitCode}}",
+                "{{.State.Status}} {{.State.ExitCode}} {{.State.StartedAt}}",
                 container,
             ])
             .stdin(Stdio::null())
@@ -52,11 +77,16 @@ pub async fn state_and_exit(container: &str) -> Option<(String, Option<i32>)> {
     if !output.status.success() {
         return None;
     }
-    let text = String::from_utf8_lossy(&output.stdout);
+    parse_run_state(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_run_state(text: &str) -> Option<RunState> {
     let mut parts = text.split_whitespace();
-    let status = parts.next()?.to_string();
-    let code = parts.next().and_then(|c| c.parse::<i32>().ok());
-    Some((status, code))
+    Some(RunState {
+        status: parts.next()?.to_string(),
+        exit_code: parts.next().and_then(|c| c.parse::<i32>().ok()),
+        started_at: parts.next().unwrap_or_default().to_string(),
+    })
 }
 
 /// Graceful stop: SIGTERM to the container process, escalating to SIGKILL
@@ -493,7 +523,10 @@ mod tests {
     fn the_whole_game_tree_is_one_mount() {
         let paths = InstancePaths::new(std::path::Path::new("/data"), "pals");
         let mounts = mount_args(&paths, false, &[]).unwrap();
-        assert_eq!(mounts, vec!["/data/instances/pals/game:/palworld".to_string()]);
+        assert_eq!(
+            mounts,
+            vec!["/data/instances/pals/game:/palworld".to_string()]
+        );
         // Host mounts need the opt-in.
         assert!(
             mount_args(
@@ -528,5 +561,28 @@ mod tests {
         assert_eq!(parse_docker_memory("123.4MiB"), Some(123.4));
         assert_eq!(parse_docker_memory("1.5GiB"), Some(1536.0));
         assert_eq!(parse_docker_memory("512KiB"), Some(0.5));
+    }
+}
+
+#[cfg(test)]
+mod run_state_tests {
+    use super::parse_run_state;
+
+    #[test]
+    fn inspect_output_parses_with_and_without_a_start_time() {
+        let r = parse_run_state("running 0 2026-12-13T10:15:30.123456789Z\n").unwrap();
+        assert_eq!(r.status, "running");
+        assert_eq!(r.exit_code, Some(0));
+        assert_eq!(
+            r.started().unwrap().to_rfc3339(),
+            "2026-12-13T10:15:30.123456789+00:00"
+        );
+        // A created-but-never-started container carries the zero time.
+        let r = parse_run_state("created 0 0001-01-01T00:00:00Z").unwrap();
+        assert!(r.started().is_none());
+        let r = parse_run_state("exited 137").unwrap();
+        assert_eq!(r.exit_code, Some(137));
+        assert!(r.started().is_none());
+        assert!(parse_run_state("").is_none());
     }
 }

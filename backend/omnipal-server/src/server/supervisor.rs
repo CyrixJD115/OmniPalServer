@@ -226,6 +226,7 @@ async fn start_attached(
     match launch(cx.config, &current, &ctx, cx.console, update).await {
         Ok(r) => {
             let pid = r.pid;
+            let started = r.started;
             cx.state.send_modify(|s| {
                 s.status = if restarting {
                     Status::Restarting
@@ -233,7 +234,7 @@ async fn start_attached(
                     Status::Starting
                 };
                 s.pid = Some(pid);
-                s.started_at = Some(Instant::now());
+                s.started_at = Some(started);
             });
             *running = Some(r);
             lock_state(&cx.paths.state_dir, true).await;
@@ -442,10 +443,11 @@ pub(super) async fn supervise(
                     match attach_running_container(&config, &console, &ctx).await {
                         Ok(r) => {
                             let pid = r.pid;
+                            let started = r.started;
                             state.send_modify(|s| {
                                 s.status = Status::Starting;
                                 s.pid = Some(pid);
-                                s.started_at = Some(Instant::now());
+                                s.started_at = Some(started);
                                 s.crash_count = 0;
                             });
                             running = Some(r);
@@ -646,10 +648,11 @@ pub(super) async fn supervise(
                     match attach_running_container(&config, &console, &ctx).await {
                         Ok(r) => {
                             let pid = r.pid;
+                            let started = r.started;
                             state.send_modify(|s| {
                                 s.status = Status::Starting;
                                 s.pid = Some(pid);
-                                s.started_at = Some(Instant::now());
+                                s.started_at = Some(started);
                             });
                             running = Some(r);
                             lock_state(&paths.state_dir, true).await;
@@ -744,12 +747,13 @@ pub(super) async fn supervise(
                 match attach_running_container(&config, &console, &ctx).await {
                     Ok(r) => {
                         let pid = r.pid;
+                        let started = r.started;
                         // crash_count is deliberately NOT reset here: the
                         // restart budget counts across revivals.
                         state.send_modify(|s| {
                             s.status = Status::Starting;
                             s.pid = Some(pid);
-                            s.started_at = Some(Instant::now());
+                            s.started_at = Some(started);
                         });
                         running = Some(r);
                         lock_state(&paths.state_dir, true).await;
@@ -789,6 +793,7 @@ pub(super) async fn supervise(
                 match attach_running_container(&config, &console, &ctx).await {
                     Ok(r) => {
                         let pid = r.pid;
+                        let started = r.started;
                         console
                             .publish(
                                 "[LOCAL] Container appeared; reattaching console and monitoring."
@@ -800,7 +805,7 @@ pub(super) async fn supervise(
                         state.send_modify(|s| {
                             s.status = Status::Starting;
                             s.pid = Some(pid);
-                            s.started_at = Some(Instant::now());
+                            s.started_at = Some(started);
                         });
                         running = Some(r);
                         // The pending crash recheck is now moot: this probe

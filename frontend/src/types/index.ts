@@ -391,7 +391,13 @@ export interface Instance {
   /** Game (UDP) port; also pinned as PublicPort in PalWorldSettings.ini. */
   port: number;
   query_port: number;
-  docker?: { image?: string | null; extra_mounts?: string[]; bind_ip?: string | null } | null;
+  docker?: {
+    image?: string | null;
+    extra_mounts?: string[];
+    bind_ip?: string | null;
+    /** Extra published ports; `container` 0 or absent means the same as `host`. */
+    extra_ports?: PortPublish[];
+  } | null;
   resources: ResourcePolicy;
   palworld: PalworldConfig;
   access: Array<{ user: string; roles: string[] }>;
@@ -577,4 +583,11 @@ export interface ExplorerListing {
   root?: string;
   entries: ExplorerEntry[];
   truncated: boolean;
+}
+
+/** One extra port published on an instance's container (RCON, REST, an alias). */
+export interface PortPublish {
+  host: number;
+  container?: number;
+  proto?: 'tcp' | 'udp';
 }

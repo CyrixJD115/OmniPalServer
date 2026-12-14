@@ -33,6 +33,8 @@ pub(super) struct RunSpec {
     pub query_port: u16,
     /// Publish the ports on this IP only; None = every interface.
     pub bind_ip: Option<String>,
+    /// Extra publishes (RCON, REST, aliases) as `host:container/proto`.
+    pub extra_ports: Vec<String>,
     pub mounts: Vec<String>,
     pub env: Vec<(String, String)>,
     pub stop_grace: u64,
@@ -148,6 +150,7 @@ pub(super) fn docker_run_args(
         game_port: ctx.game_port,
         query_port: ctx.query_port,
         bind_ip: ctx.docker.bind_ip.clone(),
+        extra_ports: ctx.docker.extra_ports.iter().map(|p| p.spec()).collect(),
         mounts,
         env: pairs.into_iter().collect(),
         stop_grace: stop_grace(settings),
@@ -194,8 +197,9 @@ pub(super) fn run_args(spec: &RunSpec) -> Vec<std::ffi::OsString> {
         args.push("-e".into());
         args.push(format!("{k}={v}").into());
     }
-    // Only the game and query ports are published; the REST API port stays
-    // inside the container (the panel reaches it through docker exec).
+    // The game and query ports are always published. The REST API and RCON
+    // stay inside the container (the panel reaches them through docker
+    // exec) unless the instance lists them in `docker.extra_ports`.
     // bind_ip pins the publication to one interface (tailscale/loopback):
     // Docker's DNAT otherwise bypasses host firewalls for 0.0.0.0 binds.
     let prefix = spec
@@ -209,6 +213,10 @@ pub(super) fn run_args(spec: &RunSpec) -> Vec<std::ffi::OsString> {
     if spec.query_port > 0 {
         args.push("-p".into());
         args.push(format!("{}{}:{}/udp", prefix, spec.query_port, spec.query_port).into());
+    }
+    for extra in &spec.extra_ports {
+        args.push("-p".into());
+        args.push(format!("{prefix}{extra}").into());
     }
     for mount in &spec.mounts {
         args.push("-v".into());
@@ -225,16 +233,30 @@ pub(super) fn run_args(spec: &RunSpec) -> Vec<std::ffi::OsString> {
 fn spawn_docker_monitor(container: String, exit: oneshot::Sender<String>) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut errors = 0u32;
+        // The run this monitor watches. A different start time while running
+        // means the container was restarted or replaced between two polls
+        // (`docker rm -f` + `docker run` takes less than the five misses
+        // tolerated below): the attached logs reader and the uptime belong
+        // to the old run, so ask for a reattach.
+        let mut watched: Option<String> = None;
         loop {
             tokio::time::sleep(Duration::from_millis(750)).await;
-            match docker::state_and_exit(&container).await {
-                Some((status, _)) if status == "running" => {
+            match docker::run_state(&container).await {
+                Some(run) if run.status == "running" => {
                     errors = 0;
+                    match &watched {
+                        None => watched = Some(run.started_at),
+                        Some(started) if *started != run.started_at => {
+                            let _ = exit.send("reattach needed".into());
+                            return;
+                        }
+                        Some(_) => {}
+                    }
                 }
-                Some((status, code)) => {
-                    let _ = exit.send(match code {
-                        Some(c) => format!("container {status} (exit code {c})"),
-                        None => format!("container {status}"),
+                Some(run) => {
+                    let _ = exit.send(match run.exit_code {
+                        Some(c) => format!("container {} (exit code {c})", run.status),
+                        None => format!("container {}", run.status),
                     });
                     return;
                 }
@@ -250,6 +272,16 @@ fn spawn_docker_monitor(container: String, exit: oneshot::Sender<String>) -> Joi
     })
 }
 
+/// The monotonic instant a container run began, from Docker's wall-clock
+/// `StartedAt`; now when Docker cannot say.
+fn started_instant(started: Option<chrono::DateTime<chrono::Utc>>) -> std::time::Instant {
+    let now = std::time::Instant::now();
+    started
+        .and_then(|t| (chrono::Utc::now() - t).to_std().ok())
+        .and_then(|age| now.checked_sub(age))
+        .unwrap_or(now)
+}
+
 /// Attach console plumbing to an already-running container (fresh start,
 /// revive recheck, or adoption after a panel restart).
 pub(super) async fn attach_docker(
@@ -259,14 +291,16 @@ pub(super) async fn attach_docker(
 ) -> anyhow::Result<Running> {
     let (exit_tx, exit_rx) = oneshot::channel();
     spawn_docker_monitor(container.to_string(), exit_tx);
-    spawn_logs_reader(
+    let mut running = spawn_logs_reader(
         console,
         container.to_string(),
         docker::logs_argv(container, 400),
         config.console_max_line_bytes,
         exit_rx,
     )
-    .await
+    .await?;
+    running.started = started_instant(docker::run_state(container).await.and_then(|r| r.started()));
+    Ok(running)
 }
 
 /// Attach to the instance's container when it is running; error otherwise.
@@ -298,6 +332,7 @@ mod docker_args_tests {
             game_port: 8211,
             query_port: 27015,
             bind_ip: None,
+            extra_ports: vec![],
             mounts: vec!["/data/instances/t/game:/palworld".into()],
             env: vec![
                 ("PORT".into(), "8211".into()),
@@ -363,6 +398,26 @@ mod docker_args_tests {
     }
 
     #[test]
+    fn extra_ports_are_published_on_the_bind_ip() {
+        let mut s = spec();
+        s.extra_ports = vec![
+            "17992:17992/tcp".into(),
+            "17993:17993/tcp".into(),
+            "17994:17993/tcp".into(),
+        ];
+        let args = plain(&run_args(&s));
+        for p in ["17992:17992/tcp", "17993:17993/tcp", "17994:17993/tcp"] {
+            let at = args.iter().position(|a| a == p).unwrap();
+            assert_eq!(args[at - 1], "-p");
+        }
+        s.bind_ip = Some("100.64.0.5".into());
+        let args = plain(&run_args(&s));
+        assert!(args.contains(&"100.64.0.5:17994:17993/tcp".to_string()));
+        // Still before the image, which stays last.
+        assert_eq!(args.last().unwrap(), "omnipal-palworld:test");
+    }
+
+    #[test]
     fn limits_and_query_port_are_optional() {
         let mut s = spec();
         s.memory_mb = None;
@@ -389,6 +444,17 @@ mod contract_tests {
         assert_eq!(sanitize_uid_gid(0, 0), (1000, 1000));
         assert_eq!(sanitize_uid_gid(1000, 1000), (1000, 1000));
         assert_eq!(sanitize_uid_gid(1002, 1003), (1002, 1003));
+    }
+
+    #[test]
+    fn uptime_counts_from_the_containers_own_start() {
+        let started = chrono::Utc::now() - chrono::Duration::minutes(5);
+        let age = started_instant(Some(started)).elapsed().as_secs();
+        assert!((299..=302).contains(&age), "{age}");
+        // Unknown or future start times fall back to now.
+        assert!(started_instant(None).elapsed().as_secs() < 1);
+        let future = chrono::Utc::now() + chrono::Duration::hours(1);
+        assert!(started_instant(Some(future)).elapsed().as_secs() < 1);
     }
 
     #[test]

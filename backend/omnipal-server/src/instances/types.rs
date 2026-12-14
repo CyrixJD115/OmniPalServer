@@ -72,7 +72,12 @@ impl UserQuotas {
                 "instance quota reached (max {max})"
             );
         }
-        let memory = sum_memory(owned.iter().map(|r| r.resources.memory_mb).chain([extra.memory_mb]));
+        let memory = sum_memory(
+            owned
+                .iter()
+                .map(|r| r.resources.memory_mb)
+                .chain([extra.memory_mb]),
+        );
         let cpus = sum_cpus(owned.iter().map(|r| r.resources.cpus).chain([extra.cpus]));
         self.ensure_within(memory, cpus)
     }
@@ -119,9 +124,9 @@ impl UserQuotas {
                 "instance quota reached (max {max})"
             );
         }
-        let slots = self
-            .max_instances
-            .map_or(1, |m| (m as usize).saturating_sub(owned.len()).max(1)) as f64;
+        let slots =
+            self.max_instances
+                .map_or(1, |m| (m as usize).saturating_sub(owned.len()).max(1)) as f64;
         let memory_mb = match self.memory_mb {
             None => None,
             Some(limit) => {
@@ -165,6 +170,97 @@ fn sum_cpus(mut values: impl Iterator<Item = Option<f64>>) -> Option<f64> {
     values.try_fold(0.0f64, |acc, v| v.map(|v| acc + v))
 }
 
+/// Transport of one published port.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PortProto {
+    #[default]
+    Tcp,
+    Udp,
+}
+
+impl PortProto {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tcp => "tcp",
+            Self::Udp => "udp",
+        }
+    }
+}
+
+/// One extra port published on the instance's container, beyond the game
+/// and query ports: RCON, the official REST API, or a second host address
+/// for the same container port (PalDefender's API lives on the REST port,
+/// so `host: 17994, container: 17993` gives it its own external address).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PortPublish {
+    /// Port on the host (or on `bind_ip`).
+    pub host: u16,
+    /// Port inside the container; the same as `host` when omitted.
+    #[serde(default)]
+    pub container: u16,
+    #[serde(default)]
+    pub proto: PortProto,
+}
+
+impl PortPublish {
+    /// The container port, `host` when it was left out.
+    pub fn container_port(&self) -> u16 {
+        if self.container == 0 {
+            self.host
+        } else {
+            self.container
+        }
+    }
+    /// Parse `host[:container][/tcp|udp]`, e.g. `17993`, `17994:17993` or
+    /// `27015/udp`. The protocol defaults to TCP.
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
+        let text = text.trim();
+        let (ports, proto) = match text.rsplit_once('/') {
+            Some((ports, proto)) => (
+                ports,
+                match proto.trim().to_ascii_lowercase().as_str() {
+                    "tcp" => PortProto::Tcp,
+                    "udp" => PortProto::Udp,
+                    _ => anyhow::bail!("extra port '{text}': the protocol must be tcp or udp"),
+                },
+            ),
+            None => (text, PortProto::Tcp),
+        };
+        let number = |p: &str| {
+            p.trim()
+                .parse::<u16>()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| anyhow::anyhow!("extra port '{text}' must look like host[:container][/tcp|udp] with ports 1..65535"))
+        };
+        let (host, container) = match ports.split_once(':') {
+            Some((h, c)) => (number(h)?, number(c)?),
+            None => {
+                let n = number(ports)?;
+                (n, n)
+            }
+        };
+        Ok(Self {
+            host,
+            container,
+            proto,
+        })
+    }
+    /// `host:container/proto`, the `docker run -p` spec without a bind IP.
+    pub fn spec(&self) -> String {
+        format!(
+            "{}:{}/{}",
+            self.host,
+            self.container_port(),
+            self.proto.as_str()
+        )
+    }
+}
+
+/// Most extra ports one instance may publish.
+pub const MAX_EXTRA_PORTS: usize = 16;
+
 /// Per-instance Docker options. Optional: every field falls back to the
 /// panel-level defaults.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +278,10 @@ pub struct DockerConfig {
     /// address or 127.0.0.1). Empty/None publishes on every interface.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bind_ip: Option<String>,
+    /// Extra ports published on the container (RCON, REST, aliases), on
+    /// `bind_ip` like the game ports. Applied at the next container start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_ports: Vec<PortPublish>,
 }
 
 impl DockerConfig {
@@ -212,6 +312,24 @@ impl DockerConfig {
             anyhow::ensure!(
                 ip.parse::<std::net::IpAddr>().is_ok(),
                 "docker bind_ip must be an IP address (e.g. 100.64.0.5 or 127.0.0.1)"
+            );
+        }
+        anyhow::ensure!(
+            self.extra_ports.len() <= MAX_EXTRA_PORTS,
+            "at most {MAX_EXTRA_PORTS} extra ports may be published"
+        );
+        let mut seen = std::collections::HashSet::new();
+        for p in &self.extra_ports {
+            anyhow::ensure!(
+                p.host > 0,
+                "extra port {} needs a host port above 0",
+                p.spec()
+            );
+            anyhow::ensure!(
+                seen.insert((p.host, p.proto)),
+                "host port {}/{} is published twice",
+                p.host,
+                p.proto.as_str()
             );
         }
         Ok(())
@@ -360,6 +478,38 @@ pub struct InstanceRecord {
 impl InstanceRecord {
     pub fn paths(&self, data_dir: &std::path::Path) -> InstancePaths {
         InstancePaths::new(data_dir, &self.id)
+    }
+    /// Every `(host port, protocol)` this instance's container publishes:
+    /// the game and query ports (UDP) plus the extra ports.
+    pub fn host_ports(&self) -> Vec<(u16, PortProto)> {
+        let mut out = vec![(self.port, PortProto::Udp)];
+        if self.palworld.query_port > 0 {
+            out.push((self.palworld.query_port, PortProto::Udp));
+        }
+        out.extend(self.extra_host_ports());
+        out
+    }
+    /// The `(host port, protocol)` of each extra port only.
+    pub fn extra_host_ports(&self) -> Vec<(u16, PortProto)> {
+        self.docker
+            .as_ref()
+            .map(|d| d.extra_ports.iter().map(|p| (p.host, p.proto)).collect())
+            .unwrap_or_default()
+    }
+    /// An extra port that lands on this instance's own game or query port.
+    pub fn validate_ports(&self) -> anyhow::Result<()> {
+        let Some(docker) = &self.docker else {
+            return Ok(());
+        };
+        for p in &docker.extra_ports {
+            anyhow::ensure!(
+                !(p.proto == PortProto::Udp
+                    && (p.host == self.port || p.host == self.palworld.query_port)),
+                "extra port {} collides with this instance's game or query port",
+                p.spec()
+            );
+        }
+        Ok(())
     }
     /// The access entry for one user, if any.
     pub fn access_entry(&self, user: &str) -> Option<&AccessEntry> {
@@ -535,14 +685,65 @@ mod tests {
             image: Some("omnipal-palworld:custom".into()),
             extra_mounts: vec!["/a:/b:ro".into(), "/c:/d".into()],
             bind_ip: Some("100.64.0.5".into()),
+            extra_ports: vec![
+                PortPublish {
+                    host: 17992,
+                    container: 0,
+                    proto: PortProto::Tcp,
+                },
+                PortPublish {
+                    host: 17994,
+                    container: 17993,
+                    proto: PortProto::Tcp,
+                },
+            ],
         };
         assert!(ok.validate().is_ok());
+        assert_eq!(ok.extra_ports[0].spec(), "17992:17992/tcp");
+        assert_eq!(ok.extra_ports[1].spec(), "17994:17993/tcp");
+        // The same host port twice on one protocol is refused; tcp and udp
+        // are different ports.
+        let mut twice = ok.clone();
+        twice.extra_ports.push(PortPublish {
+            host: 17992,
+            container: 17999,
+            proto: PortProto::Tcp,
+        });
+        assert!(twice.validate().is_err());
+        twice.extra_ports.last_mut().unwrap().proto = PortProto::Udp;
+        assert!(twice.validate().is_ok());
+        assert_eq!(
+            PortPublish::parse("17993").unwrap().spec(),
+            "17993:17993/tcp"
+        );
+        assert_eq!(
+            PortPublish::parse(" 17994:17993/TCP ").unwrap().spec(),
+            "17994:17993/tcp"
+        );
+        assert_eq!(
+            PortPublish::parse("25575/udp").unwrap().spec(),
+            "25575:25575/udp"
+        );
+        for bad in ["", "abc", "0", "70000", "1:2:3", "17993/sctp", ":17993"] {
+            assert!(
+                PortPublish::parse(bad).is_err(),
+                "{bad:?} should be refused"
+            );
+        }
+        let mut zero = DockerConfig::default();
+        zero.extra_ports.push(PortPublish {
+            host: 0,
+            container: 1,
+            proto: PortProto::Tcp,
+        });
+        assert!(zero.validate().is_err());
         assert!(DockerConfig::default().validate().is_ok());
         assert!(
             DockerConfig {
                 image: Some("two words".into()),
                 extra_mounts: vec![],
-                bind_ip: None
+                bind_ip: None,
+                extra_ports: vec![],
             }
             .validate()
             .is_err()
@@ -551,7 +752,8 @@ mod tests {
             DockerConfig {
                 image: None,
                 extra_mounts: vec!["/a:relative".into()],
-                bind_ip: None
+                bind_ip: None,
+                extra_ports: vec![],
             }
             .validate()
             .is_err()
@@ -560,7 +762,8 @@ mod tests {
             DockerConfig {
                 image: None,
                 extra_mounts: vec![],
-                bind_ip: Some("not-an-ip".into())
+                bind_ip: Some("not-an-ip".into()),
+                extra_ports: vec![],
             }
             .validate()
             .is_err()
@@ -599,6 +802,43 @@ mod tests {
         let text = serde_yaml::to_string(&minimal).unwrap();
         let again: InstanceRecord = serde_yaml::from_str(&text).unwrap();
         assert_eq!(again, minimal);
+    }
+
+    #[test]
+    fn extra_ports_roundtrip_and_claim_host_ports() {
+        let record: InstanceRecord = serde_yaml::from_str(
+            "id: e\nname: E\nowner: o\ncreated_at: ''\nport: 15919\npalworld:\n  query_port: 15920\ndocker:\n  extra_ports:\n    - { host: 17992, container: 17992, proto: tcp }\n    - { host: 17993 }\n    - { host: 17994, container: 17993, proto: tcp }\n",
+        )
+        .unwrap();
+        let ports = &record.docker.as_ref().unwrap().extra_ports;
+        assert_eq!(ports.len(), 3);
+        assert_eq!(ports[1].spec(), "17993:17993/tcp");
+        assert_eq!(ports[2].spec(), "17994:17993/tcp");
+        assert_eq!(
+            record.host_ports(),
+            vec![
+                (15919, PortProto::Udp),
+                (15920, PortProto::Udp),
+                (17992, PortProto::Tcp),
+                (17993, PortProto::Tcp),
+                (17994, PortProto::Tcp),
+            ]
+        );
+        assert!(record.validate_ports().is_ok());
+        let text = serde_yaml::to_string(&record).unwrap();
+        let again: InstanceRecord = serde_yaml::from_str(&text).unwrap();
+        assert_eq!(again, record);
+        // A UDP extra on the instance's own game port is refused; TCP on the
+        // same number is a different port.
+        let mut clash = record.clone();
+        clash.docker.as_mut().unwrap().extra_ports = vec![PortPublish {
+            host: 15919,
+            container: 25575,
+            proto: PortProto::Udp,
+        }];
+        assert!(clash.validate_ports().is_err());
+        clash.docker.as_mut().unwrap().extra_ports[0].proto = PortProto::Tcp;
+        assert!(clash.validate_ports().is_ok());
     }
 
     #[test]

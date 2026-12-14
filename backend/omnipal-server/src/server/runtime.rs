@@ -31,6 +31,9 @@ use crate::palworld::rest::RestClient;
 /// One running instance: the container name and the panel's logs reader.
 pub(super) struct Running {
     pub(super) pid: u32,
+    /// When the container's current run began, read from Docker (not when
+    /// the panel attached): uptime survives panel restarts and reattaches.
+    pub(super) started: std::time::Instant,
     pub(super) kind: RunKind,
 }
 

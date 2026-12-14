@@ -21,5 +21,6 @@ pub use instance::Instance;
 pub use manager::InstanceManager;
 pub use ports::{ensure_instance_port, port_bindable, query_port_for, tcp_port_bindable};
 pub use types::{
-    AccessEntry, DockerConfig, InstanceRecord, PalworldInstanceConfig, ResourcePolicy, UserQuotas,
+    AccessEntry, DockerConfig, InstanceRecord, MAX_EXTRA_PORTS, PalworldInstanceConfig, PortProto,
+    PortPublish, ResourcePolicy, UserQuotas,
 };

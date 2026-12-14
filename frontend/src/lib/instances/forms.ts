@@ -2,7 +2,7 @@
  * Instance create/edit form models shared by the instances page and its
  * modals, plus the bind-mount textarea parser.
  */
-import type { AccessEntry } from '$types/index';
+import type { AccessEntry, PortPublish } from '$types/index';
 
 export interface CreateInstanceForm {
   name: string;
@@ -13,6 +13,8 @@ export interface CreateInstanceForm {
   cpus: string | number;
   image: string;
   mounts: string;
+  /** One `host[:container][/tcp|udp]` per line. */
+  ports: string;
   autostart: boolean;
   multithreading: boolean;
   community: boolean;
@@ -28,6 +30,7 @@ export interface EditInstanceForm {
   cpus: string | number;
   image: string;
   mounts: string;
+  ports: string;
   autostart: boolean;
   multithreading: boolean;
   community: boolean;
@@ -60,14 +63,32 @@ export function toPayload(form: CreateInstanceForm, canSetResources = true): Rec
   if (Number(form.memory) > 0) payload.memory_mb = Number(form.memory);
   if (Number(form.cpus) > 0) payload.cpus = Number(form.cpus);
   const mounts = parseMounts(form.mounts);
-  if (form.image.trim() || mounts.length || form.bindIp.trim()) {
+  const ports = parseMounts(form.ports);
+  if (form.image.trim() || mounts.length || form.bindIp.trim() || ports.length) {
     payload.docker = {
       image: form.image.trim() || null,
       bind_ip: form.bindIp.trim() || null,
       extra_mounts: mounts,
+      extra_ports: ports,
     };
   }
   return payload;
+}
+
+/** A published port as the `host:container/proto` line the editor shows. */
+export function portSpec(p: PortPublish): string {
+  return `${p.host}:${p.container || p.host}/${p.proto ?? 'tcp'}`;
+}
+
+/**
+ * Normalize one editor line (`17993`, `17994:17993`, `25575/UDP`) to
+ * `host:container/proto`, so an unchanged list compares equal to the
+ * server's. Lines that do not parse pass through for the server to refuse.
+ */
+export function normalizePort(line: string): string {
+  const m = /^\s*(\d+)\s*(?::\s*(\d+)\s*)?(?:\/\s*(tcp|udp)\s*)?$/i.exec(line);
+  if (!m) return line.trim();
+  return `${m[1]}:${m[2] ?? m[1]}/${(m[3] ?? 'tcp').toLowerCase()}`;
 }
 
 /** Parse the one-per-line "host:container[:opts]" textarea into a mount list. */

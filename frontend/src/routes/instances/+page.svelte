@@ -7,7 +7,7 @@
   import type { Instance, AccessEntry, RoleInfo } from '$types/index';
   import { Plus, RefreshCw, Layers } from '@lucide/svelte';
   import { goto } from '$app/navigation';
-  import { parseMounts, toPayload } from '$lib/instances/forms';
+  import { normalizePort, parseMounts, portSpec, toPayload } from '$lib/instances/forms';
   import type { CreateInstanceForm, EditInstanceForm } from '$lib/instances/forms';
     import HostCapacityCard from '$lib/components/instances/HostCapacityCard.svelte';
   import InstanceCard from '$lib/components/instances/InstanceCard.svelte';
@@ -38,6 +38,7 @@
       cpus: '',
       image: '',
       mounts: '',
+      ports: '',
       autostart: false,
       multithreading: true,
       community: false,
@@ -53,6 +54,7 @@
     cpus: '',
     image: '',
     mounts: '',
+    ports: '',
     autostart: false,
     multithreading: true,
     community: false,
@@ -140,6 +142,7 @@
       cpus: i.resources.cpus ?? '',
       image: i.docker?.image ?? '',
       mounts: (i.docker?.extra_mounts ?? []).join('\n'),
+      ports: (i.docker?.extra_ports ?? []).map(portSpec).join('\n'),
       autostart: i.autostart ?? false,
       multithreading: i.palworld?.flags?.multithreading ?? true,
       community: i.palworld?.flags?.community ?? false,
@@ -209,12 +212,14 @@
     const image = editForm.image.trim() || null;
     const bindIp = editForm.bindIp.trim() || null;
     const mounts = parseMounts(editForm.mounts);
+    const ports = parseMounts(editForm.ports).map(normalizePort);
     if (c.resources && (
       image !== (o.docker?.image ?? null) ||
       bindIp !== (o.docker?.bind_ip ?? null) ||
-      !same(mounts, o.docker?.extra_mounts ?? [])
+      !same(mounts, o.docker?.extra_mounts ?? []) ||
+      !same(ports, (o.docker?.extra_ports ?? []).map(portSpec))
     )) {
-      body.docker = { image, bind_ip: bindIp, extra_mounts: mounts };
+      body.docker = { image, bind_ip: bindIp, extra_mounts: mounts, extra_ports: ports };
     }
 
     const queryPort = Number(editForm.queryPort) || 0;

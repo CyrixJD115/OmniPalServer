@@ -3,7 +3,8 @@
 use crate::auth::{INSTANCE_PERMISSIONS, User};
 use omnipal_core::error::{ApiError, Result};
 use omnipal_server::instances::{
-    AccessEntry, DockerConfig, Instance, InstanceRecord, PalworldInstanceConfig, ResourcePolicy,
+    AccessEntry, DockerConfig, Instance, InstanceRecord, PalworldInstanceConfig, PortPublish,
+    ResourcePolicy,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -97,7 +98,9 @@ fn touches_infrastructure(b: &Value) -> bool {
 /// Whether a CREATE body asks for infrastructure. Null means "nothing
 /// requested" there, so a client that always sends the keys still works.
 fn requests_infrastructure(b: &Value) -> bool {
-    INFRA_KEYS.iter().any(|k| b.get(*k).is_some_and(|v| !v.is_null()))
+    INFRA_KEYS
+        .iter()
+        .any(|k| b.get(*k).is_some_and(|v| !v.is_null()))
 }
 
 /// What the requesting account may do with one instance, for the UI. The
@@ -153,7 +156,39 @@ fn merge_docker(v: &Value, current: Option<&DockerConfig>) -> Result<DockerConfi
     if let Some(a) = v.get("extra_mounts").and_then(Value::as_array) {
         config.extra_mounts = a.iter().filter_map(text).collect();
     }
+    match v.get("extra_ports") {
+        None => {}
+        Some(Value::Null) => config.extra_ports.clear(),
+        Some(Value::Array(items)) => {
+            config.extra_ports = items
+                .iter()
+                .filter(|x| !x.as_str().is_some_and(|t| t.trim().is_empty()))
+                .map(parse_port)
+                .collect::<Result<_>>()?;
+        }
+        Some(_) => {
+            return Err(ApiError::bad(
+                "'docker.extra_ports' must be a list of \"host[:container][/tcp|udp]\" strings \
+                 or {host, container, proto} objects",
+            ));
+        }
+    }
     Ok(config)
+}
+
+/// One `docker.extra_ports` entry: `"17994:17993/tcp"` or
+/// `{"host": 17994, "container": 17993, "proto": "tcp"}`.
+fn parse_port(x: &Value) -> Result<PortPublish> {
+    match x {
+        Value::String(t) => PortPublish::parse(t).map_err(|e| ApiError::bad(e.to_string())),
+        Value::Object(_) => serde_json::from_value::<PortPublish>(x.clone()).map_err(|_| {
+            ApiError::bad(
+                "an extra port object needs a numeric 'host' and may carry 'container' and \
+                 'proto' (tcp or udp)",
+            )
+        }),
+        _ => Err(ApiError::bad("an extra port must be a string or an object")),
+    }
 }
 
 /// The per-instance Docker options after a request body, with the
@@ -551,8 +586,7 @@ pub(super) async fn update_instance(
             if skip_quota {
                 return Ok(());
             }
-            let owned: Vec<&InstanceRecord> =
-                records.iter().filter(|r| r.owner == owner).collect();
+            let owned: Vec<&InstanceRecord> = records.iter().filter(|r| r.owner == owner).collect();
             quotas.check_totals(&owned)
         })
         .await
@@ -571,7 +605,7 @@ pub(super) async fn update_instance(
 #[cfg(test)]
 mod docker_merge_tests {
     use super::merge_docker;
-    use super::DockerConfig;
+    use super::{DockerConfig, PortPublish};
     use serde_json::json;
 
     fn pinned() -> DockerConfig {
@@ -579,7 +613,42 @@ mod docker_merge_tests {
             image: Some("omnipal-palworld:custom".into()),
             extra_mounts: vec!["/a:/a".into()],
             bind_ip: Some("100.74.133.65".into()),
+            extra_ports: vec![PortPublish::parse("17993").unwrap()],
         }
+    }
+
+    #[test]
+    fn extra_ports_accept_strings_and_objects() {
+        let next = merge_docker(
+            &json!({"extra_ports": ["17992", {"host": 17994, "container": 17993, "proto": "tcp"}, ""]}),
+            Some(&pinned()),
+        )
+        .unwrap();
+        let specs: Vec<String> = next.extra_ports.iter().map(|p| p.spec()).collect();
+        assert_eq!(specs, ["17992:17992/tcp", "17994:17993/tcp"]);
+        // Absent keeps, null and [] clear, junk is refused.
+        assert_eq!(
+            merge_docker(&json!({}), Some(&pinned()))
+                .unwrap()
+                .extra_ports
+                .len(),
+            1
+        );
+        assert!(
+            merge_docker(&json!({"extra_ports": null}), Some(&pinned()))
+                .unwrap()
+                .extra_ports
+                .is_empty()
+        );
+        assert!(
+            merge_docker(&json!({"extra_ports": []}), Some(&pinned()))
+                .unwrap()
+                .extra_ports
+                .is_empty()
+        );
+        assert!(merge_docker(&json!({"extra_ports": "17993"}), None).is_err());
+        assert!(merge_docker(&json!({"extra_ports": ["17993/sctp"]}), None).is_err());
+        assert!(merge_docker(&json!({"extra_ports": [{"host": "x"}]}), None).is_err());
     }
 
     #[test]

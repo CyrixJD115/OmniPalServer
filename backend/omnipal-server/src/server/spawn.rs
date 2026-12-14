@@ -39,6 +39,7 @@ pub(super) async fn spawn_logs_reader(
     tracing::info!(pid, container = %container, "console attached to container");
     Ok(Running {
         pid,
+        started: std::time::Instant::now(),
         kind: RunKind::Container {
             container,
             child,

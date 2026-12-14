@@ -6,8 +6,8 @@ use super::builder::{build_instance, create_record, launch_context};
 use super::capabilities::DeployCapabilities;
 use super::capabilities::probe_capabilities;
 use super::helpers::container_name;
-use super::ports::{ensure_instance_port, port_bindable, ports_overlap};
-use super::types::InstanceRecord;
+use super::ports::{ensure_instance_port, port_bindable, ports_overlap, tcp_port_bindable};
+use super::types::{InstanceRecord, PortProto};
 use crate::palworld::{engine::EngineIni, settings::WorldSettings};
 use crate::server::Status;
 use anyhow::{Context, bail};
@@ -16,45 +16,41 @@ use omnipal_core::{config::Config, paths::InstancePaths};
 use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::RwLock as AsyncRwLock;
 
-/// Two instances collide when any of their ports (game, query) equals any
-/// of the other's. Nothing else is published, so nothing else is reserved.
-fn claims_overlap(a_game: u16, a_query: u16, b_game: u16, b_query: u16) -> bool {
-    [
-        (a_game, b_game),
-        (a_game, b_query),
-        (a_query, b_game),
-        (a_query, b_query),
-    ]
-    .iter()
-    .any(|(x, y)| ports_overlap(*x, *y))
+type HostPort = (u16, PortProto);
+
+/// The first of `theirs` that one of `ours` lands on. Ports collide only on
+/// the same protocol: a TCP REST port and a UDP game port with the same
+/// number are two different ports. Neighbours are not reserved.
+fn first_conflict(ours: &[HostPort], theirs: &[HostPort]) -> Option<HostPort> {
+    theirs.iter().copied().find(|(port, proto)| {
+        ours.iter()
+            .any(|(p, q)| q == proto && ports_overlap(*p, *port))
+    })
 }
 
-/// The other instance's port our pair actually runs into (for the error
-/// message): whichever of its two ports equals one of ours.
-fn conflict_port(a_game: u16, a_query: u16, b_game: u16, b_query: u16) -> u16 {
-    let ours = [a_game, a_query];
-    for theirs in [b_game, b_query] {
-        if ours.iter().any(|x| ports_overlap(*x, theirs)) {
-            return theirs;
-        }
-    }
-    b_game
-}
-
-/// A port claim pair plus whether the instance currently holds host ports.
+/// Every host port an instance publishes, plus whether it holds them now.
 /// Stopped/crashed containers hold nothing: their ports may be claimed by
 /// another instance (starting both later fails at `docker run` with
 /// Docker's own bind error — explicit and recoverable).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct PortClaims {
-    game: u16,
-    query: u16,
+    ports: Vec<HostPort>,
     live: bool,
 }
 
 impl PortClaims {
-    fn overlap(&self, game: u16, query: u16) -> bool {
-        self.live && claims_overlap(game, query, self.game, self.query)
+    fn of(record: &InstanceRecord, live: bool) -> Self {
+        Self {
+            ports: record.host_ports(),
+            live,
+        }
+    }
+    fn conflict(&self, ours: &[HostPort]) -> Option<HostPort> {
+        if self.live {
+            first_conflict(ours, &self.ports)
+        } else {
+            None
+        }
     }
 }
 
@@ -71,12 +67,7 @@ fn claim_snapshot(
         .values()
         .map(|i| {
             let record = i.record();
-            let live = is_live(i);
-            let claims = PortClaims {
-                game: record.port,
-                query: record.palworld.query_port,
-                live,
-            };
+            let claims = PortClaims::of(&record, is_live(i));
             (record, claims)
         })
         .collect()
@@ -304,35 +295,58 @@ impl InstanceManager {
         Ok(instance)
     }
 
-    /// Check that no LIVE instance claims `game`/`query` and the OS can bind
-    /// the game port. Takes (record, live) pairs so callers can hold the
-    /// manager write lock.
+    /// Check that no LIVE instance claims any host port `record` publishes
+    /// (game, query, extras), and that the host can bind the game port and
+    /// every port in `fresh` (newly added extras) right now. Takes
+    /// (record, claims) pairs so callers can hold the manager write lock.
     async fn ensure_port_free(
         &self,
-        game: u16,
-        query: u16,
-        ignore: Option<&str>,
+        record: &InstanceRecord,
+        probe_game: bool,
+        fresh: &[HostPort],
         claims: &[(InstanceRecord, PortClaims)],
     ) -> anyhow::Result<()> {
-        for (record, claims) in claims {
-            if Some(record.id.as_str()) != ignore && claims.overlap(game, query) {
-                let taken = conflict_port(game, query, claims.game, claims.query);
+        record.validate_ports()?;
+        let ours = record.host_ports();
+        for (other, claims) in claims {
+            if other.id == record.id {
+                continue;
+            }
+            if let Some((taken, proto)) = claims.conflict(&ours) {
                 bail!(
-                    "port {taken} is already claimed by instance '{}' (game {}, query {}); \
-                     each instance publishes exactly its game and query port, so both of \
-                     yours ({game}, {query}) must differ from every other instance's",
-                    record.id,
-                    claims.game,
-                    claims.query
+                    "port {taken}/{} is already published by instance '{}' (game {}, query {}{}); \
+                     every host port an instance publishes must differ from every other \
+                     running instance's",
+                    proto.as_str(),
+                    other.id,
+                    other.port,
+                    other.palworld.query_port,
+                    if claims.ports.len() > 2 {
+                        ", plus its extra ports"
+                    } else {
+                        ""
+                    },
                 );
             }
         }
-        // The game port must be bindable on the host (published ports bind
-        // through the daemon, which reports failures at `docker run`).
+        // Published ports bind through the daemon, which reports failures
+        // only at `docker run`; probe them now for an early, clear error.
         anyhow::ensure!(
-            port_bindable(game).await,
-            "UDP port {game} is not available on this host"
+            !probe_game || port_bindable(record.port).await,
+            "UDP port {} is not available on this host",
+            record.port
         );
+        for &(port, proto) in fresh {
+            let free = match proto {
+                PortProto::Tcp => tcp_port_bindable(port).await,
+                PortProto::Udp => port_bindable(port).await,
+            };
+            anyhow::ensure!(
+                free,
+                "{} port {port} is not available on this host",
+                proto.as_str().to_uppercase()
+            );
+        }
         Ok(())
     }
 
@@ -347,20 +361,14 @@ impl InstanceManager {
             .read()
             .await
             .values()
-            .map(|i| {
-                let r = i.record();
-                PortClaims {
-                    game: r.port,
-                    query: r.palworld.query_port,
-                    live: is_live(i),
-                }
-            })
+            .map(|i| PortClaims::of(&i.record(), is_live(i)))
             .collect();
         for strict in [true, false] {
             for port in 8211u16..=65500 {
                 let query = super::ports::query_port_for(port);
+                let pair = [(port, PortProto::Udp), (query, PortProto::Udp)];
                 let free = claims.iter().all(|c| {
-                    let same = [port, query].iter().any(|p| *p == c.game || *p == c.query);
+                    let same = first_conflict(&pair, &c.ports).is_some();
                     // The relaxed pass only respects instances that are up.
                     !same || (!strict && !c.live)
                 });
@@ -384,6 +392,7 @@ impl InstanceManager {
             docker.validate()?;
         }
         record.palworld.validate()?;
+        record.validate_ports()?;
         if self.capabilities.docker.is_none() {
             tracing::warn!("creating an instance without a reachable Docker daemon");
         }
@@ -414,7 +423,8 @@ impl InstanceManager {
             &mut record,
         )?;
         record.resources.validate()?;
-        self.ensure_port_free(record.port, record.palworld.query_port, None, &snapshot)
+        let extras = record.extra_host_ports();
+        self.ensure_port_free(&record, true, &extras, &snapshot)
             .await?;
         let paths = record.paths(&self.config.data_dir);
         seed_instance_files(&record, &paths).await?;
@@ -439,6 +449,7 @@ impl InstanceManager {
             docker.validate()?;
         }
         next.palworld.validate()?;
+        next.validate_ports()?;
         let instance = self
             .get(id)
             .await
@@ -474,24 +485,29 @@ impl InstanceManager {
                 })
                 .collect();
             quota_check(&projected)?;
-            if next.port != current.port || next.palworld.query_port != current.palworld.query_port
-            {
+            if next.host_ports() != current.host_ports() {
                 // The edited instance is stopped (enforced above), so its old
-                // pair is not live; compare against the others as they are.
+                // ports are not live; compare against the others as they are.
                 let claims: Vec<(InstanceRecord, PortClaims)> = instances
                     .values()
                     .filter(|i| i.record().id != next.id)
                     .map(|i| {
                         let record = i.record();
-                        let claims = PortClaims {
-                            game: record.port,
-                            query: record.palworld.query_port,
-                            live: is_live(i),
-                        };
+                        let claims = PortClaims::of(&record, is_live(i));
                         (record, claims)
                     })
                     .collect();
-                self.ensure_port_free(next.port, next.palworld.query_port, None, &claims)
+                // Probe only what is new: a port this instance already
+                // published is its own, not a conflict.
+                let before = current.host_ports();
+                let fresh: Vec<HostPort> = next
+                    .extra_host_ports()
+                    .into_iter()
+                    .filter(|p| !before.contains(p))
+                    .collect();
+                let probe_game = next.port != current.port
+                    || next.palworld.query_port != current.palworld.query_port;
+                self.ensure_port_free(&next, probe_game, &fresh, &claims)
                     .await?;
             }
             *instance.record.write().expect("instance record lock") = next.clone();
@@ -557,31 +573,52 @@ mod tests {
 
     #[test]
     fn port_claims_overlap_only_when_a_port_is_equal() {
-        assert!(claims_overlap(8211, 27015, 8211, 27015));
+        let udp = |a: u16, b: u16| [(a, PortProto::Udp), (b, PortProto::Udp)];
+        assert!(first_conflict(&udp(8211, 27015), &udp(8211, 27015)).is_some());
         // A query port landing on another game port collides.
-        assert!(claims_overlap(8211, 8300, 8300, 27016));
-        assert!(claims_overlap(8211, 27015, 8300, 27015));
-        assert_eq!(conflict_port(8211, 27015, 8300, 27015), 27015);
+        assert!(first_conflict(&udp(8211, 8300), &udp(8300, 27016)).is_some());
+        assert_eq!(
+            first_conflict(&udp(8211, 27015), &udp(8300, 27015)),
+            Some((27015, PortProto::Udp))
+        );
         // Adjacent ports are free: the reported bug ("ports within 2 of an
         // occupied port reject") blocked usable ports.
-        assert!(!claims_overlap(8211, 27015, 8212, 8213));
-        assert!(!claims_overlap(8211, 27015, 8300, 27020));
+        assert!(first_conflict(&udp(8211, 27015), &udp(8212, 8213)).is_none());
+        assert!(first_conflict(&udp(8211, 27015), &udp(8300, 27020)).is_none());
+    }
+
+    #[test]
+    fn extra_ports_collide_only_on_the_same_protocol() {
+        let ours = [(8211, PortProto::Udp), (17993, PortProto::Tcp)];
+        // Another instance's REST publish on 17993/tcp collides.
+        assert_eq!(
+            first_conflict(&ours, &[(8300, PortProto::Udp), (17993, PortProto::Tcp)]),
+            Some((17993, PortProto::Tcp))
+        );
+        // 17993/udp and 8211/tcp are different ports.
+        assert!(
+            first_conflict(&ours, &[(17993, PortProto::Udp), (8211, PortProto::Tcp)]).is_none()
+        );
     }
 
     #[test]
     fn stopped_instances_do_not_hold_their_ports() {
         let stopped = PortClaims {
-            game: 8211,
-            query: 27015,
+            ports: vec![(8211, PortProto::Udp), (27015, PortProto::Udp)],
             live: false,
         };
         let live = PortClaims {
-            game: 8212,
-            query: 27016,
+            ports: vec![
+                (8212, PortProto::Udp),
+                (27016, PortProto::Udp),
+                (17993, PortProto::Tcp),
+            ],
             live: true,
         };
-        assert!(!stopped.overlap(8211, 27015));
-        assert!(live.overlap(8212, 27015));
-        assert!(!live.overlap(8213, 27015));
+        let ours = |a: u16, b: u16| [(a, PortProto::Udp), (b, PortProto::Udp)];
+        assert!(stopped.conflict(&ours(8211, 27015)).is_none());
+        assert!(live.conflict(&ours(8212, 27015)).is_some());
+        assert!(live.conflict(&ours(8213, 27015)).is_none());
+        assert!(live.conflict(&[(17993, PortProto::Tcp)]).is_some());
     }
 }

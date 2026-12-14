@@ -81,6 +81,11 @@
           <label for="ci-mounts" class="text-[10px] uppercase tracking-wider text-muted">Extra bind mounts (one host:container[:opts] per line)</label>
           <textarea id="ci-mounts" bind:value={form.mounts} rows="2" placeholder="/mnt/pal/shared:/palworld/shared:ro" class="input w-full text-xs mt-1 font-mono"></textarea>
         </div>
+        <div>
+          <label for="ci-ports" class="text-[10px] uppercase tracking-wider text-muted">Extra published ports (one host[:container][/tcp|udp] per line)</label>
+          <textarea id="ci-ports" bind:value={form.ports} rows="2" placeholder={'17992/tcp\n17993/tcp\n17994:17993/tcp'} class="input w-full text-xs mt-1 font-mono"></textarea>
+          <span class="block text-[10px] text-surface-500 mt-1">Published on the bind IP like the game ports. RCON and the REST API stay inside the container unless listed here; PalDefender's API shares the REST port, so <code>17994:17993</code> gives it a second address.</span>
+        </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label for="ci-memory" class="text-[10px] uppercase tracking-wider text-muted">Memory limit (MB, blank = ∞)</label>

@@ -89,6 +89,42 @@ uid/gid, so the bind-mounted save/mod directories stay writable on both sides.
 The panel talks to the game REST API through psp's own `rest-cli` via `docker exec`, so 8212 does
 not need to be reachable from anything but the container itself.
 
+### Publishing more ports (RCON, REST, PalDefender)
+
+To reach RCON or the REST API from outside, list them under the instance's `docker.extra_ports`.
+They are stored in `instances.yaml`, so they survive every panel-driven recreate. You can set them
+in **Instances → Edit → Extra published ports** (one `host[:container][/tcp|udp]` per line), or
+through the API:
+
+```yaml
+docker:
+  bind_ip: 100.64.0.5          # optional; extra ports use it like the game ports
+  extra_ports:
+    - { host: 17992, container: 17992, proto: tcp }   # RCON (RCONPort in the ini)
+    - { host: 17993, container: 17993, proto: tcp }   # official REST API (RestAPIPort)
+    - { host: 17994, container: 17993, proto: tcp }   # PalDefender API alias
+```
+
+```sh
+curl -X PUT http://panel:17754/api/v1/instances/<id> -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{"docker": {"extra_ports": ["17992/tcp", "17993/tcp", "17994:17993/tcp"]}}'
+```
+
+- `container` defaults to `host` and `proto` defaults to `tcp`. Each list fully replaces the
+  previous one: send `[]` or `null` to clear it.
+- The container port must match the port the service listens on, i.e. the ini's `RCONPort` and
+  `RestAPIPort`. The panel does not rewrite them for you.
+- PalDefender has no port setting of its own: its `/v1/pdapi/*` routes share the REST API port.
+  A second host port mapped to that same container port (the `17994:17993` line) gives it its own
+  external address.
+- Changing extra ports is a Docker option, so it needs a panel owner (or `INSTANCES_LIMITS`), and
+  the instance must be stopped. They take effect at the next start.
+- A host port already published by another running instance on the same protocol is refused.
+  So is a port the host cannot bind. TCP and UDP ports with the same number do not conflict.
+- Published ports bypass host firewalls on `0.0.0.0` binds. Use `bind_ip` or a firewall rule on
+  `DOCKER-USER` if REST or RCON should not face the internet. Both accept the admin password.
+
 ## Layout on disk
 
 ```text
@@ -238,8 +274,8 @@ API answers 404 and the page is not offered. The mod loads through a proxy DLL b
 (`d3d9.dll` or `version.dll`) — without that file it is installed but will not load, and the
 section's overview says so. Each area is its own page under `/paldefender/` (a tab row links
 them), so a page loads only its own data and can be linked to. Its own routes are `/v1/pdapi/*` (not the game's `/v1/api/*`), Bearer-token
-authenticated, on port 17993 by default, and never published: the panel reaches them from inside
-the container.
+authenticated, on port 17993 by default, and not published unless you list the port in
+`docker.extra_ports` (see [Ports](#ports)): the panel itself reaches them from inside the container.
 
 - **Overview**: what is installed, whether the game will load it, a REST connection test, and
   the way into every other page.
@@ -275,7 +311,11 @@ the container.
 ## API
 
 Everything the UI does is plain HTTP under `/api/v1` (bearer JWT from `POST /auth/login`, or a
-personal API key via `X-API-User` + `X-API-Key`). Discovery: `GET /api/v1` (route list),
+personal API key via `X-API-User` + `X-API-Key`). Sign in with
+`{"username": "Admin", "password": "<ADMIN_PASSWORD>"}` and send the returned token as
+`Authorization: Bearer <token>`. Usernames are case-sensitive: the seeded account is `Admin`,
+not `admin`. The raw `ADMIN_PASSWORD` is not a bearer token and is refused as
+"Invalid or expired token". Discovery: `GET /api/v1` (route list),
 `/openapi.json`, and the human overview at `/api-docs`. Instance-scoped calls take
 `X-Instance: <id>`. Families: `auth`, `roles`, `server` (status/action/version/rest proxy/update),
 `console` (WS + tail + announce), `performance`, `players`, `whitelist`, `worldsettings`,
