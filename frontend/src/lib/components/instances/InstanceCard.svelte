@@ -6,7 +6,7 @@
    * delegated back through callback props.
    */
   import {
-    RotateCw, Square, Play, Terminal, Settings2, Trash2,
+    RotateCw, Square, Play, Terminal, Settings2, Trash2, Download,
     Cpu, MemoryStick, ShieldAlert, ShieldCheck, Users2, HardDrive, Globe
   } from '@lucide/svelte';
   import type { Instance, RoleInfo } from '$types/index';
@@ -16,7 +16,7 @@
 
   let {
     instance, active, acting, canAct, canEdit, canDelete, roleCatalog,
-    onact, onopen, onedit, ondelete,
+    onact, onopen, onedit, ondelete, onupdate,
   }: {
     instance: Instance;
     active: boolean;
@@ -29,7 +29,13 @@
     onopen: () => void;
     onedit: () => void;
     ondelete: () => void;
+    /** Open the game-update dialog for this instance. */
+    onupdate?: () => void;
   } = $props();
+
+  /** An update stops the server, so its state must be settled first (or one
+   *  is already running, to follow). */
+  const updatable = $derived(['running', 'stopped', 'crashed', 'updating'].includes(instance.status));
 
   const listed = $derived(instance.palworld?.flags?.community ?? false);
   /** Set when the server is listed but bound to an address the internet cannot reach. */
@@ -133,6 +139,13 @@
           <Play size={12} /> {acting === `${instance.id}:start` ? 'Starting…' : 'Start'}
         </button>
       {/if}
+    {/if}
+    {#if canAct && onupdate && updatable}
+      <button onclick={onupdate} disabled={acting !== null} class="btn btn-neutral flex items-center gap-1.5 btn-sm"
+              title="Download the latest game build (stops the server meanwhile)">
+        <Download size={12} class={instance.status === 'updating' ? 'animate-pulse' : ''} />
+        {instance.status === 'updating' ? 'Updating…' : 'Update'}
+      </button>
     {/if}
     <button onclick={onopen} class="btn btn-neutral flex items-center gap-1.5 btn-sm">
       <Terminal size={12} /> Console

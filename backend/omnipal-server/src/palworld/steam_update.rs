@@ -22,6 +22,9 @@ use super::version::APP_ID;
 
 /// Where the login cache directory is mounted inside the job container.
 pub const LOGIN_CACHE_MOUNT: &str = "/home/steam/omnipal-login";
+/// Where the panel-wide Steam sign-in store (DepotDownloader's remembered
+/// login token, never a password) is mounted inside the job container.
+pub const SESSION_MOUNT: &str = "/home/steam/omnipal-session";
 /// Prefix of every line the job script itself prints.
 pub const MARKER: &str = "[omnipal-update]";
 /// The report error of a job a stop (or panel shutdown) cancelled.
@@ -30,9 +33,10 @@ pub const CANCELLED: &str = "the update was cancelled";
 pub const ATTEMPT_TIMEOUT_SECS: u64 = 40 * 60;
 
 /// Runs as root: maps the image's `steam` user onto the panel's uid/gid
-/// (as psp's `init.sh` does), then re-executes the SteamCMD part as
-/// `steam`. `su` without `-l` keeps the environment, which carries the
-/// credentials and the second script.
+/// (as psp's `init.sh` does), then re-executes the job script (SteamCMD or
+/// DepotDownloader) as `steam`. `su` without `-l` keeps the environment,
+/// which carries the credentials and the second script; stdin passes
+/// through for Steam Guard codes.
 const ROOT_SCRIPT: &str = r#"set -u
 exec 2>&1
 want_uid="${PUID:-1000}"
@@ -42,9 +46,9 @@ if [ "$(id -u steam)" != "$want_uid" ] || [ "$(id -g steam)" != "$want_gid" ]; t
   usermod -o -u "$want_uid" steam
   chown -R steam:steam /home/steam/steamcmd /home/steam/Steam 2>/dev/null
 fi
-mkdir -p /home/steam/omnipal-login
-chown steam:steam /home/steam/omnipal-login
-exec su steam -s /bin/bash -c 'exec bash -c "$OMNIPAL_STEAMCMD_SCRIPT"'
+mkdir -p /home/steam/omnipal-login /home/steam/omnipal-session
+chown steam:steam /home/steam/omnipal-login /home/steam/omnipal-session
+exec su steam -s /bin/bash -c 'exec bash -c "$OMNIPAL_JOB_SCRIPT"'
 "#;
 
 /// Runs as `steam`. Exit 0: updated; 10: every attempt failed; 20: Steam
@@ -143,20 +147,27 @@ pub struct SteamLogin {
     pub password: String,
 }
 
-/// One update run, in panel-visible terms resolved to host paths by the
-/// caller.
+/// One job container (an update or a Steam sign-in), with host paths
+/// already resolved by the caller.
 #[derive(Clone, Debug)]
 pub struct UpdateJob {
     /// Name of the one-off container (so it can be removed on cancel).
     pub container: String,
     pub image: String,
-    /// Host-side path of the instance's `game/` directory.
-    pub game_host: String,
-    /// Host-side path of the instance's panel-private login cache.
+    /// Host-side path of the instance's `game/` directory (`None` for a
+    /// sign-in, which touches no game files).
+    pub game_host: Option<String>,
+    /// Host-side path of the instance's panel-private SteamCMD login cache.
     pub login_cache_host: String,
+    /// Host-side path of the panel-wide Steam sign-in store.
+    pub session_host: String,
     pub puid: u32,
     pub pgid: u32,
     pub attempts: u32,
+    /// Keep stdin open (`docker run -i`) for Steam Guard codes.
+    pub interactive: bool,
+    /// Non-secret settings for the job script (`-e NAME=value`).
+    pub settings: Vec<(String, String)>,
 }
 
 /// `docker run` argv for the job. Secrets never appear in it: the Steam
@@ -170,22 +181,34 @@ pub fn docker_args(job: &UpdateJob) -> Vec<OsString> {
         job.container.clone().into(),
         "--entrypoint".into(),
         "bash".into(),
-        "-v".into(),
-        format!("{}:/palworld", job.game_host).into(),
-        "-v".into(),
-        format!("{}:{LOGIN_CACHE_MOUNT}", job.login_cache_host).into(),
     ];
-    for (k, v) in [
-        ("PUID", job.puid.to_string()),
-        ("PGID", job.pgid.to_string()),
-        ("OMNIPAL_ATTEMPTS", job.attempts.to_string()),
-        ("OMNIPAL_ATTEMPT_TIMEOUT", ATTEMPT_TIMEOUT_SECS.to_string()),
-    ] {
+    if job.interactive {
+        args.push("-i".into());
+    }
+    if let Some(game) = &job.game_host {
+        args.push("-v".into());
+        args.push(format!("{game}:/palworld").into());
+    }
+    args.push("-v".into());
+    args.push(format!("{}:{LOGIN_CACHE_MOUNT}", job.login_cache_host).into());
+    args.push("-v".into());
+    args.push(format!("{}:{SESSION_MOUNT}", job.session_host).into());
+    let mut env = vec![
+        ("PUID".to_owned(), job.puid.to_string()),
+        ("PGID".to_owned(), job.pgid.to_string()),
+        ("OMNIPAL_ATTEMPTS".to_owned(), job.attempts.to_string()),
+        (
+            "OMNIPAL_ATTEMPT_TIMEOUT".to_owned(),
+            ATTEMPT_TIMEOUT_SECS.to_string(),
+        ),
+    ];
+    env.extend(job.settings.iter().cloned());
+    for (k, v) in env {
         args.push("-e".into());
         args.push(format!("{k}={v}").into());
     }
     for name in [
-        "OMNIPAL_STEAMCMD_SCRIPT",
+        "OMNIPAL_JOB_SCRIPT",
         "STEAM_USERNAME",
         "STEAM_PASSWORD",
         "STEAM_GUARD_CODE",
@@ -199,11 +222,15 @@ pub fn docker_args(job: &UpdateJob) -> Vec<OsString> {
     args
 }
 
-/// The environment the `docker` CLI process gets: the script plus, when an
-/// account is configured, the credentials (`-e NAME` copies them into the
-/// container; unset names are simply not passed).
-pub fn process_env(login: Option<&SteamLogin>, guard_code: Option<&str>) -> Vec<(String, String)> {
-    let mut env = vec![("OMNIPAL_STEAMCMD_SCRIPT".to_owned(), steamcmd_script())];
+/// The environment the `docker` CLI process gets: the job script plus,
+/// when an account is used, the credentials (`-e NAME` copies them into
+/// the container; unset names are simply not passed).
+pub fn process_env(
+    script: String,
+    login: Option<&SteamLogin>,
+    guard_code: Option<&str>,
+) -> Vec<(String, String)> {
+    let mut env = vec![("OMNIPAL_JOB_SCRIPT".to_owned(), script)];
     if let Some(l) = login {
         env.push(("STEAM_USERNAME".into(), l.username.clone()));
         env.push(("STEAM_PASSWORD".into(), l.password.clone()));
@@ -323,18 +350,32 @@ pub fn diagnose(
                 || l.contains("FAILED")
                 || l.contains("Login Failure")
                 || l.contains("timed out")
+                // DepotDownloader
+                || l.contains("No manifest request code")
+                || l.contains("Encountered 401")
+                || l.contains("Unable to download manifest")
+                || l.contains("Failed to authenticate")
+                || l.contains("not completely downloaded")
+                || l.contains("is incorrect")
+                || l.contains("account password")
         })
         .map(|l| l.trim_start_matches(MARKER).trim().to_owned())
         .collect();
     let details = details[details.len().saturating_sub(12)..].to_vec();
-    if has(&["Access Denied"]).is_some_and(|l| l.to_lowercase().contains("manifest")) {
+    let denied = has(&["Access Denied"]).is_some_and(|l| l.to_lowercase().contains("manifest"))
+        || has(&[
+            "No manifest request code",
+            "Encountered 401 for depot manifest",
+        ])
+        .is_some();
+    if denied {
         let hint = if logged_in {
             "Steam refused this account the new depot manifest. Make sure the account can \
              download app 2394010 (Palworld Dedicated Server, free), then try again."
         } else {
-            "Anonymous SteamCMD sessions are often refused a brand-new build for hours after a \
-             patch. Add a Steam account under Instances › Edit › Steam login (a free account \
-             works) and update again, or retry later."
+            "Anonymous sessions are often refused a brand-new build for hours after a patch. \
+             Sign in with Steam on the Game Updates page (QR code or password; only Steam's \
+             login token is kept) and update again, or retry later."
         };
         return (
             "Steam denied the depot manifest (Access Denied)".into(),
@@ -342,7 +383,23 @@ pub fn diagnose(
             details,
         );
     }
-    if has(&["Invalid Password", "InvalidPassword"]).is_some() {
+    if has(&["account password"]).is_some() {
+        return (
+            "the remembered Steam sign-in was rejected or has expired".into(),
+            Some("Sign in with Steam again on the Game Updates page.".into()),
+            details,
+        );
+    }
+    if has(&["auth code you have provided is incorrect"]).is_some() {
+        return (
+            "Steam rejected the Steam Guard code".into(),
+            Some("Start the update again and enter the current code.".into()),
+            details,
+        );
+    }
+    if has(&["Invalid Password", "InvalidPassword"]).is_some()
+        || has(&["Failed to authenticate with Steam: InvalidPassword"]).is_some()
+    {
         return (
             "Steam rejected the account name or password".into(),
             Some("Check the Steam login under Instances › Edit.".into()),
@@ -366,6 +423,13 @@ pub fn diagnose(
                  one). After one successful login the panel remembers it."
                     .into(),
             ),
+            details,
+        );
+    }
+    if let Some(line) = has(&["Failed to authenticate with Steam"]) {
+        return (
+            line.trim_start_matches(MARKER).trim().to_owned(),
+            Some("Check the account name and password, then sign in again.".into()),
             details,
         );
     }
@@ -420,11 +484,14 @@ mod tests {
         UpdateJob {
             container: "omnipal-x-steamcmd".into(),
             image: "omnipal-palworld:test".into(),
-            game_host: "/data/instances/x/game".into(),
+            game_host: Some("/data/instances/x/game".into()),
             login_cache_host: "/data/instances/x/steamcmd-login".into(),
+            session_host: "/data/steam-session".into(),
             puid: 1000,
             pgid: 1000,
             attempts: 3,
+            interactive: false,
+            settings: vec![("OMNIPAL_DD_LOGIN".into(), "qr".into())],
         }
     }
 
@@ -440,6 +507,12 @@ mod tests {
         assert!(args.contains(&format!(
             "/data/instances/x/steamcmd-login:{LOGIN_CACHE_MOUNT}"
         )));
+        assert!(args.contains(&format!("/data/steam-session:{SESSION_MOUNT}")));
+        assert!(args.contains(&"OMNIPAL_DD_LOGIN=qr".to_owned()));
+        assert!(
+            !args.contains(&"-i".to_owned()),
+            "stdin only when interactive"
+        );
         // Secrets are inherited by name only.
         assert!(args.contains(&"STEAM_PASSWORD".to_owned()));
         assert!(!args.iter().any(|a| a.starts_with("STEAM_PASSWORD=")));
@@ -453,13 +526,13 @@ mod tests {
 
     #[test]
     fn credentials_go_to_the_process_env_only_when_configured() {
-        let anon = process_env(None, Some("ABCDE"));
+        let anon = process_env(steamcmd_script(), None, Some("ABCDE"));
         assert_eq!(anon.len(), 1, "anonymous: just the script");
         let login = SteamLogin {
             username: "u".into(),
             password: "p".into(),
         };
-        let env = process_env(Some(&login), Some("ABCDE"));
+        let env = process_env(steamcmd_script(), Some(&login), Some("ABCDE"));
         assert!(env.contains(&("STEAM_PASSWORD".into(), "p".into())));
         assert!(env.contains(&("STEAM_GUARD_CODE".into(), "ABCDE".into())));
     }
@@ -484,10 +557,26 @@ mod tests {
         ];
         let (error, hint, details) = diagnose(&lines, Some(10), false);
         assert!(error.contains("Access Denied"));
-        assert!(hint.unwrap().contains("Steam account"));
+        assert!(hint.unwrap().contains("Sign in with Steam"));
         assert_eq!(details.len(), 2);
         let (_, hint, _) = diagnose(&lines, Some(10), true);
         assert!(hint.unwrap().contains("this account"));
+    }
+
+    #[test]
+    fn depotdownloader_failures_are_named() {
+        let denied = vec![
+            "No manifest request code was returned for depot 2394011 from app 2394010, manifest 1836396121091905196".to_owned(),
+            "Encountered 401 for depot manifest 2394011 1836396121091905196. Aborting.".to_owned(),
+        ];
+        let (error, hint, details) = diagnose(&denied, Some(1), false);
+        assert!(error.contains("Access Denied"));
+        assert!(hint.unwrap().contains("Sign in with Steam"));
+        assert_eq!(details.len(), 2);
+        let expired = vec!["Enter account password for \"someone\": ".to_owned()];
+        assert!(diagnose(&expired, None, true).0.contains("expired"));
+        let auth = vec!["Failed to authenticate with Steam: InvalidPassword".to_owned()];
+        assert!(diagnose(&auth, Some(1), true).0.contains("password"));
     }
 
     #[test]

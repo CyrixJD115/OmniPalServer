@@ -161,11 +161,23 @@ pub(super) async fn dispatch_authenticated(
         }
         ["server", "version"] if read => {
             s.require_for(u, "SERVER_VIEW", svc).await?;
-            super::rest::version_status(svc).await?
+            super::rest::version_status(s, svc).await?
         }
         ["server", "update"] if create => {
             s.require_for(u, "SERVER_MANAGE", svc).await?;
             super::rest::update(s, svc, u, b).await?
+        }
+        ["server", "update"] if read => {
+            s.require_for(u, "SERVER_VIEW", svc).await?;
+            super::rest::update_status(s, svc)
+        }
+        ["server", "update", "input"] if create => {
+            s.require_for(u, "SERVER_MANAGE", svc).await?;
+            super::rest::update_input(svc, b)?
+        }
+        ["server", "update", "abort"] if create => {
+            s.require_for(u, "SERVER_MANAGE", svc).await?;
+            super::rest::update_abort(svc)?
         }
         // A restart here is only ACCEPTED: the reply names the action and its
         // state, and /server/status keeps reporting it until the new server
@@ -406,6 +418,27 @@ pub(super) async fn dispatch_authenticated(
                 .validate()
                 .map_err(|e| ApiError::bad(e.to_string()))?;
             success(svc.server.configure(options).await?)
+        }
+        // The panel-wide Steam sign-in used by every instance's updates.
+        ["steam", "session"] if read => {
+            s.auth.require(u, "SETTINGS_VIEW").await?;
+            super::steam::status(s)
+        }
+        ["steam", "session"] if create => {
+            s.auth.require(u, "SETTINGS_EDIT").await?;
+            super::steam::start(s, b)?
+        }
+        ["steam", "session"] if delete => {
+            s.auth.require(u, "SETTINGS_EDIT").await?;
+            super::steam::forget(s).await?
+        }
+        ["steam", "session", "input"] if create => {
+            s.auth.require(u, "SETTINGS_EDIT").await?;
+            super::steam::input(s, b)?
+        }
+        ["steam", "session", "cancel"] if create => {
+            s.auth.require(u, "SETTINGS_EDIT").await?;
+            super::steam::cancel(s)
         }
         ["audit"] if read => {
             s.auth.require(u, "AUDIT_VIEW").await?;

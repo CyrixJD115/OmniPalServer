@@ -1,20 +1,22 @@
 <script lang="ts">
   /**
    * Game-build updates for the active instance: installed vs latest build,
-   * how the last update went (with SteamCMD's own reason when it failed),
-   * Update now (with an optional one-time Steam Guard code), and the update
-   * policy — update before each start, and automatic updates once the
-   * server is empty. A restart never updates by itself; this does.
+   * how the last update went (with Steam's own reason when it failed),
+   * Update now (the dialog picks the Steam login and shows QR / Steam Guard
+   * prompts), and the update policy — update before each start, and
+   * automatic updates once the server is empty. A restart never updates by
+   * itself; this does.
    */
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { activeInstanceId } from '$stores/instances';
-  import { serverStatus, playersHint } from '$stores/index';
+  import { activeInstanceId, activeInstance } from '$stores/instances';
+  import { serverStatus } from '$stores/index';
   import { ago } from '$lib/utils';
   import { Download, RefreshCw, Save } from '@lucide/svelte';
   import Field from '$components/ui/Field.svelte';
   import Switch from '$components/ui/Switch.svelte';
   import Callout from '$components/ui/Callout.svelte';
+  import UpdateDialog from '$lib/components/updates/UpdateDialog.svelte';
   import type { ServerVersion, UpdatePolicy } from '$types/index';
 
   let { canEdit }: { canEdit: boolean } = $props();
@@ -26,8 +28,7 @@
   let saved = $state<UpdatePolicy>({ ...DEFAULTS });
   let loading = $state(true);
   let saving = $state(false);
-  let starting = $state(false);
-  let guardCode = $state('');
+  let dialogOpen = $state(false);
   let showDetails = $state(false);
 
   const dirty = $derived(JSON.stringify(draft) !== JSON.stringify(saved));
@@ -63,18 +64,6 @@
     wasUpdating = now;
   });
 
-  async function updateNow() {
-    starting = true;
-    try {
-      const res = await api.serverUpdate(guardCode.trim() || undefined);
-      const hint = playersHint(res.players_online);
-      addToast(hint ? `${res.message} — ${hint}.` : res.message, res.success ? 'success' : 'error', 7000);
-      guardCode = '';
-    } catch (e: any) {
-      addToast(`Update failed: ${e.message.replace(/^API Error \d+: /, '')}`, 'error');
-    }
-    starting = false;
-  }
 
   async function save() {
     saving = true;
@@ -89,13 +78,19 @@
   }
 
   const TRIGGER: Record<string, string> = { manual: 'Update now', on_start: 'before a start', install: 'first install', auto: 'automatic' };
+  const LOGIN: Record<string, string> = {
+    anonymous: 'anonymous', steam_account: 'saved Steam account', steam_signin: 'Steam sign-in', qr: 'QR code', password: 'one-time password', none: 'no',
+  };
+  const loginNow = $derived(
+    info?.steam_login ? 'saved Steam account' : info?.steam_session ? `Steam sign-in (${info.steam_session.account})` : 'anonymous',
+  );
 </script>
 
 <div class="card space-y-5">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h2 class="card-header mb-1! flex items-center gap-2">Game updates</h2>
-      <p class="hint">Restart reuses the installed files. Updating downloads the latest Palworld build with SteamCMD while the server is stopped.</p>
+      <p class="hint">Restart reuses the installed files. Updating downloads the latest Palworld build while the server is stopped.</p>
     </div>
     <button type="button" onclick={() => void load()} class="btn btn-neutral btn-sm gap-2" disabled={loading}>
       <RefreshCw size={12} /> Check
@@ -132,7 +127,7 @@
         {:else}
           <span class="chip chip-neutral self-start">unknown</span>
         {/if}
-        <p class="text-muted text-xs">Steam login: {info.steam_login ? 'Steam account' : 'anonymous'}</p>
+        <p class="text-muted text-xs">Unattended updates log in as: {loginNow}</p>
       </div>
     </div>
 
@@ -145,11 +140,11 @@
             Last update failed: {report.error ?? 'unknown error'}
           {/if}
         </p>
-        <p class="text-xs opacity-80">{ago(report.at)} · {TRIGGER[report.trigger] ?? report.trigger} · {report.login === 'steam_account' ? 'Steam account' : 'anonymous'} login</p>
+        <p class="text-xs opacity-80">{ago(report.at)} · {TRIGGER[report.trigger] ?? report.trigger} · {LOGIN[report.login] ?? report.login} login</p>
         {#if !report.ok && report.hint}<p class="mt-1 text-xs">{report.hint}</p>{/if}
         {#if !report.ok && report.details?.length}
           <button type="button" class="mt-1 text-xs underline" onclick={() => (showDetails = !showDetails)}>
-            {showDetails ? 'Hide' : 'Show'} SteamCMD output
+            {showDetails ? 'Hide' : 'Show'} Steam output
           </button>
           {#if showDetails}
             <pre class="bg-surface-900/60 mt-1 max-h-48 overflow-auto rounded p-2 font-mono text-[11px] whitespace-pre-wrap">{report.details.join('\n')}</pre>
@@ -164,14 +159,8 @@
           <p class="text-surface-50 text-sm font-semibold">Update now</p>
           <p class="hint">Saves and stops the server, downloads the latest build, and starts it again. If the download fails, the installed build is started so the world stays up.</p>
         </div>
-        {#if info.steam_login}
-          <label class="flex flex-col gap-1">
-            <span class="text-muted text-[10px] tracking-wider uppercase">Steam Guard code (if asked)</span>
-            <input bind:value={guardCode} maxlength="5" placeholder="optional" class="input w-28 font-mono uppercase" autocomplete="one-time-code" />
-          </label>
-        {/if}
-        <button type="button" onclick={updateNow} disabled={!canUpdate || starting} class="btn btn-primary gap-2">
-          <Download size={13} /> {status === 'updating' ? 'Updating…' : 'Update now'}
+        <button type="button" onclick={() => (dialogOpen = true)} disabled={!canUpdate && status !== 'updating'} class="btn btn-primary gap-2">
+          <Download size={13} /> {status === 'updating' ? 'Follow update' : 'Update now'}
         </button>
       </div>
     {/if}
@@ -201,8 +190,8 @@
       {/if}
     </div>
 
-    {#if !info.steam_login}
-      <p class="hint">Steam sometimes refuses anonymous SteamCMD sessions a brand-new build for hours after a patch ("Access Denied"). Adding a Steam account (a free one works) under <a href="/instances" class="text-primary-400 hover:underline">Instances › Edit › Steam login</a> avoids that.</p>
+    {#if !info.steam_login && !info.steam_session}
+      <p class="hint">Steam often refuses anonymous sessions a brand-new build for hours after a patch ("Access Denied"). <a href="/updates" class="text-primary-400 hover:underline">Sign in with Steam</a> (QR code or password; only Steam's token is kept, a free account works) to avoid that.</p>
     {/if}
 
     {#if canEdit}
@@ -217,3 +206,7 @@
     {/if}
   {/if}
 </div>
+
+{#if dialogOpen && $activeInstance}
+  <UpdateDialog instanceId={$activeInstance.id} instanceName={$activeInstance.name} onclose={() => { dialogOpen = false; void load(); }} />
+{/if}

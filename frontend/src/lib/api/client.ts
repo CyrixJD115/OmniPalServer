@@ -1,4 +1,4 @@
-import type { ServerStatus, ServerActionResponse, Backup, NativeBackups, ExportInclude, Player, WorldSettingEntry, EngineEntry, Ue4ssMod, LogicMod, NativeMod, SaveWorld, WhitelistDoc, BanEntry, PlayerRecord, Instance, HostInfo, ExplorerListing, ApiKeyRecord, BackupSettings, SchedulerConfig, CommandEntry, ServerVersion } from '$types/index';
+import type { ServerStatus, ServerActionResponse, Backup, NativeBackups, ExportInclude, Player, WorldSettingEntry, EngineEntry, Ue4ssMod, LogicMod, NativeMod, SaveWorld, WhitelistDoc, BanEntry, PlayerRecord, Instance, HostInfo, ExplorerListing, ApiKeyRecord, BackupSettings, SchedulerConfig, CommandEntry, ServerVersion, UpdateOptions, UpdateJobStatus, SteamSessionStatus } from '$types/index';
 
 const API_BASE = '/api/v1';
 let authToken = '';
@@ -104,13 +104,20 @@ export function errorDetail(text: string): string {
   return text;
 }
 
+/** Request options that scope one call to `instance` (when given). */
+function scoped(instance?: string): RequestInit {
+  return instance ? { headers: { 'X-Instance': instance } } : {};
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...(options.headers as Record<string, string>),
   };
   if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
-  if (activeInstance && !isUnscoped(path)) headers['X-Instance'] = activeInstance;
+  // A caller may scope one request to another instance (the updates page
+  // works on every instance); otherwise the active one.
+  if (activeInstance && !isUnscoped(path) && !headers['X-Instance']) headers['X-Instance'] = activeInstance;
 
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
 
@@ -193,14 +200,49 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action }),
     }),
-  serverVersion: () => request<ServerVersion>('/server/version'),
-  /** Stop, update the game build with SteamCMD, start. `guardCode` is a
-   * one-time Steam Guard code for the instance's Steam account. */
-  serverUpdate: (guardCode?: string) =>
+  /** `instance` scopes the call to that instance instead of the active one. */
+  serverVersion: (instance?: string) =>
+    request<ServerVersion>('/server/version', scoped(instance)),
+  /** Stop, update the game build, start. Without options the panel picks
+   * the login (saved account, then the Steam sign-in, then anonymous). */
+  serverUpdate: (options: UpdateOptions = {}, instance?: string) =>
     request<ServerActionResponse>('/server/update', {
       method: 'POST',
-      body: JSON.stringify(guardCode ? { guard_code: guardCode } : {}),
+      body: JSON.stringify(options),
+      ...scoped(instance),
     }),
+  /** The running (or last) update job: log tail, QR code / Steam Guard prompt. */
+  updateStatus: (instance?: string) =>
+    request<UpdateJobStatus>('/server/update', scoped(instance)),
+  updateInput: (code: string, instance?: string) =>
+    request<{ success: boolean; message: string }>('/server/update/input', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+      ...scoped(instance),
+    }),
+  /** Give up on the running update; the installed build starts. */
+  updateAbort: (instance?: string) =>
+    request<{ success: boolean; message: string }>('/server/update/abort', {
+      method: 'POST',
+      ...scoped(instance),
+    }),
+
+  // Panel-wide Steam sign-in for game updates (token only, never a password)
+  steamSession: () => request<SteamSessionStatus>('/steam/session'),
+  steamSignIn: (body: { method: 'qr' } | { method: 'password'; username: string; password: string }) =>
+    request<{ success: boolean; message: string }>('/steam/session', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  steamSignInInput: (code: string) =>
+    request<{ success: boolean; message: string }>('/steam/session/input', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  steamSignInCancel: () =>
+    request<{ success: boolean; message: string }>('/steam/session/cancel', { method: 'POST' }),
+  steamSignOut: () =>
+    request<{ success: boolean; message: string }>('/steam/session', { method: 'DELETE' }),
 
   /** Game REST API proxy: info | players | metrics | settings (GET) or
    * announce | save | shutdown | kick | ban | unban (POST with a body). */

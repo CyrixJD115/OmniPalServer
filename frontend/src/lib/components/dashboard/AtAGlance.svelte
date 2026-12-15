@@ -149,7 +149,7 @@
       </p>
     </StatTile>
 
-    <StatTile label="Server build" icon={HardDrive} href="/settings/server" tone={version?.update_available || version?.failed ? 'text-warning-300' : 'text-success-400'}>
+    <StatTile label="Server build" icon={HardDrive} href="/updates" tone={version?.update_available || version?.failed ? 'text-warning-300' : 'text-success-400'}>
       <p class="text-surface-50 truncate font-mono text-lg font-bold">{version?.installed ?? 'not installed'}</p>
       <p class="text-muted flex items-center gap-1 text-xs">
         {#if $serverStatus.status === 'updating'}

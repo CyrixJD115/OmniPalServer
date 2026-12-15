@@ -216,23 +216,40 @@ own whitelist, which you can install as a native mod and configure through Files
 
 **Restart never updates the game.** It reuses the installed files. To get a new Palworld build:
 
-- **Update game** (Dashboard/Console controls, *Settings › Server › Game updates*,
-  `POST /api/v1/server/update`, or `opctl update`) saves and stops the server, runs SteamCMD in a
-  one-off container of the game image with the instance's `game/` mounted, then starts the server
-  again. The console and the action report the old and new build ids. If the download fails, the
-  installed build is started so the world stays up, and the action is marked failed with
-  SteamCMD's own reason (from `content_log.txt`) and what to do about it.
+- **Update** (the **Game Updates** page, which lists every instance; the Update button on each
+  instance card; the Dashboard/Console controls; `POST /api/v1/server/update`; or `opctl update`)
+  saves and stops the server, downloads the build in a one-off container of the game image with the
+  instance's `game/` mounted, then starts the server again. The update dialog shows Steam's QR code
+  or Steam Guard prompt live and lets you abort. The console and the action report the old and new
+  build ids. If the download fails or is aborted, the installed build is started so the world stays
+  up, and the action is marked failed with Steam's own reason and what to do about it.
 - **Update before each start** (on by default) checks steamcmd.net before every start and restart
   (manual or scheduled) and updates first only when a newer build is out.
 - **Automatic updates** (off by default) checks every N minutes while the server runs and updates
   once nobody is online. After a patch, players on the new client can't join the old build, so the
   server usually empties by itself. Failed runs are retried with doubling pauses (up to 6 h).
 
-SteamCMD logs in anonymously unless the instance has a Steam login (*Instances › Edit › Steam
-login*). Steam often refuses anonymous sessions the manifest of a brand-new build for hours
-after a patch (`Access Denied` → `state is 0x6`); any Steam account, including a free one, avoids
-that. With Steam Guard, pass the code once with *Update now* (`{"guard_code": "XXXXX"}` on the
-API). The login is then cached in the panel-private `instances/<id>/steamcmd-login/`.
+### Steam login
+
+Steam often refuses anonymous sessions the manifest of a brand-new build for hours after a patch
+(`Access Denied` → `state is 0x6`). Any Steam account avoids that, including a free one. An update
+can log in in several ways:
+
+| Login | Tool | What is stored |
+|---|---|---|
+| **Steam sign-in** (Game Updates page: QR code or password + Steam Guard) | DepotDownloader | only Steam's sign-in token, in the panel-private `steam-session/` |
+| **QR code, this update** (scan with the Steam app) | DepotDownloader | nothing, or the token if *Stay signed in* is ticked |
+| **Account and password, this update** | DepotDownloader | nothing, or the token if *Stay signed in* is ticked |
+| **Saved account** (*Instances › Edit › Steam login*) | SteamCMD | the password in `instances.yaml`; SteamCMD's cache in `instances/<id>/steamcmd-login/` |
+| **Anonymous** | SteamCMD | nothing |
+
+*Automatic* (what unattended updates use) picks the saved account, then the Steam sign-in, then
+anonymous. SteamCMD has no QR login, so the QR code and the remembered sign-in use the
+DepotDownloader shipped in the game image. An unattended update that hits a Steam prompt stops
+instead of waiting, and the installed build starts. Signing in runs while the servers keep running
+and checks that the account can fetch the current build. Sign out on the Game Updates page
+(`DELETE /api/v1/steam/session`). Passwords and codes reach the job containers only through the
+environment or stdin, never their command line.
 
 psp's own `UPDATE_ON_BOOT` and `AUTO_UPDATE_*` stay off. Its boot-time update deletes the installed
 manifest before downloading and can only log in anonymously. The Dashboard tile and the Game updates

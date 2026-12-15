@@ -8,25 +8,25 @@
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { serverStatus, isServerRunning, isServerUp, playersHint } from '$stores/index';
-  import { activePermissions } from '$stores/instances';
+  import { activePermissions, activeInstance } from '$stores/instances';
   import { Download, Play, RotateCw, Square } from '@lucide/svelte';
+  import UpdateDialog from '$lib/components/updates/UpdateDialog.svelte';
 
   let { small = false }: { small?: boolean } = $props();
 
   let acting = $state<string | null>(null);
+  let dialogOpen = $state(false);
   const can = $derived($activePermissions.includes('SERVER_MANAGE'));
   const size = $derived(small ? 'btn-sm' : '');
 
-  async function act(action: 'start' | 'stop' | 'kill' | 'restart' | 'update') {
+  async function act(action: 'start' | 'stop' | 'kill' | 'restart') {
     acting = action;
     try {
-      // Update goes through /server/update (it checks the instance can be
-      // updated now and carries the Steam Guard hand-off).
-      const res = action === 'update' ? await api.serverUpdate() : await api.activeAction(action);
+      const res = await api.activeAction(action);
       // Say who this disconnects: a restart is only reported as accepted
       // here, and finishes when the new server's world is ready.
       const hint = playersHint(res.players_online);
-      const disconnects = hint && (action === 'restart' || action === 'update' || action === 'stop' || action === 'kill');
+      const disconnects = hint && (action === 'restart' || action === 'stop' || action === 'kill');
       addToast(disconnects ? `${res.message} — ${hint}.` : res.message, res.success ? 'success' : 'error', disconnects ? 7000 : 4000);
       if (res.success) {
         // Not every account gets the status stream; a refetch keeps the
@@ -62,15 +62,20 @@
       {acting === 'restart' || $serverStatus.status === 'restarting' ? 'Restarting…' : 'Restart'}
     </button>
     <!-- Restart reuses the installed files; only Update downloads a new
-         game build (SteamCMD, with the server stopped meanwhile). -->
-    <button onclick={() => act('update')} disabled={!canUpdate || acting !== null} class="btn btn-neutral {size} gap-2"
-            title={$serverStatus.players_online ? `Stop, download the latest game build, start again — ${playersHint($serverStatus.players_online)}` : 'Stop, download the latest game build with SteamCMD, start again'}>
+         game build (with the server stopped meanwhile). The dialog picks
+         the Steam login and shows QR / Steam Guard prompts. -->
+    <button onclick={() => (dialogOpen = true)} disabled={(!canUpdate && !updating) || acting !== null} class="btn btn-neutral {size} gap-2"
+            title={$serverStatus.players_online ? `Stop, download the latest game build, start again — ${playersHint($serverStatus.players_online)}` : 'Stop, download the latest game build, start again'}>
       <Download size={14} class={updating ? 'animate-pulse' : ''} />
-      {acting === 'update' || updating ? 'Updating…' : 'Update game'}
+      {updating ? 'Updating…' : 'Update game'}
     </button>
     <button onclick={() => act('stop')} disabled={!$isServerUp || acting !== null} class="btn btn-danger {size} gap-2"
             title={$serverStatus.players_online ? playersHint($serverStatus.players_online) : 'Stop the server'}>
       <Square size={14} /> {acting === 'stop' ? 'Stopping…' : 'Stop'}
     </button>
   </div>
+{/if}
+
+{#if dialogOpen && $activeInstance}
+  <UpdateDialog instanceId={$activeInstance.id} instanceName={$activeInstance.name} onclose={() => (dialogOpen = false)} />
 {/if}

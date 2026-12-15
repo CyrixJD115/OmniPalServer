@@ -13,7 +13,7 @@ use super::commands::{ActionReceipt, Control};
 use super::console::Console;
 use super::supervisor::supervise;
 use super::types::{LaunchContext, ServerPaths, ServerSettings, Snapshot, Status};
-use super::update::UpdateControl;
+use super::update::{LiveJob, UpdateControl, UpdateRequest};
 use crate::instances::container_name;
 use crate::palworld::{rest::RestClient, version};
 
@@ -145,21 +145,42 @@ impl ServerManager {
             .context("supervisor stopped")?;
         rx.await.context("supervisor stopped")?
     }
-    /// Update the game build: stop, run SteamCMD, start. `guard_code` is a
-    /// one-time Steam Guard code for the configured Steam account.
-    pub async fn update(&self, guard_code: Option<String>) -> anyhow::Result<ActionReceipt> {
-        if let Some(code) = &guard_code {
+    /// Update the game build: stop, download, start. `request` picks the
+    /// Steam login (`None`: automatic) and may carry a Steam Guard code.
+    pub async fn update(&self, request: Option<UpdateRequest>) -> anyhow::Result<ActionReceipt> {
+        if let Some(code) = request.as_ref().and_then(|r| r.guard_code.as_ref()) {
             anyhow::ensure!(
                 crate::palworld::steam_update::valid_guard_code(code),
                 "a Steam Guard code is five letters or digits"
             );
         }
-        self.update_control.set_guard_code(guard_code);
+        anyhow::ensure!(
+            !self.update_control.hub.is_running(),
+            "a game update is already running"
+        );
+        self.update_control.set_request(request);
         self.action("update").await
     }
-    /// Cancel a game update in progress (no-op when none runs).
+    /// End a running game update for a stop (no-op when none runs).
     pub fn cancel_update(&self) {
         self.update_control.cancel();
+    }
+    /// End a running game update as failed; the installed build starts.
+    pub fn abort_update(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.update_control.hub.is_running(),
+            "no game update is running"
+        );
+        self.update_control.hub.abort();
+        Ok(())
+    }
+    /// Answer the running update's Steam Guard prompt.
+    pub fn update_input(&self, code: &str) -> anyhow::Result<()> {
+        self.update_control.hub.input(code)
+    }
+    /// The running (or last) update job as the browser follows it.
+    pub fn update_live(&self) -> LiveJob {
+        self.update_control.hub.snapshot()
     }
     pub async fn configure(&self, settings: ServerSettings) -> anyhow::Result<String> {
         settings.validate()?;

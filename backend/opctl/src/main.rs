@@ -114,7 +114,7 @@ enum RuntimeCmd {
     Restart,
     /// Kill the container without a graceful stop.
     Kill,
-    /// Stop, update the game build with SteamCMD, start (never a plain restart).
+    /// Stop, update the game build (automatic Steam login), start; never a plain restart.
     Update,
     /// Announce an in-game message.
     Announce {

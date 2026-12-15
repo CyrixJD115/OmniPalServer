@@ -14,6 +14,7 @@
   import CreateInstanceModal from '$lib/components/instances/CreateInstanceModal.svelte';
   import EditInstanceModal from '$lib/components/instances/EditInstanceModal.svelte';
   import DeleteInstanceModal from '$lib/components/instances/DeleteInstanceModal.svelte';
+  import UpdateDialog from '$lib/components/updates/UpdateDialog.svelte';
   import PageHeader from '$components/ui/PageHeader.svelte';
   import Callout from '$components/ui/Callout.svelte';
   import EmptyState from '$components/ui/EmptyState.svelte';
@@ -23,6 +24,8 @@
   let showCreate = $state(false);
   let editing = $state<Instance | null>(null);
   let deleting = $state<Instance | null>(null);
+  /** The instance whose game-update dialog is open. */
+  let updating = $state<Instance | null>(null);
   let deleteKeepData = $state(false);
   let poll: ReturnType<typeof setInterval> | undefined;
 
@@ -354,7 +357,8 @@
                     onact={(action) => act(i, action)}
                     onopen={() => open(i)}
                     onedit={() => openEdit(i)}
-                    ondelete={() => { deleting = i; deleteKeepData = false; }} />
+                    ondelete={() => { deleting = i; deleteKeepData = false; }}
+                    onupdate={() => (updating = i)} />
     {:else}
       {#if loading}
         <div class="card col-span-full h-24 animate-pulse"></div>
@@ -389,4 +393,8 @@
 {#if deleting}
   <DeleteInstanceModal instance={deleting} bind:keepData={deleteKeepData}
                        onremove={remove} onclose={() => (deleting = null)} />
+{/if}
+
+{#if updating}
+  <UpdateDialog instanceId={updating.id} instanceName={updating.name} onclose={() => { updating = null; void refreshInstances(); }} />
 {/if}

@@ -26,6 +26,8 @@ pub struct AppState {
     pub operations: Arc<Mutex<()>>,
     pub edits: Arc<Mutex<()>>,
     pub(super) audit_entries: Arc<Mutex<VecDeque<Value>>>,
+    /// The panel-wide "Sign in with Steam" used by game updates.
+    pub steam: Arc<omnipal_server::server::SteamSignIn>,
 }
 impl AppState {
     /// Bring up every service, logging each stage so slow boots are visible.
@@ -81,6 +83,7 @@ impl AppState {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => VecDeque::new(),
             Err(e) => return Err(e.into()),
         };
+        let steam = omnipal_server::server::SteamSignIn::new(config.clone());
         let state = Self {
             config,
             instances,
@@ -90,6 +93,7 @@ impl AppState {
             operations: Arc::new(Mutex::new(())),
             edits: Arc::new(Mutex::new(())),
             audit_entries: Arc::new(Mutex::new(audit)),
+            steam,
         };
         tracing::info!(
             elapsed_ms = started.elapsed().as_millis() as u64,

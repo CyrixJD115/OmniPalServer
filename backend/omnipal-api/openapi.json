@@ -164,8 +164,24 @@
       }
     },
     "/server/update": {
+      "get": {
+        "summary": "Live update job (log tail, QR code / Steam Guard prompt), last report, available Steam logins",
+        "x-permission": "SERVER_VIEW"
+      },
       "post": {
-        "summary": "Restart through psp's UPDATE_ON_BOOT (SteamCMD validate)",
+        "summary": "Update the game build: stop, download (login: auto|anonymous|account|session|qr|password, remember), start",
+        "x-permission": "SERVER_MANAGE"
+      }
+    },
+    "/server/update/input": {
+      "post": {
+        "summary": "Answer the running update's Steam Guard prompt ({code})",
+        "x-permission": "SERVER_MANAGE"
+      }
+    },
+    "/server/update/abort": {
+      "post": {
+        "summary": "Abort the running update; the installed build starts",
         "x-permission": "SERVER_MANAGE"
       }
     },
@@ -1000,6 +1016,32 @@
       "get": {
         "summary": "Which PalDefender log folders exist (main, REST API)",
         "x-permission": "CONSOLE_VIEW"
+      }
+    },
+    "/steam/session": {
+      "get": {
+        "summary": "Who is signed in to Steam on this panel; the running sign-in (QR code, prompt)",
+        "x-permission": "SETTINGS_VIEW"
+      },
+      "post": {
+        "summary": "Sign in with Steam for game updates (method: qr|password); keeps only Steam's login token",
+        "x-permission": "SETTINGS_EDIT"
+      },
+      "delete": {
+        "summary": "Sign out of Steam on this panel (delete the remembered token)",
+        "x-permission": "SETTINGS_EDIT"
+      }
+    },
+    "/steam/session/input": {
+      "post": {
+        "summary": "Answer the sign-in's Steam Guard prompt ({code})",
+        "x-permission": "SETTINGS_EDIT"
+      }
+    },
+    "/steam/session/cancel": {
+      "post": {
+        "summary": "Cancel the running Steam sign-in",
+        "x-permission": "SETTINGS_EDIT"
       }
     }
   }

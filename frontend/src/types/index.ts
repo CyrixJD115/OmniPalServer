@@ -7,10 +7,66 @@ export interface UpdateReport {
   ok: boolean;
   from_build: string | null;
   to_build: string | null;
-  login: 'anonymous' | 'steam_account' | string;
+  /** anonymous · steam_account (saved password) · steam_signin (the
+   *  panel's remembered sign-in) · qr · password (one-time) · none */
+  login: 'anonymous' | 'steam_account' | 'steam_signin' | 'qr' | 'password' | string;
   error?: string | null;
   hint?: string | null;
   details?: string[];
+}
+
+/** The panel-wide Steam sign-in (only Steam's login token is kept). */
+export interface SteamSession {
+  account: string;
+  saved_at: string;
+  via: 'qr' | 'password' | string;
+}
+
+/** What a running Steam job waits for from a person. */
+export interface SteamPrompt {
+  kind: 'qr' | 'code' | 'confirm' | 'password' | string;
+  message: string;
+  code_kind?: 'authenticator' | 'email' | string;
+  /** For `qr`: rows of '0'/'1' modules (1 = dark). */
+  qr?: string[];
+}
+
+/** A running (or the last) update or sign-in job, as the browser follows it. */
+export interface LiveJob {
+  kind: 'update' | 'signin' | '';
+  running: boolean;
+  login: string;
+  started_at: string | null;
+  finished_at: string | null;
+  prompt: SteamPrompt | null;
+  lines: string[];
+  ok: boolean | null;
+  outcome: string | null;
+}
+
+export interface UpdateJobStatus {
+  status: string;
+  live: LiveJob;
+  last_update: UpdateReport | null;
+  steam_session: SteamSession | null;
+  steam_login: boolean;
+}
+
+export interface SteamSessionStatus {
+  session: SteamSession | null;
+  live: LiveJob;
+}
+
+/** Which Steam login an update uses. */
+export type UpdateLogin = 'auto' | 'anonymous' | 'account' | 'session' | 'qr' | 'password';
+
+export interface UpdateOptions {
+  login?: UpdateLogin;
+  username?: string;
+  password?: string;
+  /** Keep Steam's login token (never the password) for later updates. */
+  remember?: boolean;
+  guard_code?: string;
 }
 
 /** How the panel keeps the game build current (server settings `updates`). */
@@ -32,6 +88,8 @@ export interface ServerVersion {
   updating: boolean;
   /** A Steam account is configured for updates (otherwise anonymous). */
   steam_login: boolean;
+  /** Who is signed in to Steam on this panel, if anyone. */
+  steam_session: SteamSession | null;
   ue4ss_version: string;
   image: string;
 }

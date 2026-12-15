@@ -18,6 +18,7 @@ mod routes_list;
 mod saves;
 mod settings;
 mod state;
+mod steam;
 mod whitelist;
 mod worldsettings;
 

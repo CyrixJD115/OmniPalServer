@@ -41,4 +41,7 @@ pub use types::{
     ActionState, ConsoleEvent, ErrorStat, GlobalLaunch, LaunchContext, RestartSchedule,
     RestartStatus, ServerPaths, ServerSettings, Snapshot, Status, UpdatePolicy,
 };
-pub use update::login_cache_dir;
+pub use update::{
+    ABORTED, DdLogin, LiveJob, LoginChoice, SessionInfo, SteamSignIn, UpdateRequest,
+    login_cache_dir, session_info, session_store,
+};

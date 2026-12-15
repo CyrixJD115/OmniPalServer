@@ -6,7 +6,7 @@
   import {
     LayoutDashboard, Terminal, FileCode, HardDrive, Package, Globe,
     UserCog, FileText, BarChart3, Settings, ChevronLeft, LogOut,
-    Layers, ChevronsUpDown, X, ShieldCheck, Users, CalendarClock, ClipboardList,
+    Layers, ChevronsUpDown, X, ShieldCheck, Users, CalendarClock, ClipboardList, Download,
   } from '@lucide/svelte';
   import type { LucideIcon } from '$components/ui/types';
   import ThemeMenu from '$components/ui/ThemeMenu.svelte';
@@ -38,6 +38,7 @@
         { href: '/files', icon: FileText, label: 'Files', perm: 'FILES_VIEW' },
         { href: '/backups', icon: HardDrive, label: 'Backups', perm: 'BACKUPS_VIEW' },
         { href: '/restarts', icon: CalendarClock, label: 'Restart Schedule', perm: 'SERVER_VIEW' },
+        { href: '/updates', icon: Download, label: 'Game Updates', perm: 'SERVER_VIEW' },
         { href: '/players', icon: Users, label: 'Players', perm: 'PLAYERS_VIEW' },
         { href: '/saves', icon: Globe, label: 'Saves', perm: '' },
         { href: '/performance', icon: BarChart3, label: 'Performance', perm: '' },

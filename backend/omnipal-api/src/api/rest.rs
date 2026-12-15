@@ -6,7 +6,7 @@ use omnipal_core::error::{ApiError, Result};
 use omnipal_server::{
     instances::Instance,
     palworld::{rest::RestClient, version},
-    server::Status,
+    server::{LoginChoice, Status, UpdateRequest},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -30,7 +30,7 @@ async fn latest_build() -> Value {
 /// `GET /server/version`: installed build (bind-mounted Steam manifest),
 /// latest public build, whether they differ, the running server's own
 /// version string, the update policy, and how the last update went.
-pub(super) async fn version_status(svc: &Arc<Instance>) -> Result<Value> {
+pub(super) async fn version_status(s: &AppState, svc: &Arc<Instance>) -> Result<Value> {
     let installed = version::installed(&svc.paths.game);
     let latest = latest_build().await;
     let stale = version::is_stale(&installed, &latest);
@@ -55,6 +55,7 @@ pub(super) async fn version_status(svc: &Arc<Instance>) -> Result<Value> {
         "last_update": snapshot.update,
         "updating": snapshot.status == Status::Updating,
         "steam_login": record.palworld.steam_username.is_some(),
+        "steam_session": s.steam.session(),
         "ue4ss_version": record.palworld.ue4ss_version,
         "image": record
             .docker
@@ -171,11 +172,7 @@ pub(super) async fn update(
     u: &User,
     b: &Value,
 ) -> Result<Value> {
-    let guard_code = b["guard_code"]
-        .as_str()
-        .map(str::trim)
-        .filter(|c| !c.is_empty())
-        .map(str::to_owned);
+    let request = update_request(b)?;
     svc.server
         .ensure_action_allowed("update")
         .map_err(|e| ApiError::conflict(e.to_string()))?;
@@ -183,7 +180,7 @@ pub(super) async fn update(
     let server = svc.server.clone();
     let receipt = tokio::spawn(async move {
         let _lock = lock;
-        server.update(guard_code).await
+        server.update(Some(request)).await
     })
     .await
     .map_err(anyhow::Error::from)?
@@ -201,4 +198,93 @@ pub(super) async fn update(
         "state": receipt.state,
         "players_online": receipt.players_online,
     }))
+}
+
+/// The login an update request asks for. `login`: `auto` (default) |
+/// `anonymous` | `account` | `session` | `qr` | `password` (with
+/// `username` + `password`). `remember` keeps Steam's login token (never
+/// the password) for later updates; `guard_code` is for the saved account.
+fn update_request(b: &Value) -> Result<UpdateRequest> {
+    let remember = b["remember"].as_bool().unwrap_or(false);
+    let login = match b["login"].as_str().unwrap_or("auto") {
+        "auto" => LoginChoice::Auto,
+        "anonymous" => LoginChoice::Anonymous,
+        "account" => LoginChoice::Account,
+        "session" => LoginChoice::Session,
+        "qr" => LoginChoice::Qr { remember },
+        "password" => {
+            let (username, password) = steam_password_login(b)?;
+            LoginChoice::Password {
+                username,
+                password,
+                remember,
+            }
+        }
+        _ => {
+            return Err(ApiError::bad(
+                "'login' must be auto, anonymous, account, session, qr, or password",
+            ));
+        }
+    };
+    let guard_code = b["guard_code"]
+        .as_str()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned);
+    Ok(UpdateRequest { login, guard_code })
+}
+
+/// `username` + `password` for a one-time or sign-in password login.
+pub(super) fn steam_password_login(b: &Value) -> Result<(String, String)> {
+    let username = b["username"].as_str().map(str::trim).unwrap_or_default();
+    if username.is_empty()
+        || username.len() > 64
+        || !username
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err(ApiError::bad(
+            "'username' must be a Steam account name (letters, digits, _)",
+        ));
+    }
+    let password = b["password"].as_str().unwrap_or_default();
+    if password.is_empty() || password.len() > 256 || password.contains(['\n', '\r', '\0']) {
+        return Err(ApiError::bad(
+            "'password' must be one line of at most 256 characters",
+        ));
+    }
+    Ok((username.to_owned(), password.to_owned()))
+}
+
+/// `GET /server/update`: the running (or last) update job as the browser
+/// follows it — log tail, the QR code or Steam Guard prompt it waits on —
+/// plus what logins are available.
+pub(super) fn update_status(s: &AppState, svc: &Arc<Instance>) -> Value {
+    let snapshot = svc.server.snapshot();
+    json!({
+        "status": snapshot.status.as_str(),
+        "live": svc.server.update_live(),
+        "last_update": snapshot.update,
+        "steam_session": s.steam.session(),
+        "steam_login": svc.record().palworld.steam_username.is_some(),
+    })
+}
+
+/// `POST /server/update/input`: answer the running update's Steam Guard
+/// prompt with `code`.
+pub(super) fn update_input(svc: &Arc<Instance>, b: &Value) -> Result<Value> {
+    let code = b["code"].as_str().unwrap_or_default();
+    svc.server
+        .update_input(code)
+        .map_err(|e| ApiError::conflict(e.to_string()))?;
+    Ok(json!({"success": true, "message": "Code sent to Steam"}))
+}
+
+/// `POST /server/update/abort`: give up on the running update; the
+/// installed build is started.
+pub(super) fn update_abort(svc: &Arc<Instance>) -> Result<Value> {
+    svc.server
+        .abort_update()
+        .map_err(|e| ApiError::conflict(e.to_string()))?;
+    Ok(json!({"success": true, "message": "Update aborted; the installed build is starting"}))
 }
