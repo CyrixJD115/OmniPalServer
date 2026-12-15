@@ -12,6 +12,7 @@ frontend/.svelte-kit
 frontend/build
 frontend/vite.config.ts
 target
+backend/target
 .data
 __pycache__
 .pytest_cache

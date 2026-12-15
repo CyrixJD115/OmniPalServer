@@ -20,6 +20,7 @@ vite.config.ts
 .ruff_cache/
 
 /target/
+/backend/target/
 .data/
 backend/omnipal-api/backend/
 
