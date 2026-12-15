@@ -1,6 +1,10 @@
-<!-- This page is now a tab of another one; the path stays so old links keep working. -->
+<!-- The Users & Roles page hosts both panels now; this route keeps old
+     links, bookmarks, and muscle memory alive. -->
 <script lang="ts">
-  import LegacyRedirect from '$components/layout/LegacyRedirect.svelte';
-</script>
+  import { onMount } from 'svelte';
+  import { goto } from '$app/navigation';
 
-<LegacyRedirect to="/panel?tab=roles" />
+  onMount(() => {
+    void goto('/users?tab=roles', { replaceState: true });
+  });
+</script>

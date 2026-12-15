@@ -1,7 +1,6 @@
 <script lang="ts">
-  /** "Back up now", behind a button on the Backups tab: REST save, then
-   *  archive the live save tree, with live progress from the backup event
-   *  stream. */
+  /** "Back up now": REST save, then archive the live save tree, with live
+   *  progress from the backup event stream. */
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { backupRunning, latestBackupEvent } from '$stores/backup';
@@ -51,7 +50,7 @@
 
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
   <div class="card lg:col-span-2 space-y-3">
-    <h2 class="card-header">What to include</h2>
+    <h2 class="card-header">Back up now</h2>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <label class="block text-xs">
         <span class="block text-muted uppercase tracking-wider mb-1">File name prefix</span>

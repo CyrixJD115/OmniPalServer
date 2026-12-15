@@ -192,7 +192,7 @@
     </div>
 
     {#if !info.steam_login && !info.steam_session}
-      <p class="hint">Steam often refuses anonymous sessions a brand-new build for hours after a patch ("Access Denied"). Use <em>Update now</em> with a QR code or a one-time login{#if $userPermissions.includes('SETTINGS_EDIT')}, or <a href="/panel?tab=settings&section=updates" class="text-primary-400 hover:underline">sign the panel in with Steam</a> so automatic updates can log in too (only Steam's token is kept; a free account works){:else}, or ask a panel administrator to sign the panel in with Steam{/if}.</p>
+      <p class="hint">Steam often refuses anonymous sessions a brand-new build for hours after a patch ("Access Denied"). Use <em>Update now</em> with a QR code or a one-time login{#if $userPermissions.includes('SETTINGS_EDIT')}, or <a href="/settings/updates" class="text-primary-400 hover:underline">sign the panel in with Steam</a> so automatic updates can log in too (only Steam's token is kept; a free account works){:else}, or ask a panel administrator to sign the panel in with Steam{/if}.</p>
     {/if}
 
     {#if canEdit}

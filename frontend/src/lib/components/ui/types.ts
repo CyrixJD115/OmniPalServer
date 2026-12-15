@@ -4,13 +4,15 @@
 import type { Component, Snippet } from 'svelte';
 import type { LucideIcon } from '@lucide/svelte';
 
-/** One tab of a `Tabs` row: the active tab is that URL parameter (`param`). */
+/** One tab of a `Tabs` row. With `href` it is that route (sub-routes);
+ *  without, it is `?<param>=<id>` on the current page. */
 export interface TabItem<Id extends string = string> {
   id: Id;
   label: string;
   icon?: LucideIcon;
   /** Shown in brackets after the label; `null` hides it. */
   count?: number | null;
+  href?: string;
 }
 
 /** A block of text with an icon, used by EmptyState and Callout. */

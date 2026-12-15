@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * What is installed, whether the game will load it, how to reach it, and
-   * where each tab of the page lives.
+   * where each area of the section lives.
    */
   import { PD_LOG_DIRS, type PdOverview } from '$lib/paldefender/api';
   import { activePermissions } from '$stores/instances';
@@ -22,17 +22,16 @@
     ['Log folders', [overview.logs.main && 'main', overview.logs.restapi && 'REST API'].filter(Boolean).join(' · ') || 'none yet', overview.logs.main, ''],
   ]);
 
-  // The tabs of this page, each with its own URL.
   const AREAS: { href: string; label: string; text: string; icon: LucideIcon; perm: string }[] = [
-    { href: '/paldefender?tab=players', label: 'Players', text: 'Everyone the mod knows, online or saved, with guild and position', icon: Users, perm: 'PLAYERS_VIEW' },
-    { href: '/paldefender?tab=moderation', label: 'Moderation', text: 'Kick, ban, IP bans and the mod\'s own ban list', icon: Gavel, perm: 'PLAYERS_VIEW' },
-    { href: '/paldefender?tab=messages', label: 'Messages', text: 'Broadcasts, alerts and direct messages', icon: MessageSquare, perm: 'CONSOLE_SEND' },
-    { href: '/paldefender?tab=motd', label: 'MOTD', text: 'The messages a player gets when they join', icon: MessageSquareText, perm: 'MODS_VIEW' },
-    { href: '/paldefender?tab=rest', label: 'REST API', text: 'Switch it on, pick the port, manage tokens, try a route', icon: PlugZap, perm: 'MODS_VIEW' },
-    { href: '/paldefender?tab=commands', label: 'Commands', text: 'Its 78 admin commands over RCON, built field by field', icon: TerminalSquare, perm: 'MODS_VIEW' },
-    { href: '/paldefender?tab=pals', label: 'Pals', text: 'Templates, summons and import rules; give and summon', icon: Puzzle, perm: 'MODS_VIEW' },
-    { href: '/paldefender?tab=settings', label: 'Settings', text: 'Config.json: anti-cheat, logging, webhooks, limits', icon: Settings2, perm: 'MODS_VIEW' },
-    { href: '/paldefender?tab=logs', label: 'Logs', text: 'The main log and the REST API log', icon: ScrollText, perm: 'CONSOLE_VIEW' },
+    { href: '/paldefender/players', label: 'Players', text: 'Everyone the mod knows, online or saved, with guild and position', icon: Users, perm: 'PLAYERS_VIEW' },
+    { href: '/paldefender/moderation', label: 'Moderation', text: 'Kick, ban, IP bans and the mod\'s own ban list', icon: Gavel, perm: 'PLAYERS_VIEW' },
+    { href: '/paldefender/messages', label: 'Messages', text: 'Broadcasts, alerts and direct messages', icon: MessageSquare, perm: 'CONSOLE_SEND' },
+    { href: '/paldefender/motd', label: 'MOTD', text: 'The messages a player gets when they join', icon: MessageSquareText, perm: 'MODS_VIEW' },
+    { href: '/paldefender/rest', label: 'REST API', text: 'Switch it on, pick the port, manage tokens, try a route', icon: PlugZap, perm: 'MODS_VIEW' },
+    { href: '/paldefender/commands', label: 'Commands', text: 'Its 78 admin commands over RCON, built field by field', icon: TerminalSquare, perm: 'MODS_VIEW' },
+    { href: '/paldefender/pals', label: 'Pals', text: 'Templates, summons and import rules; give and summon', icon: Puzzle, perm: 'MODS_VIEW' },
+    { href: '/paldefender/settings', label: 'Settings', text: 'Config.json: anti-cheat, logging, webhooks, limits', icon: Settings2, perm: 'MODS_VIEW' },
+    { href: '/paldefender/logs', label: 'Logs', text: 'The main log and the REST API log', icon: ScrollText, perm: 'CONSOLE_VIEW' },
   ];
   const areas = $derived(AREAS.filter((a) => $activePermissions.includes(a.perm)));
 </script>

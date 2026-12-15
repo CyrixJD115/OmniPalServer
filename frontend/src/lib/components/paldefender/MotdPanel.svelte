@@ -176,7 +176,7 @@
         <ul class="text-surface-200 list-disc space-y-1.5 pl-5">
           <li>Messages are sent when a player joins.</li>
           <li>Saving writes <code>Config.json</code>; the mod reads it at boot. <b>Apply now</b> asks the running mod to re-read it.</li>
-          <li>The game has a message of the day of its own (<a href="/files?tab=settings" class="text-primary-400 hover:underline">World Settings</a>); both are shown when a player joins.</li>
+          <li>The game has a message of the day of its own (<a href="/properties" class="text-primary-400 hover:underline">World Settings</a>); both are shown when a player joins.</li>
         </ul>
       </div>
     </div>

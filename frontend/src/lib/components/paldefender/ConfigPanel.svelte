@@ -151,7 +151,7 @@
 
   <Callout tone="info">
     The message of the day is edited on its own page:
-    <a href="/paldefender?tab=motd" class="font-semibold underline">PalDefender › MOTD</a>.
+    <a href="/paldefender/motd" class="font-semibold underline">PalDefender › MOTD</a>.
   </Callout>
 
   <div class="space-y-3">
