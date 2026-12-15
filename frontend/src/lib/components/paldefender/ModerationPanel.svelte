@@ -72,7 +72,7 @@
 <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
   <div class="card space-y-4">
     <h2 class="card-header flex items-center gap-2"><Gavel size={14} class="text-error-300" /> Punish a player</h2>
-    <p class="hint">Target a player by UserId (<code>steam_…</code>, <code>gdk_…</code>) or PlayerUID — find both on the <a href="/paldefender/players" class="text-primary-400 hover:underline">Players</a> page.</p>
+    <p class="hint">Target a player by UserId (<code>steam_…</code>, <code>gdk_…</code>) or PlayerUID — find both on the <a href="/paldefender?tab=players" class="text-primary-400 hover:underline">Players</a> tab.</p>
     <Field label="Player">
       <input type="text" bind:value={target} placeholder="steam_7656…" class="input font-mono" spellcheck="false" />
     </Field>

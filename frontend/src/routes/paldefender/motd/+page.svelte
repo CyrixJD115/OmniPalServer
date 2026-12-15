@@ -1,5 +1,6 @@
+<!-- This area is now a tab of the PalDefender page; the path stays so old links keep working. -->
 <script lang="ts">
-  import MotdPanel from '$lib/components/paldefender/MotdPanel.svelte';
+  import LegacyRedirect from '$components/layout/LegacyRedirect.svelte';
 </script>
 
-<MotdPanel />
+<LegacyRedirect to="/paldefender?tab=motd" />

@@ -16,7 +16,8 @@
 
   type Tab = 'online' | 'all' | 'whitelist' | 'bans';
   type PlayerAction = 'kick' | 'ban' | 'unban' | 'whitelist_add' | 'whitelist_remove' | 'forget';
-  let tab = $state<Tab>('online');
+  import { page } from '$app/state';
+  import { tabId } from '$lib/urlTabs';
   let onlinePlayers = $state<Player[]>([]);
   let restOk = $state(true);
   let restError = $state('');
@@ -165,6 +166,8 @@
     { id: 'whitelist', label: 'Whitelist', icon: ListChecks, count: whitelistEntries.length },
     { id: 'bans', label: 'Bans', icon: BanIcon, count: bans.length },
   ]);
+  // `/players?tab=bans`
+  const tab = $derived(tabId(page.url, tabs));
 </script>
 
 <div class="page">
@@ -187,7 +190,7 @@
     </Callout>
   {/if}
 
-  <Tabs tabs={tabs} bind:value={tab} label="Player views" />
+  <Tabs {tabs} param="tab" label="Player views" />
 
   {#if tab === 'online' || tab === 'all'}
     <div class="card">

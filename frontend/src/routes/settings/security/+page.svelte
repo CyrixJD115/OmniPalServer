@@ -1,14 +1,6 @@
+<!-- This page is now a tab of another one; the path stays so old links keep working. -->
 <script lang="ts">
-  /** API keys (your own) and, for panel settings holders, the sign-in switch. */
-  import { userPermissions } from '$stores/auth';
-  import AccessCard from '$lib/components/settings/AccessCard.svelte';
-  import ApiKeysCard from '$lib/components/settings/ApiKeysCard.svelte';
-
-  const canSeePanel = $derived($userPermissions.includes('SETTINGS_VIEW'));
-  const canEditSettings = $derived($userPermissions.includes('SETTINGS_EDIT'));
+  import LegacyRedirect from '$components/layout/LegacyRedirect.svelte';
 </script>
 
-<ApiKeysCard />
-{#if canSeePanel}
-  <AccessCard {canEditSettings} />
-{/if}
+<LegacyRedirect to="/panel?tab=settings&section=security" />

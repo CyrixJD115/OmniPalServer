@@ -1,5 +1,6 @@
+<!-- This area is now a tab of the PalDefender page; the path stays so old links keep working. -->
 <script lang="ts">
-  import ModerationPanel from '$lib/components/paldefender/ModerationPanel.svelte';
+  import LegacyRedirect from '$components/layout/LegacyRedirect.svelte';
 </script>
 
-<ModerationPanel />
+<LegacyRedirect to="/paldefender?tab=moderation" />

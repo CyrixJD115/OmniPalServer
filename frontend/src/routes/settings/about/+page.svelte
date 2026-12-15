@@ -1,5 +1,6 @@
+<!-- This page is now a tab of another one; the path stays so old links keep working. -->
 <script lang="ts">
-  import AppInfoCard from '$lib/components/settings/AppInfoCard.svelte';
+  import LegacyRedirect from '$components/layout/LegacyRedirect.svelte';
 </script>
 
-<AppInfoCard />
+<LegacyRedirect to="/panel?tab=settings&section=about" />

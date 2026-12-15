@@ -1,5 +1,6 @@
+<!-- This area is now a tab of the PalDefender page; the path stays so old links keep working. -->
 <script lang="ts">
-  import RestPanel from '$lib/components/paldefender/RestPanel.svelte';
+  import LegacyRedirect from '$components/layout/LegacyRedirect.svelte';
 </script>
 
-<RestPanel />
+<LegacyRedirect to="/paldefender?tab=rest" />

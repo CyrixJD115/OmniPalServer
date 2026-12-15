@@ -20,8 +20,8 @@ daemon.
   is actually up, and every action carries an id and a state to follow (see *Restarts*).
 - **Scheduled restarts**: every N hours from a wall-clock time in a named time zone ("every 6
   hours starting at 2 PM"), with in-game warnings beforehand. A stopped server is left alone.
-  The schedule has its own page next to Backups, with the supervisor's crash recovery under
-  Settings.
+  The schedule lives under *Maintenance*, next to *Backups*, with the supervisor's crash recovery
+  under *Panel › Settings*.
 - **World settings editor**: every `PalWorldSettings.ini` option typed, grouped and validated
   (the game reverts the whole file on one bad value, so every write is checked), plus an
   `Engine.ini` tab for tick rate/netcode tuning and a raw INI editor.
@@ -31,8 +31,8 @@ daemon.
   and kicks anyone not on yours.
 - **Mods**: UE4SS script mods (`mods.txt` toggles), logic mods (`.pak`) and native/proxy DLL mods
   (synced by the game image with `WINEDLLOVERRIDES`); archive uploads are auto-classified.
-- **PalDefender** (anti-cheat mod, optional): when the mod is installed the panel grows a section
-  for it, one page per area — overview, its REST API (enable, port, tokens, a connection test that
+- **PalDefender** (anti-cheat mod, optional): when the mod is installed the panel grows a page
+  for it, one tab per area — overview, its REST API (enable, port, tokens, a connection test that
   names the real problem), every known player with guild and world position, moderation,
   messages and the MOTD, its 78 admin commands over RCON, a typed editor for its `Config.json`,
   Pal templates/summons, and its logs.
@@ -318,14 +318,14 @@ differ between instances — neighbouring ports are free for the next server.
 Everything below exists only when `Pal/Binaries/Win64/PalDefender.dll` is present; otherwise the
 API answers 404 and the page is not offered. The mod loads through a proxy DLL beside it
 (`d3d9.dll` or `version.dll`) — without that file it is installed but will not load, and the
-section's overview says so. Each area is its own page under `/paldefender/` (a tab row links
-them), so a page loads only its own data and can be linked to. Its own routes are `/v1/pdapi/*` (not the game's `/v1/api/*`), Bearer-token
+page's overview says so. Each area is a tab of the `/paldefender` page with its own address
+(`/paldefender?tab=logs`), so it can be linked to. Its own routes are `/v1/pdapi/*` (not the game's `/v1/api/*`), Bearer-token
 authenticated, on port 17993 by default, and not published unless you list the port in
 `docker.extra_ports` (see [Ports](#ports)): the panel itself reaches them from inside the container.
 
 - **Overview**: what is installed, whether the game will load it, a REST connection test, and
-  the way into every other page.
-- **REST API page**: `RESTConfig.json` (`Enabled`, `Port`; every other key the mod wrote is kept),
+  the way into every other tab.
+- **REST API tab**: `RESTConfig.json` (`Enabled`, `Port`; every other key the mod wrote is kept),
   token files (create — the secret is shown once — list, delete), and a connection test that
   tells a disabled API, an unloaded token, a missing permission and a wrong port apart, where the
   mod itself answers 404 for all of them.
@@ -353,6 +353,32 @@ authenticated, on port 17993 by default, and not published unless you list the p
 - **Logs**: its main log and, on builds that write one, the REST API log.
 - **Pals**: templates, summons and import rules, plus "give a template to a player" and
   "summon at coordinates".
+
+## Pages
+
+The sidebar has nine pages in three categories (Server, Content, Management). A category folds
+up under its chevron — open by default, and the one you are in opens by itself. A page with
+several views keeps them as tabs that are part of its address, so any view can be bookmarked,
+reloaded and reached with the back button. The first tab of a page is the bare address.
+
+| Category | Page | Tabs (`?tab=`) |
+|---|---|---|
+| Server | Dashboard `/` | Overview (default) · Performance |
+| | Instances `/instances` | — |
+| | Console `/console` | Console (default) · UE4SS log · Errors |
+| | Players `/players` | Online (default) · All players · Whitelist · Bans |
+| Content | Files `/files` | Files (default) · World Settings (editors: `&editor=` raw INI, Engine.ini) |
+| | Mods `/mods` | UE4SS (default) · Logic (.pak) · Native DLL (`?kind=`) |
+| | PalDefender `/paldefender` | Overview (default) · Players · Moderation · Messages · MOTD · REST API · Commands · Pals · Settings · Logs |
+| Management | Maintenance `/maintenance` | Backups (default) · Saves · Automation · Restart Schedule · Game Updates |
+| | Panel `/panel` | Users (default) · Roles · Audit · Settings (sections: `&section=` appearance, server, game updates, security, about) |
+
+Only tabs the account may see on the active instance are offered. Addresses from before this
+layout (`/backups`, `/saves`, `/performance`, `/properties`, `/files?tab=mods`, `/users`,
+`/settings/*`, `/paldefender/logs`, …) redirect to where the view lives now.
+
+*Game Updates* appears twice on purpose: per instance under *Maintenance*, and for every
+instance at once with the panel's Steam sign-in under *Panel › Settings* (administrators only).
 
 ## API
 

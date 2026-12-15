@@ -19,14 +19,10 @@
   import Callout from '$components/ui/Callout.svelte';
   import type { LogSource, TabItem } from '$components/ui/types';
 
-  type Tab = 'console' | 'ue4ss' | 'errors';
+  import { page } from '$app/state';
+  import { tabId } from '$lib/urlTabs';
 
-  function loadSetting(key: string, def: string): string {
-    if (typeof localStorage === 'undefined') return def;
-    try { return JSON.parse(localStorage.getItem(key) || 'null') ?? def; } catch { return def; }
-  }
-  let tab = $state<Tab>(loadSetting('op_console_tab', 'console') as Tab);
-  $effect(() => { if (typeof localStorage !== 'undefined') localStorage.setItem('op_console_tab', JSON.stringify(tab)); });
+  type Tab = 'console' | 'ue4ss' | 'errors';
 
   async function send(cmd: string) {
     // Palworld's console takes no stdin; the only "command" is an in-game
@@ -71,9 +67,8 @@
     ...(ue4ssEnabled ? [{ id: 'ue4ss' as const, label: 'UE4SS log', icon: ScrollText }] : []),
     { id: 'errors', label: 'Errors', icon: TriangleAlert, count: errorCount },
   ]);
-  $effect(() => {
-    if (!tabs.some((t) => t.id === tab)) tab = 'console';
-  });
+  // `/console?tab=ue4ss`; a tab the instance does not have (UE4SS off) is the console.
+  const tab = $derived(tabId(page.url, tabs));
 
   const LOG_SOURCES: LogSource[] = [
     {
@@ -115,7 +110,7 @@
     <Callout tone="danger">{action.message}</Callout>
   {/if}
 
-  <Tabs tabs={tabs} bind:value={tab} label="Console views" />
+  <Tabs {tabs} param="tab" label="Console views" />
 
   {#if tab === 'console'}
     <Terminal

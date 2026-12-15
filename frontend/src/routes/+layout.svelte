@@ -94,10 +94,10 @@
   const NAV_SHORTCUTS = [
     { key: '1', path: '/', label: 'Dashboard' },
     { key: '2', path: '/console', label: 'Console' },
-    { key: '3', path: '/properties', label: 'World Settings' },
-    { key: '4', path: '/backups', label: 'Backups' },
+    { key: '3', path: '/files?tab=settings', label: 'World Settings' },
+    { key: '4', path: '/maintenance', label: 'Backups' },
     { key: '5', path: '/players', label: 'Players' },
-    { key: '6', path: '/performance', label: 'Performance' },
+    { key: '6', path: '/?tab=performance', label: 'Performance' },
   ];
 
   onMount(async () => {

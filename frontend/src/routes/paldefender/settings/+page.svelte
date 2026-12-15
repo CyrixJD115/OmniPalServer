@@ -1,5 +1,6 @@
+<!-- This area is now a tab of the PalDefender page; the path stays so old links keep working. -->
 <script lang="ts">
-  import ConfigPanel from '$lib/components/paldefender/ConfigPanel.svelte';
+  import LegacyRedirect from '$components/layout/LegacyRedirect.svelte';
 </script>
 
-<ConfigPanel />
+<LegacyRedirect to="/paldefender?tab=settings" />

@@ -1,6 +1,7 @@
 <script lang="ts">
   /**
-   * Panel administrators (global SETTINGS_EDIT): the panel-wide Steam
+   * Panel administrators (global SETTINGS_EDIT), a section of Panel ›
+   * Settings (`/panel?tab=settings&section=updates`): the panel-wide Steam
    * sign-in, and every instance's build with an Update button for those this
    * account may manage. The server enforces the same: the overview and the
    * sign-in need SETTINGS_EDIT, each update needs SERVER_MANAGE on that
@@ -56,7 +57,7 @@
 
 {#if !isAdmin}
   <EmptyState icon={ShieldAlert} title="Panel administrators only">
-    <p>Every instance's updates and the panel's Steam sign-in need the global <code>SETTINGS_EDIT</code> permission. Your instance's updates are on the <a href="/updates" class="text-primary-400 hover:underline">Game Updates</a> page.</p>
+    <p>Every instance's updates and the panel's Steam sign-in need the global <code>SETTINGS_EDIT</code> permission. Your instance's updates are on the <a href="/maintenance?tab=updates" class="text-primary-400 hover:underline">Maintenance › Game Updates</a> tab.</p>
   </EmptyState>
 {:else}
   <SteamSignInCard canEdit={true} />

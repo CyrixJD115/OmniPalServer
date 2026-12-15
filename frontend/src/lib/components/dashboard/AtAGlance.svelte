@@ -117,7 +117,7 @@
   {/if}
 
   {#if can('BACKUPS_VIEW')}
-    <StatTile label="Backups" icon={HardDrive} href="/backups">
+    <StatTile label="Backups" icon={HardDrive} href="/maintenance">
       {#if backup?.at}
         <p class="text-surface-50 text-lg font-bold">{ago(backup.at)}</p>
         <p class="text-muted flex items-center gap-1.5 text-xs">
@@ -138,7 +138,7 @@
   {/if}
 
   {#if can('SERVER_VIEW')}
-    <StatTile label="Next restart" icon={CalendarClock} href="/restarts" tone={restart?.next_run ? 'text-primary-400' : 'text-muted'}>
+    <StatTile label="Next restart" icon={CalendarClock} href="/maintenance?tab=restarts" tone={restart?.next_run ? 'text-primary-400' : 'text-muted'}>
       <p class="text-surface-50 text-lg font-bold">{restart?.next_run ? until(restart.next_run) : 'Not scheduled'}</p>
       <p class="text-muted truncate text-xs">
         {#if restart?.next_run}
@@ -149,7 +149,7 @@
       </p>
     </StatTile>
 
-    <StatTile label="Server build" icon={HardDrive} href="/updates" tone={version?.update_available || version?.failed ? 'text-warning-300' : 'text-success-400'}>
+    <StatTile label="Server build" icon={HardDrive} href="/maintenance?tab=updates" tone={version?.update_available || version?.failed ? 'text-warning-300' : 'text-success-400'}>
       <p class="text-surface-50 truncate font-mono text-lg font-bold">{version?.installed ?? 'not installed'}</p>
       <p class="text-muted flex items-center gap-1 text-xs">
         {#if $serverStatus.status === 'updating'}
