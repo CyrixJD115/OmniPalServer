@@ -59,8 +59,16 @@ APP=__APP__
 STEAMCMD=/home/steam/steamcmd/steamcmd.sh
 CACHE=/home/steam/omnipal-login
 ACF="/palworld/steamapps/appmanifest_${APP}.acf"
-LOG=/home/steam/steamcmd/logs/content_log.txt
 say() { echo "[omnipal-update] $*"; }
+# Where SteamCMD logs depends on the image: in psp's it is ~/.steam/steam/logs
+# ("Logging directory: ..." in its banner), elsewhere next to steamcmd.sh.
+content_log() {
+  for f in /home/steam/.steam/steam/logs/content_log.txt /home/steam/Steam/logs/content_log.txt \
+    /home/steam/steamcmd/logs/content_log.txt; do
+    if [ -f "$f" ]; then echo "$f"; return; fi
+  done
+  echo /home/steam/.steam/steam/logs/content_log.txt
+}
 cd /home/steam || exit 1
 if [ -n "${STEAM_USERNAME:-}" ]; then
   who="Steam account login"
@@ -87,6 +95,7 @@ max="${OMNIPAL_ATTEMPTS:-3}"
 attempt=1
 while :; do
   say "Attempt ${attempt} of ${max}: app_update ${APP} validate (${who})"
+  LOG=$(content_log)
   mark=0
   if [ -f "$LOG" ]; then mark=$(wc -l < "$LOG"); fi
   out=$(mktemp)
@@ -100,6 +109,7 @@ while :; do
   fi
   if [ "$rc" -eq 124 ]; then say "SteamCMD timed out after ${OMNIPAL_ATTEMPT_TIMEOUT:-2400}s"; fi
   say "SteamCMD exit code ${rc}"
+  LOG=$(content_log)
   if [ -f "$LOG" ]; then
     tail -n +"$((mark + 1))" "$LOG" | grep -iE "denied|fail|error|invalid|cancel" | tail -n 8 |
       sed 's/^/[omnipal-update] content_log: /'
@@ -204,6 +214,29 @@ pub fn process_env(login: Option<&SteamLogin>, guard_code: Option<&str>) -> Vec<
     env
 }
 
+/// SteamCMD colours its output (`ESC[0m` and friends); strip the escape
+/// sequences so console lines and report errors are plain text.
+pub fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                // CSI: parameters and intermediates up to a final byte @..~
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The SteamCMD progress lines that arrive about once a second; the runner
 /// relays them sparsely.
 pub fn is_progress_line(line: &str) -> bool {
@@ -259,7 +292,10 @@ impl UpdateReport {
         } else {
             format!(
                 "Game update failed: {}",
-                self.error.as_deref().unwrap_or("unknown error")
+                self.error
+                    .as_deref()
+                    .unwrap_or("unknown error")
+                    .trim_end_matches('.')
             )
         }
     }
@@ -472,6 +508,22 @@ mod tests {
     }
 
     #[test]
+    fn ansi_colour_codes_are_stripped() {
+        assert_eq!(
+            strip_ansi("\u{1b}[0mError! App '2394010' state is 0x6 after update job."),
+            "Error! App '2394010' state is 0x6 after update job."
+        );
+        assert_eq!(strip_ansi("\u{1b}[1;36m**x**\u{1b}[0m"), "**x**");
+        assert_eq!(strip_ansi("plain"), "plain");
+    }
+
+    #[test]
+    fn script_finds_the_content_log_where_psp_steamcmd_writes_it() {
+        // Seen live: "Logging directory: '/home/steam/.steam/steam/logs'".
+        assert!(steamcmd_script().contains("/home/steam/.steam/steam/logs/content_log.txt"));
+    }
+
+    #[test]
     fn guard_codes_and_progress_lines() {
         assert!(valid_guard_code("F4K3Q"));
         assert!(!valid_guard_code("1234"));
@@ -496,5 +548,11 @@ mod tests {
         r.ok = false;
         r.error = Some("boom".into());
         assert_eq!(r.summary(), "Game update failed: boom");
+        // No doubled period when the caller appends a sentence.
+        r.error = Some("state is 0x6 after update job.".into());
+        assert_eq!(
+            r.summary(),
+            "Game update failed: state is 0x6 after update job"
+        );
     }
 }

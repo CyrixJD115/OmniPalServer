@@ -313,7 +313,9 @@ async fn run_job(
             _ = cancel.cancelled() => { cancelled = true; break }
             _ = &mut deadline => { timed_out = true; break }
         };
-        let line = line.trim_end_matches('\r').trim_end().to_owned();
+        let line = steam_update::strip_ansi(line.trim_end_matches('\r'))
+            .trim()
+            .to_owned();
         if line.is_empty() {
             continue;
         }
