@@ -21,6 +21,8 @@ pub(super) fn skip_generic_audit(p: &[&str]) -> bool {
             | ["whitelist", ..]
             | ["roles", ..]
             | ["settings", "panel"]
+            // Audited by the handler, with the login choice.
+            | ["server", "update"]
             // A read-only probe of the mod's REST API; its handlers name the
             // settings they change.
             | ["paldefender", "rest", "test"]
@@ -45,7 +47,22 @@ pub(super) fn audit_action(
             optional_string(b, "message", "").into(),
             "server",
         ),
-        ["server", "update"] => ("server.update".into(), detail, "server"),
+        ["server", "update", "input"] => ("server.update_code".into(), String::new(), "server"),
+        ["server", "update", "abort"] => ("server.update_abort".into(), detail, "server"),
+        // Never the password or the Steam Guard code: the method only.
+        ["steam", "session"] if *method == Method::DELETE => {
+            ("steam.signout".into(), String::new(), "settings")
+        }
+        ["steam", "session"] => (
+            "steam.signin".into(),
+            match b["method"].as_str() {
+                Some("password") => format!("password for {}", optional_string(b, "username", "?")),
+                _ => "qr".into(),
+            },
+            "settings",
+        ),
+        ["steam", "session", "input"] => ("steam.signin_code".into(), String::new(), "settings"),
+        ["steam", "session", "cancel"] => ("steam.signin_cancel".into(), String::new(), "settings"),
         ["server", "version"] => ("server.version".into(), detail, "server"),
         ["console", "announce"] => (
             "console.announce".into(),
@@ -215,5 +232,31 @@ mod action_tests {
         );
         assert_eq!(action, "backup.restore");
         assert_eq!(detail, "backups/manual_backup_x.tar.gz/restore");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn steam_logins_are_audited_without_passwords_or_codes() {
+        let body = json!({"method": "password", "username": "palfan", "password": "hunter2"});
+        let (action, detail, _) = audit_action(&["steam", "session"], &Method::POST, &body);
+        assert_eq!(action, "steam.signin");
+        assert_eq!(detail, "password for palfan");
+        let code = json!({"code": "ABCDE"});
+        for p in [
+            &["steam", "session", "input"][..],
+            &["server", "update", "input"][..],
+        ] {
+            let (_, detail, _) = audit_action(p, &Method::POST, &code);
+            assert!(!detail.contains("ABCDE"));
+        }
+        let (action, _, _) = audit_action(&["steam", "session"], &Method::DELETE, &json!({}));
+        assert_eq!(action, "steam.signout");
+        // The update handler audits itself (with the login choice only).
+        assert!(skip_generic_audit(&["server", "update"]));
     }
 }

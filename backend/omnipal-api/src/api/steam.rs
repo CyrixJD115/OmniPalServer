@@ -1,8 +1,9 @@
 //! The panel-wide "Sign in with Steam" for game updates: start a QR or
 //! password sign-in, answer its Steam Guard prompt, cancel it, see who is
 //! signed in, sign out. Only Steam's login token is kept, never a password.
-//! Every route needs the global `SETTINGS_EDIT` grant: the sign-in serves
-//! every instance's updates.
+//! Every route, reading included (the status carries the live QR code),
+//! needs the global `SETTINGS_EDIT` grant: the sign-in serves every
+//! instance's updates.
 
 use omnipal_core::error::{ApiError, Result};
 use omnipal_server::palworld::steam_update::SteamLogin;

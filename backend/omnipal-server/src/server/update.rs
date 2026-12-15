@@ -141,6 +141,19 @@ enum Resolved {
 }
 
 impl Resolved {
+    /// Reads or writes the panel-wide sign-in store (the remembered Steam
+    /// token). Only such jobs get it mounted, and they always run the
+    /// panel's own image, never an instance's custom one.
+    fn uses_session_store(&self) -> bool {
+        matches!(
+            self,
+            Resolved::Dd {
+                login: DdLogin::Session(_),
+                ..
+            } | Resolved::Dd { remember: true, .. }
+        )
+    }
+
     /// The report's `login` value.
     fn label(&self) -> &'static str {
         match self {
@@ -183,7 +196,7 @@ fn resolve_login(
         LoginChoice::Session => Resolved::Dd {
             login: DdLogin::Session(
                 session
-                    .ok_or("nobody is signed in to Steam on this panel (Game Updates page)")?
+                    .ok_or("nobody is signed in to Steam on this panel (Settings › Game Updates)")?
                     .account,
             ),
             remember: true,
@@ -664,16 +677,25 @@ async fn run_update_job(
     resolved: &Resolved,
     guard_code: Option<String>,
 ) -> anyhow::Result<JobOutput> {
-    let image = ctx
-        .docker
-        .image
-        .clone()
-        .unwrap_or_else(|| config.docker_image.clone());
+    let with_session = resolved.uses_session_store();
+    let image = if with_session {
+        config.docker_image.clone()
+    } else {
+        ctx.docker
+            .image
+            .clone()
+            .unwrap_or_else(|| config.docker_image.clone())
+    };
     docker::ensure_image(config, &image, console).await?;
     let cache = login_cache_dir(&ctx.paths);
     private_dir(&cache).await?;
     let store = session_store(config);
-    private_dir(&store).await?;
+    let session_host = if with_session {
+        private_dir(&store).await?;
+        Some(docker::host_side_path(&store).display().to_string())
+    } else {
+        None
+    };
     tokio::fs::create_dir_all(&ctx.paths.game).await?;
     let (puid, pgid) = super::docker::panel_uid_gid();
     let container = format!("{}-steamcmd", container_name(&ctx.instance_id));
@@ -742,7 +764,7 @@ async fn run_update_job(
                 .to_string(),
         ),
         login_cache_host: docker::host_side_path(&cache).display().to_string(),
-        session_host: docker::host_side_path(&store).display().to_string(),
+        session_host,
         puid,
         pgid,
         attempts: ATTEMPTS,
@@ -853,7 +875,7 @@ impl OutputState<'_> {
                 self.prompt_since.get_or_insert_with(Instant::now);
                 if !self.qr_announced {
                     self.qr_announced = true;
-                    self.publish("[LOCAL] Waiting for the Steam QR code to be scanned (shown on the Game Updates page).").await;
+                    self.publish("[LOCAL] Waiting for the Steam QR code to be scanned (shown in the update dialog).").await;
                 }
                 if !self.attended {
                     self.stop = Some(
@@ -1110,7 +1132,7 @@ impl SteamSignIn {
             image,
             game_host: None,
             login_cache_host: docker::host_side_path(&cache).display().to_string(),
-            session_host: docker::host_side_path(&store).display().to_string(),
+            session_host: Some(docker::host_side_path(&store).display().to_string()),
             puid,
             pgid,
             attempts: 1,
@@ -1237,6 +1259,20 @@ mod tests {
             resolve_login(&LoginChoice::Auto, None, None).unwrap(),
             Resolved::SteamCmd(None)
         );
+    }
+
+    #[test]
+    fn only_sign_in_jobs_touch_the_session_store() {
+        let anon = resolve_login(&LoginChoice::Anonymous, None, session()).unwrap();
+        let saved_acc = resolve_login(&LoginChoice::Account, saved(), session()).unwrap();
+        let throwaway = resolve_login(&LoginChoice::Qr { remember: false }, None, None).unwrap();
+        let kept = resolve_login(&LoginChoice::Qr { remember: true }, None, None).unwrap();
+        let signin = resolve_login(&LoginChoice::Session, None, session()).unwrap();
+        assert!(!anon.uses_session_store());
+        assert!(!saved_acc.uses_session_store());
+        assert!(!throwaway.uses_session_store());
+        assert!(kept.uses_session_store());
+        assert!(signin.uses_session_store());
     }
 
     #[test]

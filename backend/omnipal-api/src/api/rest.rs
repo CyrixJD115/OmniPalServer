@@ -30,7 +30,7 @@ async fn latest_build() -> Value {
 /// `GET /server/version`: installed build (bind-mounted Steam manifest),
 /// latest public build, whether they differ, the running server's own
 /// version string, the update policy, and how the last update went.
-pub(super) async fn version_status(s: &AppState, svc: &Arc<Instance>) -> Result<Value> {
+pub(super) async fn version_status(s: &AppState, svc: &Arc<Instance>, u: &User) -> Result<Value> {
     let installed = version::installed(&svc.paths.game);
     let latest = latest_build().await;
     let stale = version::is_stale(&installed, &latest);
@@ -55,7 +55,7 @@ pub(super) async fn version_status(s: &AppState, svc: &Arc<Instance>) -> Result<
         "last_update": snapshot.update,
         "updating": snapshot.status == Status::Updating,
         "steam_login": record.palworld.steam_username.is_some(),
-        "steam_session": s.steam.session(),
+        "steam_session": steam_session_view(s, u).await,
         "ue4ss_version": record.palworld.ue4ss_version,
         "image": record
             .docker
@@ -173,6 +173,20 @@ pub(super) async fn update(
     b: &Value,
 ) -> Result<Value> {
     let request = update_request(b)?;
+    // Remembering a login replaces the panel-wide Steam sign-in that every
+    // instance's updates use: a panel setting, not this instance's.
+    if matches!(
+        request.login,
+        LoginChoice::Qr { remember: true } | LoginChoice::Password { remember: true, .. }
+    ) {
+        s.auth.require(u, "SETTINGS_EDIT").await.map_err(|_| {
+            ApiError::forbidden(
+                "Staying signed in replaces the panel's Steam sign-in and needs the global \
+                 SETTINGS_EDIT permission; untick it for a one-time login",
+            )
+        })?;
+    }
+    let login_label = login_label(&request.login);
     svc.server
         .ensure_action_allowed("update")
         .map_err(|e| ApiError::conflict(e.to_string()))?;
@@ -185,13 +199,18 @@ pub(super) async fn update(
     .await
     .map_err(anyhow::Error::from)?
     .map_err(|e| ApiError::conflict(e.to_string()))?;
-    s.audit(u, "server.update", &receipt.message, "server")
-        .await
-        .ok();
+    s.audit(
+        u,
+        "server.update",
+        &format!("{} (login: {login_label})", receipt.message),
+        "server",
+    )
+    .await
+    .ok();
     Ok(json!({
         "success": receipt.state != "failed",
         "message": format!(
-            "{} — the server stops while SteamCMD downloads the latest build, then starts again; watch the console.",
+            "{} — the server stops while the latest build downloads, then starts again.",
             receipt.message
         ),
         "action_id": receipt.id,
@@ -259,14 +278,86 @@ pub(super) fn steam_password_login(b: &Value) -> Result<(String, String)> {
 /// `GET /server/update`: the running (or last) update job as the browser
 /// follows it — log tail, the QR code or Steam Guard prompt it waits on —
 /// plus what logins are available.
-pub(super) fn update_status(s: &AppState, svc: &Arc<Instance>) -> Value {
+pub(super) async fn update_status(s: &AppState, svc: &Arc<Instance>, u: &User) -> Value {
     let snapshot = svc.server.snapshot();
     json!({
         "status": snapshot.status.as_str(),
         "live": svc.server.update_live(),
         "last_update": snapshot.update,
-        "steam_session": s.steam.session(),
+        "steam_session": steam_session_view(s, u).await,
         "steam_login": svc.record().palworld.steam_username.is_some(),
+        // Whether "stay signed in" is offered (it replaces the panel's sign-in).
+        "can_remember": s.auth.require(u, "SETTINGS_EDIT").await.is_ok(),
+    })
+}
+
+/// The panel's Steam sign-in as an instance page may show it: whether one
+/// exists for everyone, the account name only to panel administrators
+/// (global `SETTINGS_EDIT`).
+async fn steam_session_view(s: &AppState, u: &User) -> Value {
+    let Some(info) = s.steam.session() else {
+        return Value::Null;
+    };
+    let mut v = json!(info);
+    if s.auth.require(u, "SETTINGS_EDIT").await.is_err() {
+        v["account"] = Value::Null;
+    }
+    v
+}
+
+/// The audit trail's name for a login choice (never a credential).
+fn login_label(login: &LoginChoice) -> String {
+    match login {
+        LoginChoice::Auto => "auto".into(),
+        LoginChoice::Anonymous => "anonymous".into(),
+        LoginChoice::Account => "saved account".into(),
+        LoginChoice::Session => "steam sign-in".into(),
+        LoginChoice::Qr { remember } => {
+            format!("qr{}", if *remember { ", remembered" } else { "" })
+        }
+        LoginChoice::Password {
+            username, remember, ..
+        } => format!(
+            "password for {username}{}",
+            if *remember { ", remembered" } else { "" }
+        ),
+    }
+}
+
+/// `GET /updates/overview` (panel administrators): every instance this
+/// account can see, with its build, status, last update, and whether this
+/// account may update it.
+pub(super) async fn updates_overview(s: &AppState, u: &User) -> Value {
+    let latest = latest_build().await;
+    let mut list = Vec::new();
+    for instance in s.instances.list().await {
+        let record = instance.record();
+        if !s.auth.can_access_instance(u, &record).await {
+            continue;
+        }
+        let perms = s.auth.instance_permissions(u, &record).await;
+        if !perms.iter().any(|p| p == "SERVER_VIEW") {
+            continue;
+        }
+        let installed = version::installed(&instance.paths.game);
+        let snapshot = instance.server.snapshot();
+        list.push(json!({
+            "id": record.id,
+            "name": record.name,
+            "status": snapshot.status.as_str(),
+            "installed": installed,
+            "update_available": version::is_stale(&installed, &latest) == Some(true),
+            "updating": snapshot.status == Status::Updating,
+            "last_update": snapshot.update,
+            "policy": instance.server.settings.borrow().updates.clone(),
+            "steam_login": record.palworld.steam_username.is_some(),
+            "can_update": perms.iter().any(|p| p == "SERVER_MANAGE"),
+        }));
+    }
+    json!({
+        "latest": latest,
+        "instances": list,
+        "steam_session": s.steam.session(),
     })
 }
 

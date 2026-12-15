@@ -26,6 +26,8 @@
     icon: LucideIcon;
     label: string;
     perm: string;
+    /** Only a global (role) grant counts, never an instance access entry. */
+    global?: boolean;
   }
   const navGroups: { label: string; items: NavItem[] }[] = [
     {
@@ -57,6 +59,8 @@
       items: [
         { href: '/users', icon: UserCog, label: 'Users & Roles', perm: 'USERS_VIEW' },
         { href: '/audit', icon: ClipboardList, label: 'Audit', perm: 'AUDIT_VIEW' },
+        // Every instance's updates and the Steam sign-in: a global grant only.
+        { href: '/settings/updates', icon: Download, label: 'All Game Updates', perm: 'SETTINGS_EDIT', global: true },
         // No gate: appearance and API keys are everyone's own, and what the
         // other sections show is decided per section.
         { href: '/settings', icon: Settings, label: 'Settings', perm: '' },
@@ -78,8 +82,9 @@
   /** A page is offered when the account may use it somewhere: through its
    *  global role, or on any instance it owns or is shared on. Which
    *  instance's data it then shows is decided per page. */
-  function canAccess(perm: string): boolean {
+  function canAccess(perm: string, global = false): boolean {
     if (!perm) return true;
+    if (global) return $userPermissions.includes(perm);
     return $userPermissions.includes(perm) || $instances.some((i) => i.permissions?.includes(perm));
   }
 
@@ -89,13 +94,16 @@
   }
 
   /** A section stays highlighted on all of its sub-pages. */
+  const matches = (href: string) => currentPath === href || (href !== '/' && currentPath.startsWith(`${href}/`));
+  /** The most specific matching item wins (/settings/updates over /settings). */
   function isActive(href: string): boolean {
-    return currentPath === href || (href !== '/' && currentPath.startsWith(`${href}/`));
+    if (!matches(href)) return false;
+    return !navGroups.some((g) => g.items.some((i) => i.href.length > href.length && i.href.startsWith(href) && matches(i.href)));
   }
 
   const groups = $derived(
     navGroups
-      .map((group) => ({ ...group, items: group.items.filter((item) => canAccess(item.perm) && (item.href !== '/paldefender' || paldefenderInstalled())) }))
+      .map((group) => ({ ...group, items: group.items.filter((item) => canAccess(item.perm, item.global) && (item.href !== '/paldefender' || paldefenderInstalled())) }))
       .filter((group) => group.items.length > 0),
   );
 

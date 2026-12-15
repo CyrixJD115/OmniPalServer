@@ -161,15 +161,17 @@ pub(super) async fn dispatch_authenticated(
         }
         ["server", "version"] if read => {
             s.require_for(u, "SERVER_VIEW", svc).await?;
-            super::rest::version_status(s, svc).await?
+            super::rest::version_status(s, svc, u).await?
         }
         ["server", "update"] if create => {
             s.require_for(u, "SERVER_MANAGE", svc).await?;
             super::rest::update(s, svc, u, b).await?
         }
+        // The live job carries Steam's QR code and the download log: only
+        // for those who may run updates.
         ["server", "update"] if read => {
-            s.require_for(u, "SERVER_VIEW", svc).await?;
-            super::rest::update_status(s, svc)
+            s.require_for(u, "SERVER_MANAGE", svc).await?;
+            super::rest::update_status(s, svc, u).await
         }
         ["server", "update", "input"] if create => {
             s.require_for(u, "SERVER_MANAGE", svc).await?;
@@ -419,10 +421,16 @@ pub(super) async fn dispatch_authenticated(
                 .map_err(|e| ApiError::bad(e.to_string()))?;
             success(svc.server.configure(options).await?)
         }
-        // The panel-wide Steam sign-in used by every instance's updates.
+        // The panel-wide Steam sign-in used by every instance's updates, and
+        // the all-instances update overview: panel administrators only
+        // (global SETTINGS_EDIT; the sign-in's QR code is in the status).
         ["steam", "session"] if read => {
-            s.auth.require(u, "SETTINGS_VIEW").await?;
+            s.auth.require(u, "SETTINGS_EDIT").await?;
             super::steam::status(s)
+        }
+        ["updates", "overview"] if read => {
+            s.auth.require(u, "SETTINGS_EDIT").await?;
+            super::rest::updates_overview(s, u).await
         }
         ["steam", "session"] if create => {
             s.auth.require(u, "SETTINGS_EDIT").await?;

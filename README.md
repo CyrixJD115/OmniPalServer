@@ -216,7 +216,7 @@ own whitelist, which you can install as a native mod and configure through Files
 
 **Restart never updates the game.** It reuses the installed files. To get a new Palworld build:
 
-- **Update** (the **Game Updates** page, which lists every instance; the Update button on each
+- **Update** (the **Game Updates** page for the selected instance; the Update button on each
   instance card; the Dashboard/Console controls; `POST /api/v1/server/update`; or `opctl update`)
   saves and stops the server, downloads the build in a one-off container of the game image with the
   instance's `game/` mounted, then starts the server again. The update dialog shows Steam's QR code
@@ -237,9 +237,9 @@ can log in in several ways:
 
 | Login | Tool | What is stored |
 |---|---|---|
-| **Steam sign-in** (Game Updates page: QR code or password + Steam Guard) | DepotDownloader | only Steam's sign-in token, in the panel-private `steam-session/` |
-| **QR code, this update** (scan with the Steam app) | DepotDownloader | nothing, or the token if *Stay signed in* is ticked |
-| **Account and password, this update** | DepotDownloader | nothing, or the token if *Stay signed in* is ticked |
+| **Steam sign-in** (*Settings › Game Updates*: QR code or password + Steam Guard) | DepotDownloader | only Steam's sign-in token, in the panel-private `steam-session/` |
+| **QR code, this update** (scan with the Steam app) | DepotDownloader | nothing (administrators may make it the panel's sign-in) |
+| **Account and password, this update** | DepotDownloader | nothing (administrators may make it the panel's sign-in) |
 | **Saved account** (*Instances › Edit › Steam login*) | SteamCMD | the password in `instances.yaml`; SteamCMD's cache in `instances/<id>/steamcmd-login/` |
 | **Anonymous** | SteamCMD | nothing |
 
@@ -247,8 +247,17 @@ can log in in several ways:
 anonymous. SteamCMD has no QR login, so the QR code and the remembered sign-in use the
 DepotDownloader shipped in the game image. An unattended update that hits a Steam prompt stops
 instead of waiting, and the installed build starts. Signing in runs while the servers keep running
-and checks that the account can fetch the current build. Sign out on the Game Updates page
-(`DELETE /api/v1/steam/session`). Passwords and codes reach the job containers only through the
+and checks that the account can fetch the current build. Sign out under *Settings › Game Updates*
+(`DELETE /api/v1/steam/session`).
+
+**Who can do what.** The Game Updates page shows only the selected instance. Updating it, and
+following a running update (its log and QR code), needs `SERVER_MANAGE` on that instance; viewers
+with `SERVER_VIEW` see the builds and the last result. *Settings › Game Updates* (every instance at
+once) and the panel's Steam sign-in need the global `SETTINGS_EDIT` grant, and so does making a
+one-time login the panel's sign-in; an instance access entry never grants it. Others see only that
+a sign-in exists, not its account. The sign-in token is mounted only into jobs that use it, and
+those always run the panel's own image, never an instance's custom one. The audit trail records
+the login method, never a password or Steam Guard code. Passwords and codes reach the job containers only through the
 environment or stdin, never their command line.
 
 psp's own `UPDATE_ON_BOOT` and `AUTO_UPDATE_*` stay off. Its boot-time update deletes the installed

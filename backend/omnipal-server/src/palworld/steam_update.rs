@@ -159,8 +159,9 @@ pub struct UpdateJob {
     pub game_host: Option<String>,
     /// Host-side path of the instance's panel-private SteamCMD login cache.
     pub login_cache_host: String,
-    /// Host-side path of the panel-wide Steam sign-in store.
-    pub session_host: String,
+    /// Host-side path of the panel-wide Steam sign-in store, mounted only
+    /// into jobs that use or create the remembered sign-in.
+    pub session_host: Option<String>,
     pub puid: u32,
     pub pgid: u32,
     pub attempts: u32,
@@ -191,8 +192,10 @@ pub fn docker_args(job: &UpdateJob) -> Vec<OsString> {
     }
     args.push("-v".into());
     args.push(format!("{}:{LOGIN_CACHE_MOUNT}", job.login_cache_host).into());
-    args.push("-v".into());
-    args.push(format!("{}:{SESSION_MOUNT}", job.session_host).into());
+    if let Some(session) = &job.session_host {
+        args.push("-v".into());
+        args.push(format!("{session}:{SESSION_MOUNT}").into());
+    }
     let mut env = vec![
         ("PUID".to_owned(), job.puid.to_string()),
         ("PGID".to_owned(), job.pgid.to_string()),
@@ -374,8 +377,9 @@ pub fn diagnose(
              download app 2394010 (Palworld Dedicated Server, free), then try again."
         } else {
             "Anonymous sessions are often refused a brand-new build for hours after a patch. \
-             Sign in with Steam on the Game Updates page (QR code or password; only Steam's \
-             login token is kept) and update again, or retry later."
+             Update with a QR code or a one-time login, or have an administrator sign the \
+             panel in with Steam under Settings › Game Updates (only Steam's \
+             login token is kept), or retry later."
         };
         return (
             "Steam denied the depot manifest (Access Denied)".into(),
@@ -386,7 +390,7 @@ pub fn diagnose(
     if has(&["account password"]).is_some() {
         return (
             "the remembered Steam sign-in was rejected or has expired".into(),
-            Some("Sign in with Steam again on the Game Updates page.".into()),
+            Some("Sign the panel in with Steam again under Settings › Game Updates.".into()),
             details,
         );
     }
@@ -486,13 +490,28 @@ mod tests {
             image: "omnipal-palworld:test".into(),
             game_host: Some("/data/instances/x/game".into()),
             login_cache_host: "/data/instances/x/steamcmd-login".into(),
-            session_host: "/data/steam-session".into(),
+            session_host: Some("/data/steam-session".into()),
             puid: 1000,
             pgid: 1000,
             attempts: 3,
             interactive: false,
             settings: vec![("OMNIPAL_DD_LOGIN".into(), "qr".into())],
         }
+    }
+
+    #[test]
+    fn the_sign_in_store_is_mounted_only_when_asked_for() {
+        let mut j = job();
+        j.session_host = None;
+        let args: Vec<String> = docker_args(&j)
+            .into_iter()
+            .map(|a| a.into_string().unwrap())
+            .collect();
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.ends_with(&format!(":{SESSION_MOUNT}")))
+        );
     }
 
     #[test]
@@ -557,7 +576,7 @@ mod tests {
         ];
         let (error, hint, details) = diagnose(&lines, Some(10), false);
         assert!(error.contains("Access Denied"));
-        assert!(hint.unwrap().contains("Sign in with Steam"));
+        assert!(hint.unwrap().contains("QR code"));
         assert_eq!(details.len(), 2);
         let (_, hint, _) = diagnose(&lines, Some(10), true);
         assert!(hint.unwrap().contains("this account"));
@@ -571,7 +590,7 @@ mod tests {
         ];
         let (error, hint, details) = diagnose(&denied, Some(1), false);
         assert!(error.contains("Access Denied"));
-        assert!(hint.unwrap().contains("Sign in with Steam"));
+        assert!(hint.unwrap().contains("QR code"));
         assert_eq!(details.len(), 2);
         let expired = vec!["Enter account password for \"someone\": ".to_owned()];
         assert!(diagnose(&expired, None, true).0.contains("expired"));

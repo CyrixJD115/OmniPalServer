@@ -1,4 +1,4 @@
-import type { ServerStatus, ServerActionResponse, Backup, NativeBackups, ExportInclude, Player, WorldSettingEntry, EngineEntry, Ue4ssMod, LogicMod, NativeMod, SaveWorld, WhitelistDoc, BanEntry, PlayerRecord, Instance, HostInfo, ExplorerListing, ApiKeyRecord, BackupSettings, SchedulerConfig, CommandEntry, ServerVersion, UpdateOptions, UpdateJobStatus, SteamSessionStatus } from '$types/index';
+import type { ServerStatus, ServerActionResponse, Backup, NativeBackups, ExportInclude, Player, WorldSettingEntry, EngineEntry, Ue4ssMod, LogicMod, NativeMod, SaveWorld, WhitelistDoc, BanEntry, PlayerRecord, Instance, HostInfo, ExplorerListing, ApiKeyRecord, BackupSettings, SchedulerConfig, CommandEntry, ServerVersion, UpdateOptions, UpdateJobStatus, SteamSessionStatus, UpdatesOverview } from '$types/index';
 
 const API_BASE = '/api/v1';
 let authToken = '';
@@ -72,7 +72,8 @@ function handleSessionExpired() {
 
 /** Panel-level endpoints that must never carry the X-Instance scope. */
 function isUnscoped(path: string): boolean {
-  return path.startsWith('/auth/') || path === '/settings/panel' || path.startsWith('/instances');
+  return path.startsWith('/auth/') || path === '/settings/panel' || path.startsWith('/instances')
+    || path.startsWith('/steam/') || path.startsWith('/updates/');
 }
 
 /** Scope every request (and instance-aware WS URLs) to one instance. */
@@ -227,7 +228,9 @@ export const api = {
       ...scoped(instance),
     }),
 
-  // Panel-wide Steam sign-in for game updates (token only, never a password)
+  // Panel administrators (global SETTINGS_EDIT): every instance's builds,
+  // and the panel-wide Steam sign-in (token only, never a password).
+  updatesOverview: () => request<UpdatesOverview>('/updates/overview'),
   steamSession: () => request<SteamSessionStatus>('/steam/session'),
   steamSignIn: (body: { method: 'qr' } | { method: 'password'; username: string; password: string }) =>
     request<{ success: boolean; message: string }>('/steam/session', {

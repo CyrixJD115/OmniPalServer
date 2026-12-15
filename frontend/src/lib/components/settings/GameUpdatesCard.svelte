@@ -11,6 +11,7 @@
   import { addToast } from '$stores/toast';
   import { activeInstanceId, activeInstance } from '$stores/instances';
   import { serverStatus } from '$stores/index';
+  import { userPermissions } from '$stores/auth';
   import { ago } from '$lib/utils';
   import { Download, RefreshCw, Save } from '@lucide/svelte';
   import Field from '$components/ui/Field.svelte';
@@ -82,7 +83,7 @@
     anonymous: 'anonymous', steam_account: 'saved Steam account', steam_signin: 'Steam sign-in', qr: 'QR code', password: 'one-time password', none: 'no',
   };
   const loginNow = $derived(
-    info?.steam_login ? 'saved Steam account' : info?.steam_session ? `Steam sign-in (${info.steam_session.account})` : 'anonymous',
+    info?.steam_login ? 'saved Steam account' : info?.steam_session ? (info.steam_session.account ? `panel Steam sign-in (${info.steam_session.account})` : "the panel's Steam sign-in") : 'anonymous',
   );
 </script>
 
@@ -191,7 +192,7 @@
     </div>
 
     {#if !info.steam_login && !info.steam_session}
-      <p class="hint">Steam often refuses anonymous sessions a brand-new build for hours after a patch ("Access Denied"). <a href="/updates" class="text-primary-400 hover:underline">Sign in with Steam</a> (QR code or password; only Steam's token is kept, a free account works) to avoid that.</p>
+      <p class="hint">Steam often refuses anonymous sessions a brand-new build for hours after a patch ("Access Denied"). Use <em>Update now</em> with a QR code or a one-time login{#if $userPermissions.includes('SETTINGS_EDIT')}, or <a href="/settings/updates" class="text-primary-400 hover:underline">sign the panel in with Steam</a> so automatic updates can log in too (only Steam's token is kept; a free account works){:else}, or ask a panel administrator to sign the panel in with Steam{/if}.</p>
     {/if}
 
     {#if canEdit}

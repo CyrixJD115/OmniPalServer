@@ -166,10 +166,10 @@
     "/server/update": {
       "get": {
         "summary": "Live update job (log tail, QR code / Steam Guard prompt), last report, available Steam logins",
-        "x-permission": "SERVER_VIEW"
+        "x-permission": "SERVER_MANAGE"
       },
       "post": {
-        "summary": "Update the game build: stop, download (login: auto|anonymous|account|session|qr|password, remember), start",
+        "summary": "Update the game build: stop, download (login: auto|anonymous|account|session|qr|password; remember needs global SETTINGS_EDIT), start",
         "x-permission": "SERVER_MANAGE"
       }
     },
@@ -1021,7 +1021,7 @@
     "/steam/session": {
       "get": {
         "summary": "Who is signed in to Steam on this panel; the running sign-in (QR code, prompt)",
-        "x-permission": "SETTINGS_VIEW"
+        "x-permission": "SETTINGS_EDIT"
       },
       "post": {
         "summary": "Sign in with Steam for game updates (method: qr|password); keeps only Steam's login token",
@@ -1041,6 +1041,12 @@
     "/steam/session/cancel": {
       "post": {
         "summary": "Cancel the running Steam sign-in",
+        "x-permission": "SETTINGS_EDIT"
+      }
+    },
+    "/updates/overview": {
+      "get": {
+        "summary": "Every visible instance's build, status, last update and policy, plus the Steam sign-in (panel administrators)",
         "x-permission": "SETTINGS_EDIT"
       }
     }

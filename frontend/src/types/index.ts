@@ -17,7 +17,8 @@ export interface UpdateReport {
 
 /** The panel-wide Steam sign-in (only Steam's login token is kept). */
 export interface SteamSession {
-  account: string;
+  /** Shown to panel administrators only; null for everyone else. */
+  account: string | null;
   saved_at: string;
   via: 'qr' | 'password' | string;
 }
@@ -50,6 +51,30 @@ export interface UpdateJobStatus {
   last_update: UpdateReport | null;
   steam_session: SteamSession | null;
   steam_login: boolean;
+  /** "Stay signed in" is offered: it replaces the panel's sign-in, so it
+   *  needs the global SETTINGS_EDIT permission. */
+  can_remember: boolean;
+}
+
+/** One instance in the administrators' update overview. */
+export interface UpdatesOverviewEntry {
+  id: string;
+  name: string;
+  status: string;
+  installed: { build_id: string | null; manifest_id: string | null };
+  update_available: boolean;
+  updating: boolean;
+  last_update: UpdateReport | null;
+  policy: UpdatePolicy;
+  steam_login: boolean;
+  /** This account holds SERVER_MANAGE on the instance. */
+  can_update: boolean;
+}
+
+export interface UpdatesOverview {
+  latest: ServerVersion['latest'];
+  instances: UpdatesOverviewEntry[];
+  steam_session: SteamSession | null;
 }
 
 export interface SteamSessionStatus {

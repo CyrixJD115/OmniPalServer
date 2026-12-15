@@ -3,21 +3,23 @@
    * Settings, one section per route so links and reloads land on the same
    * place. Which sections are offered follows what each one needs: the
    * palette and API keys are everyone's own, the supervisor belongs to the
-   * active instance, and the panel-wide sign-in switch needs SETTINGS_VIEW.
+   * active instance, the panel-wide sign-in switch needs SETTINGS_VIEW, and
+   * every instance's updates with the Steam sign-in need SETTINGS_EDIT.
    */
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
   import { userPermissions } from '$stores/auth';
   import { activePermissions } from '$stores/instances';
-  import { Palette, Server, KeyRound, Info } from '@lucide/svelte';
+  import { Palette, Server, KeyRound, Info, Download } from '@lucide/svelte';
   import type { LucideIcon } from '$components/ui/types';
 
   let { children }: { children: import('svelte').Snippet } = $props();
 
-  const SECTIONS: { id: string; label: string; icon: LucideIcon; hint: string; perm: 'none' | 'instance:SERVER_VIEW' | 'panel:SETTINGS_VIEW' }[] = [
+  const SECTIONS: { id: string; label: string; icon: LucideIcon; hint: string; perm: 'none' | 'instance:SERVER_VIEW' | 'panel:SETTINGS_VIEW' | 'panel:SETTINGS_EDIT' }[] = [
     { id: '', label: 'Appearance', icon: Palette, hint: 'Palette, density, size', perm: 'none' },
     { id: 'server', label: 'Server', icon: Server, hint: 'Crash recovery, timeouts', perm: 'instance:SERVER_VIEW' },
+    { id: 'updates', label: 'Game Updates', icon: Download, hint: 'Steam sign-in, all instances', perm: 'panel:SETTINGS_EDIT' },
     { id: 'security', label: 'Security', icon: KeyRound, hint: 'API keys, sign-in', perm: 'none' },
     { id: 'about', label: 'About', icon: Info, hint: 'Panel information', perm: 'none' },
   ];

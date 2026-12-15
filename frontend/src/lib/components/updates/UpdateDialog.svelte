@@ -27,7 +27,7 @@
 
   let info = $state<UpdateJobStatus | null>(null);
   let login = $state<UpdateLogin>('auto');
-  let remember = $state(true);
+  let remember = $state(false);
   let username = $state('');
   let password = $state('');
   let starting = $state(false);
@@ -42,8 +42,11 @@
   const running = $derived(ours && !!live?.running);
   const finished = $derived(ours && !!live && !live.running && live.ok !== null);
   const session = $derived(info?.steam_session ?? null);
+  /** The sign-in's account is shown to panel administrators only. */
+  const sessionName = $derived(session ? (session.account ? `the panel's Steam sign-in (${session.account})` : "the panel's Steam sign-in") : '');
+  const canRemember = $derived(!!info?.can_remember);
   const autoPicks = $derived(
-    info?.steam_login ? 'the saved Steam account' : session ? `the Steam sign-in (${session.account})` : 'an anonymous session',
+    info?.steam_login ? 'the saved Steam account' : session ? sessionName : 'an anonymous session',
   );
 
   async function refresh() {
@@ -80,9 +83,9 @@
       previousStart = info?.live.started_at ?? null;
       const options =
         login === 'password'
-          ? { login, username: username.trim(), password, remember }
+          ? { login, username: username.trim(), password, remember: remember && canRemember }
           : login === 'qr'
-            ? { login, remember }
+            ? { login, remember: remember && canRemember }
             : { login };
       const res = await api.serverUpdate(options, instanceId);
       password = '';
@@ -124,7 +127,7 @@
   type Choice = { id: UpdateLogin; label: string; hint: string; icon: typeof Wand2; show: boolean };
   const choices = $derived<Choice[]>([
     { id: 'auto', label: 'Automatic', hint: `Uses ${autoPicks}.`, icon: Wand2, show: true },
-    { id: 'session', label: `Steam sign-in${session ? ` (${session.account})` : ''}`, hint: 'The token remembered on the Game Updates page. Nothing to type.', icon: User, show: !!session },
+    { id: 'session', label: `Steam sign-in${session?.account ? ` (${session.account})` : ''}`, hint: "The panel's remembered Steam sign-in, set up by an administrator. Nothing to type.", icon: User, show: !!session },
     { id: 'account', label: 'Saved Steam account', hint: 'The account and password saved under Instances › Edit (SteamCMD).', icon: KeyRound, show: !!info?.steam_login },
     { id: 'qr', label: 'Scan a QR code', hint: 'Sign in with the Steam app on your phone. No password touches the panel.', icon: QrIcon, show: true },
     { id: 'password', label: 'Account and password, this once', hint: 'Used for this download and not saved. Steam Guard codes are asked for here.', icon: KeyRound, show: true },
@@ -173,11 +176,13 @@
           </label>
         </div>
       {/if}
-      {#if login === 'qr' || login === 'password'}
+      {#if (login === 'qr' || login === 'password') && canRemember}
         <label class="text-surface-300 flex items-start gap-2 text-xs">
           <input type="checkbox" bind:checked={remember} class="mt-0.5" />
-          <span>Stay signed in for later updates. The panel keeps only Steam's sign-in token (never the password); sign out on the Game Updates page. Untick for a throwaway login that leaves nothing behind.</span>
+          <span>Make this the panel's Steam sign-in, used by every instance's updates. The panel keeps only Steam's sign-in token (never the password); sign out under Settings › Game Updates. Leave unticked for a throwaway login that leaves nothing behind.</span>
         </label>
+      {:else if login === 'qr' || login === 'password'}
+        <p class="hint">One-time login: used for this download only, nothing is kept.</p>
       {/if}
       {#if info.status !== 'running' && info.status !== 'stopped' && info.status !== 'crashed'}
         <Callout tone="info">The server is {info.status}. An update can start once it is running, stopped or crashed.</Callout>
