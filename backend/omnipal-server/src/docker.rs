@@ -347,6 +347,16 @@ pub async fn available() -> Option<String> {
     }
 }
 
+/// The version psp's boot log reports for an image built by the panel: the
+/// image's tag (`omnipal-palworld:psp-fa0167a-ue4ss4` → `psp-fa0167a-ue4ss4`),
+/// or the pinned psp commit for an untagged name.
+pub fn image_version_tag(image: &str) -> String {
+    match image.rsplit_once(':') {
+        Some((_, tag)) if !tag.contains('/') && !tag.is_empty() => tag.to_owned(),
+        _ => format!("psp-{}", omnipal_core::config::PSP_COMMIT),
+    }
+}
+
 /// Make sure the game image exists; when it does not, build it from the
 /// vendored psp-palworld-server tree, streaming progress into the console.
 /// The first build downloads the SteamCMD base image and GE-Proton (~1 GB)
@@ -387,6 +397,10 @@ pub async fn ensure_image(
             .arg("build")
             .arg("-t")
             .arg(image)
+            // psp's boot log prints this as "Container version"; without it
+            // the image reports "unspecified".
+            .arg("--build-arg")
+            .arg(format!("GIT_VERSION_TAG={}", image_version_tag(image)))
             .arg(&psp_dir)
             .stdin(Stdio::null())
             .output(),
@@ -473,6 +487,18 @@ fn parse_docker_memory(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_version_tag_is_the_image_tag() {
+        assert_eq!(
+            image_version_tag("omnipal-palworld:psp-fa0167a-ue4ss4"),
+            "psp-fa0167a-ue4ss4"
+        );
+        // A registry port is not a tag.
+        let untagged = image_version_tag("registry:5000/omnipal-palworld");
+        assert!(untagged.starts_with("psp-"));
+        assert_eq!(untagged, image_version_tag("omnipal-palworld"));
+    }
 
     #[test]
     fn mountinfo_maps_panel_paths_to_host_paths() {

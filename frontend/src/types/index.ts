@@ -1,4 +1,40 @@
-export type ServerStatusName = 'stopped' | 'starting' | 'running' | 'restarting' | 'stopping' | 'crashed';
+export type ServerStatusName = 'stopped' | 'starting' | 'running' | 'restarting' | 'updating' | 'stopping' | 'crashed';
+
+/** The last game-build update run (SteamCMD job run by the panel). */
+export interface UpdateReport {
+  at: string;
+  trigger: 'manual' | 'on_start' | 'install' | 'auto' | string;
+  ok: boolean;
+  from_build: string | null;
+  to_build: string | null;
+  login: 'anonymous' | 'steam_account' | string;
+  error?: string | null;
+  hint?: string | null;
+  details?: string[];
+}
+
+/** How the panel keeps the game build current (server settings `updates`). */
+export interface UpdatePolicy {
+  on_start: boolean;
+  auto: boolean;
+  check_minutes: number;
+}
+
+/** `GET /server/version`. */
+export interface ServerVersion {
+  installed: { build_id: string | null; manifest_id: string | null };
+  latest: { ok: boolean; build_id?: string | null; manifest_id?: string | null; error?: string };
+  update_available: boolean;
+  /** The running server's own version string (e.g. v0.4.12), when it is up. */
+  game_version: string | null;
+  policy: UpdatePolicy;
+  last_update: UpdateReport | null;
+  updating: boolean;
+  /** A Steam account is configured for updates (otherwise anonymous). */
+  steam_login: boolean;
+  ue4ss_version: string;
+  image: string;
+}
 
 /** The most recent lifecycle action and how it ended. A restart is `running`
  *  from the moment it is accepted until the new server's world is ready. */
@@ -33,6 +69,8 @@ export interface ServerStatus {
   limits?: { memory_mb: number | null; cpus: number | null };
   action?: ActionState | null;
   restart?: RestartStatus;
+  /** The last game-build update run, if any. */
+  update?: UpdateReport | null;
   /** Players online right now (null when the game REST API is not answering). */
   players_online?: number | null;
 }

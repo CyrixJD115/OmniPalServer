@@ -165,7 +165,7 @@ pub(super) async fn dispatch_authenticated(
         }
         ["server", "update"] if create => {
             s.require_for(u, "SERVER_MANAGE", svc).await?;
-            super::rest::update(s, svc, u).await?
+            super::rest::update(s, svc, u, b).await?
         }
         // A restart here is only ACCEPTED: the reply names the action and its
         // state, and /server/status keeps reporting it until the new server
@@ -625,6 +625,11 @@ pub(super) async fn dispatch_authenticated(
 pub(super) async fn run_action(svc: &Arc<Instance>, b: &Value) -> Result<Value> {
     let action = value_string(b, "action")?.to_owned();
     let server = svc.server.clone();
+    // A first install holds the operations lock for its whole SteamCMD run;
+    // a stop must cancel it before queueing behind that lock.
+    if matches!(action.as_str(), "stop" | "kill") {
+        server.cancel_update();
+    }
     let lock = svc.operations.clone().lock_owned().await;
     let result = tokio::spawn(async move {
         let _lock = lock;

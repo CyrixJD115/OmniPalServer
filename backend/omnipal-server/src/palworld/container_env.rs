@@ -15,8 +15,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// Update behaviour for the next start (one-shot overrides; the panel
-/// recreates the container on every start, so an override never sticks).
+/// psp's own update switches for one container start. The panel updates
+/// the game files itself before launching (`palworld::steam_update`), so
+/// launches pass `Keep`; `Update` only remains as the never-installed
+/// safety net in `server::docker`, where there is no manifest to lose.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UpdateMode {

@@ -30,9 +30,11 @@ use super::launch::launch;
 use super::runtime::{Running, drain, terminate, wait_running};
 use super::schedule;
 use super::types::{ActionState, LaunchContext, ServerPaths, ServerSettings, Snapshot, Status};
+use super::update::{self, Trigger, UpdateControl};
 use crate::instances::container_name;
 use crate::palworld::container_env::UpdateMode;
 use crate::palworld::rest::RestClient;
+use crate::palworld::steam_update::{self, UpdateReport};
 
 async fn lock_state(state_dir: &std::path::Path, locked: bool) {
     let data = format!(
@@ -133,7 +135,12 @@ fn close_boot_action(snapshot: &mut Snapshot, tail: &str) {
     };
     let what = match action.kind.as_str() {
         "start" => "Server started".to_owned(),
-        other => format!("Server {other}ed"),
+        "restart" => "Server restarted".to_owned(),
+        "update" => match snapshot.update.as_ref().filter(|r| r.ok) {
+            Some(r) => format!("{}; server started", r.summary()),
+            None => "Server updated".to_owned(),
+        },
+        other => format!("Server {other} finished"),
     };
     action.finish("done", format!("{what} {tail}"));
 }
@@ -167,6 +174,7 @@ struct Ctx<'a> {
     console: &'a Console,
     shutdown: &'a CancellationToken,
     paths: &'a ServerPaths,
+    update_control: &'a UpdateControl,
 }
 
 impl Ctx<'_> {
@@ -203,12 +211,18 @@ async fn stop_attached(
 /// keeps the status on `Restarting` — a restart is not finished until the
 /// world is ready — and holds the blank-world guard (the world was just
 /// checked on the way down). Otherwise the instance is `Starting`.
+///
+/// `plan` (from [`update::plan`]) runs the SteamCMD job first, with the
+/// instance `Updating`. A failed update still launches the installed build
+/// — a stale server beats a dead one — except when there is nothing
+/// installed, or a stop cancelled the job. The report is returned so the
+/// caller can close its action honestly.
 async fn start_attached(
     cx: &Ctx<'_>,
     running: &mut Option<Running>,
-    pending_update: &mut UpdateMode,
+    plan: Option<Trigger>,
     restarting: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<UpdateReport>> {
     if running.is_some() {
         anyhow::bail!("Server is already running");
     }
@@ -222,8 +236,48 @@ async fn start_attached(
     ) {
         cx.console.publish(line, "panel", false).await;
     }
-    let update = std::mem::replace(pending_update, UpdateMode::Keep);
-    match launch(cx.config, &current, &ctx, cx.console, update).await {
+    let mut report = None;
+    if let Some(trigger) = plan {
+        cx.state.send_modify(|s| s.status = Status::Updating);
+        let r = update::refresh(
+            cx.config,
+            &ctx,
+            cx.console,
+            cx.update_control,
+            cx.shutdown,
+            trigger,
+        )
+        .await;
+        update::save_report(&cx.paths.state_dir, &r).await;
+        cx.state.send_modify(|s| s.update = Some(r.clone()));
+        let cancelled = r.error.as_deref() == Some(steam_update::CANCELLED);
+        if cancelled || (trigger == Trigger::Install && !r.ok) {
+            cx.state.send_modify(|s| {
+                s.status = Status::Stopped;
+                s.pid = None;
+            });
+            if cancelled {
+                anyhow::bail!("the game update was cancelled; the server stays stopped");
+            }
+            anyhow::bail!(
+                "the game server could not be installed: {}{}",
+                r.error.as_deref().unwrap_or("unknown error"),
+                r.hint
+                    .as_deref()
+                    .map(|h| format!(" — {h}"))
+                    .unwrap_or_default()
+            );
+        }
+        if !r.ok {
+            cx.publish(
+                "[LOCAL] Starting the installed build instead; players on the newer client \
+                 cannot join until the update succeeds.",
+            )
+            .await;
+        }
+        report = Some(r);
+    }
+    match launch(cx.config, &current, &ctx, cx.console, UpdateMode::Keep).await {
         Ok(r) => {
             let pid = r.pid;
             let started = r.started;
@@ -248,7 +302,7 @@ async fn start_attached(
             if !restarting {
                 spawn_world_guard(ctx.paths.clone(), cx.console.clone(), cx.shutdown.clone());
             }
-            Ok(())
+            Ok(report)
         }
         Err(e) => {
             cx.state.send_modify(|s| {
@@ -339,6 +393,7 @@ pub(super) async fn supervise(
     shutdown: CancellationToken,
     paths: ServerPaths,
     operations: Arc<Mutex<()>>,
+    update_control: Arc<UpdateControl>,
     mut controls: mpsc::Receiver<Control>,
     state: watch::Sender<Snapshot>,
     settings: watch::Sender<ServerSettings>,
@@ -356,8 +411,12 @@ pub(super) async fn supervise(
     // forever — the "non-running servers never refresh" bug.
     const IDLE_RECHECK: StdDuration = StdDuration::from_secs(15);
     let mut idle_recheck_at = tokio::time::Instant::now() + IDLE_RECHECK;
-    // One-shot update request consumed by the next launch.
-    let mut pending_update: UpdateMode = UpdateMode::Keep;
+    // Automatic update checks (UpdatePolicy::auto): when the next one is
+    // due, consecutive failed runs (each doubles the wait, capped), and the
+    // build already announced as waiting for an empty server.
+    let mut update_check_at = tokio::time::Instant::now() + StdDuration::from_secs(120);
+    let mut auto_failures: u32 = 0;
+    let mut announced_build: Option<String> = None;
     let cx = Ctx {
         config: &config,
         state: &state,
@@ -366,6 +425,7 @@ pub(super) async fn supervise(
         console: &console,
         shutdown: &shutdown,
         paths: &paths,
+        update_control: &update_control,
     };
     let mut restart = RestartTimers::default();
     restart.reschedule(&settings.borrow().restart_schedule, Utc::now());
@@ -381,6 +441,8 @@ pub(super) async fn supervise(
             Idle,
             /// Scheduled-restart warning or slot.
             Timer,
+            /// Automatic game-update check.
+            UpdateCheck,
             Shutdown,
         }
         // Recomputed each iteration so the select sees a fresh Copy deadline
@@ -393,6 +455,7 @@ pub(super) async fn supervise(
         let timer_deadline = restart.due().and_then(|at| {
             tokio::time::Instant::now().checked_add((at - Utc::now()).to_std().unwrap_or_default())
         });
+        let update_deadline = settings.borrow().updates.auto.then_some(update_check_at);
         let wake = tokio::select! {
             biased;
             _ = shutdown.cancelled() => Wake::Shutdown,
@@ -401,6 +464,7 @@ pub(super) async fn supervise(
             _ = async { match recheck_at { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Recheck,
             _ = async { match idle_deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Idle,
             _ = async { match timer_deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::Timer,
+            _ = async { match update_deadline { Some(at) => tokio::time::sleep_until(at).await, None => std::future::pending().await } } => Wake::UpdateCheck,
         };
         match wake {
             Wake::Shutdown | Wake::Control(None) => {
@@ -521,10 +585,21 @@ pub(super) async fn supervise(
                     continue;
                 }
                 recheck_at = None;
-                if action == "update" {
-                    pending_update = UpdateMode::Update;
-                }
                 let restarting = matches!(action.as_str(), "restart" | "update");
+                // Whether the launch updates the game files first: always
+                // for the update action, otherwise per the update policy
+                // (and always when nothing is installed).
+                // (A start on a running server launches nothing: no plan.)
+                let plan = if matches!(action.as_str(), "start" | "restart" | "update")
+                    && !(action == "start" && running.is_some())
+                {
+                    let ctx = launch_tx.borrow().clone();
+                    let current = settings.borrow().clone();
+                    let forced = (action == "update").then_some(Trigger::Manual);
+                    update::plan(&ctx, &current, forced, &console).await
+                } else {
+                    None
+                };
                 // Who this is about to disconnect — reported with the action
                 // so people and scripts can ask first.
                 let online = count_players_online(&cx).await;
@@ -540,12 +615,18 @@ pub(super) async fn supervise(
                 // surface the outcome through the console and the status.
                 // Only they consume the sender (start's and kill's reply
                 // must survive to the end of this arm).
-                if matches!(action.as_str(), "stop" | "restart" | "update")
-                    && let Some(r) = reply.take()
-                {
+                // A start that updates first (a first install above all)
+                // runs SteamCMD for minutes: it replies early too.
+                let early = matches!(action.as_str(), "stop" | "restart" | "update")
+                    || (action == "start" && plan.is_some());
+                if early && let Some(r) = reply.take() {
                     let message = match action.as_str() {
                         "restart" => "Restart in progress",
                         "update" => "Update in progress",
+                        "start" if plan == Some(Trigger::Install) => {
+                            "Installing the game server with SteamCMD before it starts"
+                        }
+                        "start" => "Updating the game build before the server starts",
                         _ => "Stop started — graceful shutdown in progress",
                     };
                     let _ = r.send(Ok(ActionReceipt {
@@ -603,13 +684,22 @@ pub(super) async fn supervise(
                             s.crash_count = 0;
                         });
                         console.reset_stats();
-                        let launched =
-                            start_attached(&cx, &mut running, &mut pending_update, restarting)
-                                .await;
+                        let launched = start_attached(&cx, &mut running, plan, restarting).await;
                         match launched {
+                            // An update that failed launched the installed
+                            // build: the server is up, the update is not.
+                            Ok(Some(report)) if action == "update" && !report.ok => {
+                                let message = format!(
+                                    "{}. Started the installed build {} instead.",
+                                    report.summary(),
+                                    report.from_build.as_deref().unwrap_or("?")
+                                );
+                                tracked.finish("failed", message.clone());
+                                result = Err(anyhow::anyhow!(message));
+                            }
                             // The action is closed by the readiness probe,
                             // once the new process has answered steadily.
-                            Ok(()) => result = Ok("Container started".into()),
+                            Ok(_) => result = Ok("Container started".into()),
                             Err(e) => {
                                 tracked.finish("failed", format!("Start failed: {e:#}"));
                                 result = Err(e);
@@ -871,6 +961,11 @@ pub(super) async fn supervise(
                         )
                         .await;
                     console.reset_stats();
+                    let plan = {
+                        let ctx = launch_tx.borrow().clone();
+                        let current = settings.borrow().clone();
+                        update::plan(&ctx, &current, None, &console).await
+                    };
                     let _ = stop_attached(&cx, &mut running, false).await;
                     state.send_modify(|s| {
                         s.pid = None;
@@ -878,8 +973,8 @@ pub(super) async fn supervise(
                         s.crash_count = 0;
                     });
                     lock_state(&paths.state_dir, false).await;
-                    match start_attached(&cx, &mut running, &mut pending_update, true).await {
-                        Ok(()) => "restarted".to_owned(),
+                    match start_attached(&cx, &mut running, plan, true).await {
+                        Ok(_) => "restarted".to_owned(),
                         Err(e) => {
                             action.finish("failed", format!("Scheduled restart failed: {e:#}"));
                             state.send_modify(|s| s.action = Some(action.clone()));
@@ -907,6 +1002,104 @@ pub(super) async fn supervise(
                 });
                 publish_restart(&cx, restart.next, false);
             }
+            Wake::UpdateCheck => {
+                let every = StdDuration::from_secs(settings.borrow().updates.check_minutes * 60);
+                update_check_at = tokio::time::Instant::now() + auto_backoff(every, auto_failures);
+                // Only a settled, running server is updated automatically; a
+                // stopped one is brought current by its next start.
+                if running.is_none() || state.borrow().status != Status::Running {
+                    continue;
+                }
+                let installed = crate::palworld::version::installed(&launch_tx.borrow().paths.game);
+                let latest = match crate::palworld::version::latest_cached(StdDuration::from_secs(
+                    300,
+                ))
+                .await
+                {
+                    Ok(v) => v,
+                    Err(e) => {
+                        tracing::debug!(%e, "automatic update check failed");
+                        continue;
+                    }
+                };
+                if crate::palworld::version::is_stale(&installed, &latest) != Some(true) {
+                    announced_build = None;
+                    auto_failures = 0;
+                    continue;
+                }
+                let latest_build = latest["build_id"].as_str().unwrap_or("?").to_owned();
+                if count_players_online(&cx).await != Some(0) {
+                    if announced_build.as_deref() != Some(latest_build.as_str()) {
+                        announced_build = Some(latest_build.clone());
+                        cx.publish(format!(
+                            "[LOCAL] Game build {latest_build} is out (installed: {}); the \
+                             server updates automatically once nobody is online.",
+                            installed.build_id.as_deref().unwrap_or("?")
+                        ))
+                        .await;
+                    }
+                    // Look again soon: once patched clients can no longer
+                    // join, the server empties on its own.
+                    update_check_at =
+                        tokio::time::Instant::now() + every.min(StdDuration::from_secs(300));
+                    continue;
+                }
+                let Ok(_operation) = operations.try_lock() else {
+                    // A backup or restore holds the instance.
+                    update_check_at = tokio::time::Instant::now() + StdDuration::from_secs(60);
+                    continue;
+                };
+                recheck_at = None;
+                let mut action = ActionState::new("update");
+                let id = action.id.clone();
+                state.send_modify(|s| {
+                    s.status = Status::Restarting;
+                    s.action = Some(action.clone());
+                    s.crash_count = 0;
+                });
+                cx.publish(format!(
+                    "[LOCAL] Automatic update (action {id}): build {latest_build} is out and \
+                     nobody is online; saving, stopping, and updating."
+                ))
+                .await;
+                console.reset_stats();
+                let _ = stop_attached(&cx, &mut running, false).await;
+                state.send_modify(|s| {
+                    s.pid = None;
+                    s.started_at = None;
+                    s.crash_count = 0;
+                });
+                lock_state(&paths.state_dir, false).await;
+                let failed =
+                    match start_attached(&cx, &mut running, Some(Trigger::Auto), true).await {
+                        Ok(Some(report)) if !report.ok => Some(format!(
+                            "{}. Started the installed build instead.",
+                            report.summary()
+                        )),
+                        Ok(_) => None,
+                        Err(e) => Some(format!("Automatic update failed: {e:#}")),
+                    };
+                if let Some(message) = failed {
+                    auto_failures = auto_failures.saturating_add(1);
+                    action.finish("failed", message);
+                    state.send_modify(|s| s.action = Some(action.clone()));
+                    update_check_at =
+                        tokio::time::Instant::now() + auto_backoff(every, auto_failures);
+                } else {
+                    auto_failures = 0;
+                    announced_build = None;
+                }
+            }
         }
     }
+}
+
+/// Wait before the next automatic update check: the configured interval,
+/// doubled per consecutive failed run (a fresh patch can stay out of an
+/// anonymous session's reach for hours), at most six hours.
+fn auto_backoff(every: StdDuration, failures: u32) -> StdDuration {
+    every
+        .saturating_mul(1u32 << failures.min(5))
+        .min(StdDuration::from_secs(6 * 3600))
+        .max(every)
 }

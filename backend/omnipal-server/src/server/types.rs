@@ -26,6 +26,9 @@ pub enum Status {
     /// restart that is still on its way, instead of reporting success the
     /// moment the request was accepted.
     Restarting,
+    /// The game container is down while SteamCMD brings the game files up
+    /// to date (a one-off job container); a launch follows.
+    Updating,
     Stopping,
     Crashed,
 }
@@ -38,6 +41,7 @@ impl Status {
             Status::Starting => "starting",
             Status::Running => "running",
             Status::Restarting => "restarting",
+            Status::Updating => "updating",
             Status::Stopping => "stopping",
             Status::Crashed => "crashed",
         }
@@ -126,8 +130,47 @@ pub struct Snapshot {
     /// The most recent lifecycle action and how it ended.
     pub action: Option<ActionState>,
     pub restart: RestartStatus,
+    /// The last game-build update run (any trigger), if one ever ran.
+    pub update: Option<crate::palworld::steam_update::UpdateReport>,
     #[serde(skip)]
     pub started_at: Option<Instant>,
+}
+
+/// How the panel keeps the game build current. The panel runs SteamCMD
+/// itself (see `palworld::steam_update`); psp's own `UPDATE_ON_BOOT` and
+/// `AUTO_UPDATE_*` stay off because they delete the installed manifest
+/// before downloading and restart the game from inside the container.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdatePolicy {
+    /// Before every start or restart, compare the installed build with the
+    /// latest public one and update first when it is behind.
+    pub on_start: bool,
+    /// While the server runs, check for a new build every `check_minutes`
+    /// and update as soon as nobody is online.
+    pub auto: bool,
+    /// 10..=1440.
+    pub check_minutes: u64,
+}
+
+impl Default for UpdatePolicy {
+    fn default() -> Self {
+        Self {
+            on_start: true,
+            auto: false,
+            check_minutes: 30,
+        }
+    }
+}
+
+impl UpdatePolicy {
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            (10..=1440).contains(&self.check_minutes),
+            "update check interval must be 10..1440 minutes"
+        );
+        Ok(())
+    }
 }
 
 /// When a scheduled restart fires: every `every_minutes`, counted in
@@ -226,6 +269,7 @@ pub struct ServerSettings {
     /// this long (0..=600 s).
     pub ready_settle_seconds: u64,
     pub restart_schedule: RestartSchedule,
+    pub updates: UpdatePolicy,
 }
 impl Default for ServerSettings {
     fn default() -> Self {
@@ -237,6 +281,7 @@ impl Default for ServerSettings {
             kill_timeout: 30,
             ready_settle_seconds: 30,
             restart_schedule: RestartSchedule::default(),
+            updates: UpdatePolicy::default(),
         }
     }
 }
@@ -252,7 +297,8 @@ impl ServerSettings {
         {
             anyhow::bail!("invalid grace period or restart delay");
         }
-        self.restart_schedule.validate()
+        self.restart_schedule.validate()?;
+        self.updates.validate()
     }
 }
 
@@ -296,6 +342,8 @@ mod tests {
         assert_eq!(old.stop_timeout, 90);
         assert_eq!(old.ready_settle_seconds, 30);
         assert!(!old.restart_schedule.enabled);
+        // Settings from before game updates existed update on start.
+        assert!(old.updates.on_start && !old.updates.auto);
         assert!(old.validate().is_ok());
         // And a partial nested object falls back field by field.
         let patched: ServerSettings =

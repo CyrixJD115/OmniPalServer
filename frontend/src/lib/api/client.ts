@@ -1,4 +1,4 @@
-import type { ServerStatus, ServerActionResponse, Backup, NativeBackups, ExportInclude, Player, WorldSettingEntry, EngineEntry, Ue4ssMod, LogicMod, NativeMod, SaveWorld, WhitelistDoc, BanEntry, PlayerRecord, Instance, HostInfo, ExplorerListing, ApiKeyRecord, BackupSettings, SchedulerConfig, CommandEntry } from '$types/index';
+import type { ServerStatus, ServerActionResponse, Backup, NativeBackups, ExportInclude, Player, WorldSettingEntry, EngineEntry, Ue4ssMod, LogicMod, NativeMod, SaveWorld, WhitelistDoc, BanEntry, PlayerRecord, Instance, HostInfo, ExplorerListing, ApiKeyRecord, BackupSettings, SchedulerConfig, CommandEntry, ServerVersion } from '$types/index';
 
 const API_BASE = '/api/v1';
 let authToken = '';
@@ -193,8 +193,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ action }),
     }),
-  serverVersion: () => request<{ installed: { build_id: string | null; manifest_id: string | null }; latest: { ok: boolean; build_id?: string | null; manifest_id?: string | null; error?: string }; update_available: boolean; ue4ss_version: string; image: string }>('/server/version'),
-  serverUpdate: () => request<ServerActionResponse>('/server/update', { method: 'POST', body: '{}' }),
+  serverVersion: () => request<ServerVersion>('/server/version'),
+  /** Stop, update the game build with SteamCMD, start. `guardCode` is a
+   * one-time Steam Guard code for the instance's Steam account. */
+  serverUpdate: (guardCode?: string) =>
+    request<ServerActionResponse>('/server/update', {
+      method: 'POST',
+      body: JSON.stringify(guardCode ? { guard_code: guardCode } : {}),
+    }),
 
   /** Game REST API proxy: info | players | metrics | settings (GET) or
    * announce | save | shutdown | kick | ban | unban (POST with a body). */

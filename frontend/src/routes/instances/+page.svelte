@@ -61,6 +61,9 @@
     enableUe4ss: true,
     ue4ssVersion: '',
     ue4ssForceUpdate: false,
+    steamUsername: '',
+    steamPassword: '',
+    steamClear: false,
     access: [],
   });
   let accessUser = $state('');
@@ -149,6 +152,9 @@
       enableUe4ss: i.palworld?.enable_ue4ss ?? true,
       ue4ssVersion: i.palworld?.ue4ss_version ?? '',
       ue4ssForceUpdate: i.palworld?.ue4ss_force_update ?? false,
+      steamUsername: '',
+      steamPassword: '',
+      steamClear: false,
       access: [...i.access],
     };
   }
@@ -246,6 +252,19 @@
         ...(ue4ssForceUpdate !== (o.palworld?.ue4ss_force_update ?? false)
           ? { ue4ss_force_update: ue4ssForceUpdate }
           : {}),
+      };
+    }
+
+    // The Steam login is write-only: nothing is sent unless it was typed in
+    // or removed. It never needs the instance stopped.
+    const steamUsername = editForm.steamUsername.trim();
+    const steamPassword = editForm.steamPassword;
+    if (c.configure && (steamUsername || steamPassword || editForm.steamClear)) {
+      body.palworld = {
+        ...((body.palworld as Record<string, unknown> | undefined) ?? {}),
+        ...(editForm.steamClear && !steamUsername ? { steam_clear: true } : {}),
+        ...(steamUsername ? { steam_username: steamUsername } : {}),
+        ...(steamPassword ? { steam_password: steamPassword } : {}),
       };
     }
 

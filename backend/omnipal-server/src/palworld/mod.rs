@@ -24,6 +24,7 @@ pub mod paldefender;
 pub mod rest;
 pub mod saves;
 pub mod settings;
+pub mod steam_update;
 pub mod ue4ss;
 pub mod ueini;
 pub mod version;

@@ -73,7 +73,11 @@ pub async fn latest() -> anyhow::Result<Value> {
     let branch_gid = root["depots"]["branches"]["public"]["gid"]
         .as_str()
         .map(str::to_owned);
-    let build_id = root["buildid"].as_str().map(str::to_owned);
+    // steamcmd.net nests the build id under the branch, not at the root.
+    let build_id = root["depots"]["branches"]["public"]["buildid"]
+        .as_str()
+        .or_else(|| root["buildid"].as_str())
+        .map(str::to_owned);
     let manifest = depot_manifest.or(branch_gid);
     anyhow::ensure!(
         manifest.is_some() || build_id.is_some(),
@@ -83,6 +87,46 @@ pub async fn latest() -> anyhow::Result<Value> {
         "build_id": build_id,
         "manifest_id": manifest,
     }))
+}
+
+/// The latest public build, from a process-wide cache no older than
+/// `max_age`. Failures are cached too (for the same window) so a Steam
+/// outage is not hammered by every poll, start, and auto-update check.
+pub async fn latest_cached(max_age: Duration) -> anyhow::Result<Value> {
+    struct Cached {
+        at: std::time::Instant,
+        value: Result<Value, String>,
+    }
+    static CACHE: std::sync::LazyLock<tokio::sync::Mutex<Option<Cached>>> =
+        std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
+    let mut cache = CACHE.lock().await;
+    if let Some(c) = cache.as_ref()
+        && c.at.elapsed() < max_age
+    {
+        return c.value.clone().map_err(anyhow::Error::msg);
+    }
+    let value = latest().await.map_err(|e| format!("{e:#}"));
+    *cache = Some(Cached {
+        at: std::time::Instant::now(),
+        value: value.clone(),
+    });
+    value.map_err(anyhow::Error::msg)
+}
+
+/// Whether the installed files are behind `latest` (the JSON [`latest`]
+/// returns). Build ids are compared when both sides have one, the Windows
+/// depot manifest otherwise; `None` when neither pair is comparable.
+pub fn is_stale(installed: &InstalledVersion, latest: &Value) -> Option<bool> {
+    let pair = |a: Option<&str>, b: Option<&str>| match (a, b) {
+        (Some(a), Some(b)) => Some(a != b),
+        _ => None,
+    };
+    pair(installed.build_id.as_deref(), latest["build_id"].as_str()).or_else(|| {
+        pair(
+            installed.manifest_id.as_deref(),
+            latest["manifest_id"].as_str(),
+        )
+    })
 }
 
 #[cfg(test)]
@@ -124,5 +168,23 @@ mod tests {
         assert_eq!(v.manifest_id.as_deref(), Some("1234567890123456789"));
         // The 1006 depot manifest must not be picked up for 2394012.
         assert_ne!(v.manifest_id.as_deref(), Some("4884950798805348056"));
+    }
+
+    #[test]
+    fn staleness_prefers_build_ids_and_falls_back_to_manifests() {
+        let installed = InstalledVersion {
+            build_id: Some("25247047".into()),
+            manifest_id: Some("111".into()),
+        };
+        let newer = json!({"build_id": "27199143", "manifest_id": "222"});
+        assert_eq!(is_stale(&installed, &newer), Some(true));
+        let same = json!({"build_id": "25247047", "manifest_id": "999"});
+        // Same build id wins over a differing manifest.
+        assert_eq!(is_stale(&installed, &same), Some(false));
+        let manifest_only = json!({"build_id": null, "manifest_id": "222"});
+        assert_eq!(is_stale(&installed, &manifest_only), Some(true));
+        let nothing = json!({});
+        assert_eq!(is_stale(&installed, &nothing), None);
+        assert_eq!(is_stale(&InstalledVersion::default(), &newer), None);
     }
 }

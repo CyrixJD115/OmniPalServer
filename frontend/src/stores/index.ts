@@ -20,9 +20,10 @@ export const errorStats = writable<ErrorStat[]>([]);
 
 /** World confirmed ready. False while a restart or a start is on its way. */
 export const isServerRunning = derived(serverStatus, ($s) => $s.status === 'running');
-/** A container is up (booting, running, stopping or restarting). */
+/** A container is up (booting, running, stopping or restarting), or a game
+ *  update is on its way to starting one. */
 export const isServerUp = derived(serverStatus, ($s) =>
-  $s.status === 'running' || $s.status === 'starting' || $s.status === 'restarting' || $s.status === 'stopping',
+  $s.status === 'running' || $s.status === 'starting' || $s.status === 'restarting' || $s.status === 'updating' || $s.status === 'stopping',
 );
 
 /** Who a stop or restart disconnects, for button hints and toasts. */

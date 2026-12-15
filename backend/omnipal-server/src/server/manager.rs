@@ -13,6 +13,7 @@ use super::commands::{ActionReceipt, Control};
 use super::console::Console;
 use super::supervisor::supervise;
 use super::types::{LaunchContext, ServerPaths, ServerSettings, Snapshot, Status};
+use super::update::UpdateControl;
 use crate::instances::container_name;
 use crate::palworld::{rest::RestClient, version};
 
@@ -29,6 +30,8 @@ pub struct ServerManager {
     /// backups, restores). The scheduled restart takes it too, so it never
     /// cuts a backup in half.
     pub operations: Arc<tokio::sync::Mutex<()>>,
+    /// Cancels a running game update; carries a one-time Steam Guard code.
+    update_control: Arc<UpdateControl>,
 }
 impl ServerManager {
     #[allow(clippy::too_many_arguments)]
@@ -55,6 +58,7 @@ impl ServerManager {
             limits: launch.resources,
             action: None,
             restart: Default::default(),
+            update: super::update::load_report(&paths.state_dir),
             started_at: None,
         };
         let (state_tx, state) = watch::channel(snapshot);
@@ -62,6 +66,7 @@ impl ServerManager {
         let (launch_tx, launch_rx) = watch::channel(launch);
         let (control, control_rx) = mpsc::channel(32);
         let operations: Arc<tokio::sync::Mutex<()>> = Arc::default();
+        let update_control: Arc<UpdateControl> = Arc::default();
         let flush_console = console.clone();
         let flush_shutdown = shutdown.clone();
         tokio::spawn(async move {
@@ -79,12 +84,14 @@ impl ServerManager {
             console: console.clone(),
             shutdown: shutdown.clone(),
             operations: operations.clone(),
+            update_control: update_control.clone(),
         };
         tokio::spawn(supervise(
             config,
             shutdown,
             paths,
             operations,
+            update_control,
             control_rx,
             state_tx,
             settings_tx,
@@ -126,12 +133,33 @@ impl ServerManager {
     /// the new server is up: the receipt carries the action's id and state,
     /// and [`ServerManager::snapshot`] reports the action until it ends.
     pub async fn action(&self, action: &str) -> anyhow::Result<ActionReceipt> {
+        // The supervisor is busy for the whole of a game update; a stop
+        // must reach the job directly or it would wait behind it.
+        if matches!(action, "stop" | "kill") {
+            self.cancel_update();
+        }
         let (tx, rx) = oneshot::channel();
         self.control
             .send(Control::Action(action.into(), tx))
             .await
             .context("supervisor stopped")?;
         rx.await.context("supervisor stopped")?
+    }
+    /// Update the game build: stop, run SteamCMD, start. `guard_code` is a
+    /// one-time Steam Guard code for the configured Steam account.
+    pub async fn update(&self, guard_code: Option<String>) -> anyhow::Result<ActionReceipt> {
+        if let Some(code) = &guard_code {
+            anyhow::ensure!(
+                crate::palworld::steam_update::valid_guard_code(code),
+                "a Steam Guard code is five letters or digits"
+            );
+        }
+        self.update_control.set_guard_code(guard_code);
+        self.action("update").await
+    }
+    /// Cancel a game update in progress (no-op when none runs).
+    pub fn cancel_update(&self) {
+        self.update_control.cancel();
     }
     pub async fn configure(&self, settings: ServerSettings) -> anyhow::Result<String> {
         settings.validate()?;
@@ -170,7 +198,10 @@ impl ServerManager {
         match action {
             "start" if status.is_live() => bail!("Server is already running"),
             "stop" | "kill" if !status.is_live() => bail!("Server is not running"),
-            "restart" | "update" if status != Status::Running => bail!("Server is not running"),
+            "restart" if status != Status::Running => bail!("Server is not running"),
+            "update" if !matches!(status, Status::Running | Status::Stopped | Status::Crashed) => {
+                bail!("Wait until the server has finished {}", status.as_str())
+            }
             _ => Ok(()),
         }
     }

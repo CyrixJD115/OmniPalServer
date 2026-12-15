@@ -258,9 +258,8 @@ pub(super) async fn launch(
             console
                 .publish(
                     format!(
-                        "[LOCAL] Container {container} started (restart policy: {}). First boot \
-                         downloads the server via SteamCMD — several minutes before the game \
-                         listens.",
+                        "[LOCAL] Container {container} started (restart policy: {}). The world \
+                         takes a minute or two to load before the game listens.",
                         if settings.auto_restart {
                             "unless-stopped"
                         } else {

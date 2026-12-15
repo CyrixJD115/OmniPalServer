@@ -313,10 +313,30 @@ fn palworld_from_body(
     if let Some(v) = src["discord_webhook_url"].as_str() {
         next.discord_webhook_url = (!v.trim().is_empty()).then(|| v.trim().to_owned());
     }
-    if let Some(v) = src["steam_username"].as_str().filter(|s| !s.is_empty()) {
+    // Steam login for game updates. Empty strings keep what is stored (the
+    // password is never sent back to the UI); `steam_clear` removes both.
+    if src["steam_clear"].as_bool() == Some(true) {
+        next.steam_username = None;
+        next.steam_password = None;
+    }
+    if let Some(v) = src["steam_username"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if v.len() > 64 || !v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(ApiError::bad(
+                "'steam_username' must be a Steam account name (letters, digits, _)",
+            ));
+        }
         next.steam_username = Some(v.to_owned());
     }
     if let Some(v) = src["steam_password"].as_str().filter(|s| !s.is_empty()) {
+        if v.len() > 256 || v.contains(['\n', '\r', '\0']) {
+            return Err(ApiError::bad(
+                "'steam_password' must be one line of at most 256 characters",
+            ));
+        }
         next.steam_password = Some(v.to_owned());
     }
     next.validate().map_err(|e| ApiError::bad(e.to_string()))?;

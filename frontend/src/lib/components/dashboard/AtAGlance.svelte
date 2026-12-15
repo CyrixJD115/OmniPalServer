@@ -25,7 +25,7 @@
     next: string | null;
     enabled: boolean;
   } | null>(null);
-  let version = $state<{ installed: string | null; update_available: boolean } | null>(null);
+  let version = $state<{ installed: string | null; latest: string | null; update_available: boolean; failed: boolean } | null>(null);
 
   const can = (p: string) => $activePermissions.includes(p);
 
@@ -68,7 +68,12 @@
       api.serverVersion()
         .then((v) => {
           if (mine !== epoch) return;
-          version = { installed: v.installed.build_id, update_available: v.update_available };
+          version = {
+            installed: v.installed.build_id,
+            latest: v.latest.ok ? v.latest.build_id ?? null : null,
+            update_available: v.update_available,
+            failed: v.last_update ? !v.last_update.ok : false,
+          };
         })
         .catch(() => undefined);
     }
@@ -144,13 +149,19 @@
       </p>
     </StatTile>
 
-    <StatTile label="Server build" icon={HardDrive} href="/performance" tone={version?.update_available ? 'text-warning-300' : 'text-success-400'}>
+    <StatTile label="Server build" icon={HardDrive} href="/settings/server" tone={version?.update_available || version?.failed ? 'text-warning-300' : 'text-success-400'}>
       <p class="text-surface-50 truncate font-mono text-lg font-bold">{version?.installed ?? 'not installed'}</p>
       <p class="text-muted flex items-center gap-1 text-xs">
-        {#if version?.update_available}
-          <span class="text-warning-300">update available</span>
-        {:else}
+        {#if $serverStatus.status === 'updating'}
+          <span class="text-primary-300">updating…</span>
+        {:else if version?.update_available}
+          <span class="text-warning-300">build {version.latest ?? 'newer'} available</span>
+        {:else if version?.failed}
+          <span class="text-warning-300">last update failed</span>
+        {:else if version?.latest}
           up to date
+        {:else}
+          latest build unknown
         {/if}
       </p>
     </StatTile>

@@ -114,7 +114,7 @@ enum RuntimeCmd {
     Restart,
     /// Kill the container without a graceful stop.
     Kill,
-    /// Restart through psp's UPDATE_ON_BOOT (SteamCMD validate first).
+    /// Stop, update the game build with SteamCMD, start (never a plain restart).
     Update,
     /// Announce an in-game message.
     Announce {

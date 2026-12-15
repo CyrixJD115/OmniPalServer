@@ -37,6 +37,11 @@ export interface EditInstanceForm {
   enableUe4ss: boolean;
   ue4ssVersion: string;
   ue4ssForceUpdate: boolean;
+  /** Steam login for game updates: blank keeps what is saved. */
+  steamUsername: string;
+  steamPassword: string;
+  /** Remove the saved Steam login. */
+  steamClear: boolean;
   access: AccessEntry[];
 }
 

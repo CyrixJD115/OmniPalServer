@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Start / Restart / Stop for the active instance — the one lifecycle bar
+   * Start / Restart / Update / Stop for the active instance — the one lifecycle bar
    * the Dashboard and the Console share. An action is only ACCEPTED by the
    * server; the reply names it and its state, and the status stream (or a
    * refetch) carries it until the new world is ready.
@@ -9,7 +9,7 @@
   import { addToast } from '$stores/toast';
   import { serverStatus, isServerRunning, isServerUp, playersHint } from '$stores/index';
   import { activePermissions } from '$stores/instances';
-  import { Play, RotateCw, Square } from '@lucide/svelte';
+  import { Download, Play, RotateCw, Square } from '@lucide/svelte';
 
   let { small = false }: { small?: boolean } = $props();
 
@@ -20,11 +20,13 @@
   async function act(action: 'start' | 'stop' | 'kill' | 'restart' | 'update') {
     acting = action;
     try {
-      const res = await api.activeAction(action);
+      // Update goes through /server/update (it checks the instance can be
+      // updated now and carries the Steam Guard hand-off).
+      const res = action === 'update' ? await api.serverUpdate() : await api.activeAction(action);
       // Say who this disconnects: a restart is only reported as accepted
       // here, and finishes when the new server's world is ready.
       const hint = playersHint(res.players_online);
-      const disconnects = hint && (action === 'restart' || action === 'stop' || action === 'kill');
+      const disconnects = hint && (action === 'restart' || action === 'update' || action === 'stop' || action === 'kill');
       addToast(disconnects ? `${res.message} — ${hint}.` : res.message, res.success ? 'success' : 'error', disconnects ? 7000 : 4000);
       if (res.success) {
         // Not every account gets the status stream; a refetch keeps the
@@ -40,6 +42,11 @@
     }
     acting = null;
   }
+
+  /** An update stops the server, so it needs one whose state is settled:
+   *  running, stopped or crashed — never mid-boot or mid-stop. */
+  const canUpdate = $derived(['running', 'stopped', 'crashed'].includes($serverStatus.status));
+  const updating = $derived($serverStatus.status === 'updating' || ($serverStatus.status === 'restarting' && $serverStatus.action?.kind === 'update' && $serverStatus.action?.state === 'running'));
 </script>
 
 {#if can}
@@ -53,6 +60,13 @@
             title={$serverStatus.players_online ? playersHint($serverStatus.players_online) : 'Restart the server'}>
       <RotateCw size={14} class={$serverStatus.status === 'restarting' ? 'animate-spin' : ''} />
       {acting === 'restart' || $serverStatus.status === 'restarting' ? 'Restarting…' : 'Restart'}
+    </button>
+    <!-- Restart reuses the installed files; only Update downloads a new
+         game build (SteamCMD, with the server stopped meanwhile). -->
+    <button onclick={() => act('update')} disabled={!canUpdate || acting !== null} class="btn btn-neutral {size} gap-2"
+            title={$serverStatus.players_online ? `Stop, download the latest game build, start again — ${playersHint($serverStatus.players_online)}` : 'Stop, download the latest game build with SteamCMD, start again'}>
+      <Download size={14} class={updating ? 'animate-pulse' : ''} />
+      {acting === 'update' || updating ? 'Updating…' : 'Update game'}
     </button>
     <button onclick={() => act('stop')} disabled={!$isServerUp || acting !== null} class="btn btn-danger {size} gap-2"
             title={$serverStatus.players_online ? playersHint($serverStatus.players_online) : 'Stop the server'}>

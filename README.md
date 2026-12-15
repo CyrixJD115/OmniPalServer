@@ -214,10 +214,30 @@ own whitelist, which you can install as a native mod and configure through Files
 
 ## Updates
 
-`POST /api/v1/server/update` (or `opctl update`) restarts the container once with
-`UPDATE_ON_BOOT=true`, so psp's install script runs SteamCMD validate before relaunching. The
-Players/Dashboard tiles compare the installed build (from the Steam manifest) with the latest
-public build via steamcmd.net.
+**Restart never updates the game.** It reuses the installed files. To get a new Palworld build:
+
+- **Update game** (Dashboard/Console controls, *Settings › Server › Game updates*,
+  `POST /api/v1/server/update`, or `opctl update`) saves and stops the server, runs SteamCMD in a
+  one-off container of the game image with the instance's `game/` mounted, then starts the server
+  again. The console and the action report the old and new build ids. If the download fails, the
+  installed build is started so the world stays up, and the action is marked failed with
+  SteamCMD's own reason (from `content_log.txt`) and what to do about it.
+- **Update before each start** (on by default) checks steamcmd.net before every start and restart
+  (manual or scheduled) and updates first only when a newer build is out.
+- **Automatic updates** (off by default) checks every N minutes while the server runs and updates
+  once nobody is online. After a patch, players on the new client can't join the old build, so the
+  server usually empties by itself. Failed runs are retried with doubling pauses (up to 6 h).
+
+SteamCMD logs in anonymously unless the instance has a Steam login (*Instances › Edit › Steam
+login*). Steam often refuses anonymous sessions the manifest of a brand-new build for hours
+after a patch (`Access Denied` → `state is 0x6`); any Steam account, including a free one, avoids
+that. With Steam Guard, pass the code once with *Update now* (`{"guard_code": "XXXXX"}` on the
+API). The login is then cached in the panel-private `instances/<id>/steamcmd-login/`.
+
+psp's own `UPDATE_ON_BOOT` and `AUTO_UPDATE_*` stay off. Its boot-time update deletes the installed
+manifest before downloading and can only log in anonymously. The Dashboard tile and the Game updates
+card compare the installed build (from the Steam manifest) with the latest public build via
+steamcmd.net.
 
 ## The game image
 

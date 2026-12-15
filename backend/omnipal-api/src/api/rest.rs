@@ -15,56 +15,48 @@ use super::helpers::{optional_string, value_string};
 use super::state::AppState;
 use crate::auth::User;
 
-/// Cached "latest build" answer so the UI can poll without hammering
-/// steamcmd.net.
-#[derive(Clone, Debug, Default)]
-struct LatestCache {
-    fetched: Option<std::time::Instant>,
-    value: Value,
-}
-static LATEST: std::sync::LazyLock<tokio::sync::Mutex<LatestCache>> =
-    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(LatestCache::default()));
-
+/// The latest public build, shared with the supervisor's checks through
+/// one process-wide cache so the UI can poll without hammering steamcmd.net.
 async fn latest_build() -> Value {
-    const TTL: std::time::Duration = std::time::Duration::from_secs(600);
-    let mut cache = LATEST.lock().await;
-    if let Some(t) = cache.fetched
-        && t.elapsed() < TTL
-    {
-        return cache.value.clone();
-    }
-    let value = match version::latest().await {
-        Ok(v) => {
-            let mut v = v;
+    match version::latest_cached(std::time::Duration::from_secs(600)).await {
+        Ok(mut v) => {
             v["ok"] = json!(true);
             v
         }
         Err(e) => json!({"ok": false, "error": e.to_string()}),
-    };
-    cache.fetched = Some(std::time::Instant::now());
-    cache.value = value.clone();
-    value
+    }
 }
 
 /// `GET /server/version`: installed build (bind-mounted Steam manifest),
-/// latest public build, and whether they differ.
+/// latest public build, whether they differ, the running server's own
+/// version string, the update policy, and how the last update went.
 pub(super) async fn version_status(svc: &Arc<Instance>) -> Result<Value> {
     let installed = version::installed(&svc.paths.game);
     let latest = latest_build().await;
-    let update_available = match (
-        installed.manifest_id.as_deref(),
-        latest["manifest_id"].as_str(),
-    ) {
-        (Some(a), Some(b)) => a != b,
-        _ => false,
+    let stale = version::is_stale(&installed, &latest);
+    let snapshot = svc.server.snapshot();
+    // The game's own version string ("v0.x.y"), only from a settled server.
+    let game_version = if snapshot.status == Status::Running {
+        tokio::time::timeout(std::time::Duration::from_secs(3), svc.rest.info())
+            .await
+            .ok()
+            .and_then(|r| r.ok())
+            .and_then(|info| info.version)
+    } else {
+        None
     };
+    let record = svc.record();
     Ok(json!({
         "installed": installed,
         "latest": latest,
-        "update_available": update_available,
-        "ue4ss_version": svc.record().palworld.ue4ss_version,
-        "image": svc
-            .record()
+        "update_available": stale == Some(true),
+        "game_version": game_version,
+        "policy": svc.server.settings.borrow().updates.clone(),
+        "last_update": snapshot.update,
+        "updating": snapshot.status == Status::Updating,
+        "steam_login": record.palworld.steam_username.is_some(),
+        "ue4ss_version": record.palworld.ue4ss_version,
+        "image": record
             .docker
             .as_ref()
             .and_then(|d| d.image.clone())
@@ -143,14 +135,16 @@ pub(super) async fn rest(svc: &Arc<Instance>, api: &str, b: &Value) -> Result<Va
 /// (or down), and a plain `409` when it is simply off.
 pub(super) fn rest_unavailable(status: Status) -> ApiError {
     match status {
-        Status::Starting | Status::Restarting | Status::Stopping => ApiError::unavailable(
-            format!(
-                "The server is {} and its world is not ready; nothing is relayed until it is. \
+        Status::Starting | Status::Restarting | Status::Updating | Status::Stopping => {
+            ApiError::unavailable(
+                format!(
+                    "The server is {} and its world is not ready; nothing is relayed until it is. \
                  Retry in a few seconds or poll /server/status.",
-                status.as_str()
-            ),
-            Some(5),
-        ),
+                    status.as_str()
+                ),
+                Some(5),
+            )
+        }
         _ => ApiError::conflict(
             "The server is not running; the game REST API is only available while it runs",
         ),
@@ -166,22 +160,41 @@ fn clean_message(text: &str) -> Result<String> {
     Ok(text.trim().to_owned())
 }
 
-/// `POST /server/update`: restart through psp's update path (UPDATE_ON_BOOT
-/// runs SteamCMD validate before the game launches). Reported like every
-/// lifecycle action: accepted with an id, not declared done.
-pub(super) async fn update(s: &AppState, svc: &Arc<Instance>, u: &User) -> Result<Value> {
-    let receipt = svc
-        .server
-        .action("update")
-        .await
+/// `POST /server/update`: stop the server, update the game files with the
+/// panel's SteamCMD job (the instance's Steam account when configured,
+/// anonymous otherwise), and start it again. `guard_code` passes a one-time
+/// Steam Guard code. Reported like every lifecycle action: accepted with an
+/// id, not declared done.
+pub(super) async fn update(
+    s: &AppState,
+    svc: &Arc<Instance>,
+    u: &User,
+    b: &Value,
+) -> Result<Value> {
+    let guard_code = b["guard_code"]
+        .as_str()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned);
+    svc.server
+        .ensure_action_allowed("update")
         .map_err(|e| ApiError::conflict(e.to_string()))?;
+    let lock = svc.operations.clone().lock_owned().await;
+    let server = svc.server.clone();
+    let receipt = tokio::spawn(async move {
+        let _lock = lock;
+        server.update(guard_code).await
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+    .map_err(|e| ApiError::conflict(e.to_string()))?;
     s.audit(u, "server.update", &receipt.message, "server")
         .await
         .ok();
     Ok(json!({
         "success": receipt.state != "failed",
         "message": format!(
-            "{} — SteamCMD validates the install before the server launches; watch the console.",
+            "{} — the server stops while SteamCMD downloads the latest build, then starts again; watch the console.",
             receipt.message
         ),
         "action_id": receipt.id,

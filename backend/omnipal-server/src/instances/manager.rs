@@ -459,10 +459,18 @@ impl InstanceManager {
             bail!("instance id and owner cannot change");
         }
         let live = instance.server.snapshot().status.is_live();
+        // The Steam login is only read by the panel's update job, never by
+        // the game container: it may change while the server runs (fixing
+        // a refused update while the old build keeps serving players).
+        let launch_relevant = |p: &super::PalworldInstanceConfig| super::PalworldInstanceConfig {
+            steam_username: None,
+            steam_password: None,
+            ..p.clone()
+        };
         let relaunch_changed = next.docker != current.docker
             || next.resources != current.resources
             || next.port != current.port
-            || next.palworld != current.palworld;
+            || launch_relevant(&next.palworld) != launch_relevant(&current.palworld);
         if live && relaunch_changed {
             bail!(
                 "stop the instance before changing its container, ports, or Palworld configuration"

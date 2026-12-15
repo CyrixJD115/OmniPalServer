@@ -79,6 +79,28 @@
             <input type="checkbox" bind:checked={editForm.autostart} class="accent-primary-500" /> Start when the panel starts
           </label>
         </div>
+        <div class="space-y-1.5">
+          <p class="text-[10px] uppercase tracking-wider text-muted">Steam login for game updates</p>
+          <p class="text-[10px] text-surface-500 leading-relaxed">
+            {#if instance.palworld?.steam_configured}
+              A Steam account is saved. Type a new name and password to replace it.
+            {:else}
+              Optional. SteamCMD logs in anonymously unless an account is set, and Steam sometimes refuses anonymous sessions a brand-new build for hours after a patch. Any Steam account works, including a free one.
+            {/if}
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input bind:value={editForm.steamUsername} placeholder={instance.palworld?.steam_configured ? 'saved (unchanged)' : 'account name'}
+                   autocomplete="off" spellcheck="false" class="input w-full text-xs font-mono" aria-label="Steam account name" />
+            <input bind:value={editForm.steamPassword} type="password" placeholder={instance.palworld?.steam_configured ? 'saved (unchanged)' : 'password'}
+                   autocomplete="new-password" class="input w-full text-xs" aria-label="Steam password" />
+          </div>
+          {#if instance.palworld?.steam_configured}
+            <label class="flex items-center gap-2 cursor-pointer text-xs text-surface-300">
+              <input type="checkbox" bind:checked={editForm.steamClear} class="accent-primary-500" /> Remove the saved login (update anonymously)
+            </label>
+          {/if}
+          <p class="text-[10px] text-surface-500">Kept in the panel's private instance config and never shown again. With Steam Guard on, enter the code under Settings › Server › Update now; the login is then remembered. Can be changed while the server runs.</p>
+        </div>
         {#if editForm.community}
           <div class="p-2 border text-[11px] leading-relaxed {exposure ? 'border-warning-600/50 bg-warning-900/20 text-warning-200' : 'border-surface-600/40 bg-surface-900/40 text-surface-300'}">
             <p class="flex items-start gap-2">
