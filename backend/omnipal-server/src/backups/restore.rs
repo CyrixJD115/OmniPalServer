@@ -451,7 +451,10 @@ mod tests {
         write(&paths.root.join("bans.yaml"), b"old-bans");
         write(&paths.mods.join("mods.txt"), b"OldMod");
         write(&paths.logicmods.join("Old.pak"), b"old-pak");
-        write(&paths.win64.join("PalServer-Win64-Shipping-Cmd.exe"), b"game");
+        write(
+            &paths.win64.join("PalServer-Win64-Shipping-Cmd.exe"),
+            b"game",
+        );
         write(&paths.win64.join("d3d9.dll"), b"old-proxy");
 
         let staging = dir.path().join("staging");

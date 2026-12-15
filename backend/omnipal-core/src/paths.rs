@@ -130,7 +130,6 @@ pub struct InstancePaths {
     pub steamapps: PathBuf,
 }
 
-
 impl InstancePaths {
     pub fn new(data_dir: &Path, id: &str) -> Self {
         let root = data_dir.join("instances").join(id);
@@ -186,7 +185,6 @@ impl InstancePaths {
     pub fn ue4ss_version_marker(&self) -> PathBuf {
         self.win64.join(".ue4ss-version")
     }
-
 
     /// Create every directory the panel writes to for this instance.
     pub async fn ensure_dirs(&self) -> anyhow::Result<()> {
@@ -249,7 +247,10 @@ mod tests {
             p.logicmods,
             Path::new("/data/instances/pals/game/Pal/Content/Paks/LogicMods")
         );
-        assert_eq!(p.win64, Path::new("/data/instances/pals/game/Pal/Binaries/Win64"));
+        assert_eq!(
+            p.win64,
+            Path::new("/data/instances/pals/game/Pal/Binaries/Win64")
+        );
         assert_eq!(
             p.pakmods,
             Path::new("/data/instances/pals/game/Pal/Content/Paks/~mods")
@@ -274,7 +275,10 @@ mod tests {
             Path::new("/data/instances/pals/game/Pal/Binaries/Win64/Mods/mods.txt")
         );
         assert_eq!(p.console, Path::new("/data/instances/pals/logs/console"));
-        assert_eq!(p.steamapps, Path::new("/data/instances/pals/game/steamapps"));
+        assert_eq!(
+            p.steamapps,
+            Path::new("/data/instances/pals/game/steamapps")
+        );
         // Panel state stays outside the game tree.
         assert_eq!(p.backups, Path::new("/data/instances/pals/backups"));
         assert!(!p.settings_path.starts_with(&p.game));

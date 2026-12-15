@@ -139,7 +139,11 @@ mod tests {
         // Mods-page installs are listed too; game/UE4SS files never are.
         record(
             &manifest,
-            ["Other.dll".to_owned(), "UE4SS.dll".to_owned(), "Gone.dll".to_owned()],
+            [
+                "Other.dll".to_owned(),
+                "UE4SS.dll".to_owned(),
+                "Gone.dll".to_owned(),
+            ],
         )
         .unwrap();
         assert_eq!(

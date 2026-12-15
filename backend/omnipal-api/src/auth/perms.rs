@@ -170,8 +170,19 @@ mod tests {
         tokio::fs::create_dir_all(&config.data_dir).await.unwrap();
         tokio::fs::create_dir_all(&config.logs_dir).await.unwrap();
         let auth = Auth::new(Arc::new(config)).await.unwrap();
-        let owner = auth.store.lock().await.users.values().next().cloned().unwrap();
-        assert!(auth.is_owner(&owner).await, "bootstrap account is the owner");
+        let owner = auth
+            .store
+            .lock()
+            .await
+            .users
+            .values()
+            .next()
+            .cloned()
+            .unwrap();
+        assert!(
+            auth.is_owner(&owner).await,
+            "bootstrap account is the owner"
+        );
         (auth, owner, dir)
     }
 
@@ -219,7 +230,9 @@ mod tests {
                 "shared as {role} must not grant INSTANCES_LIMITS"
             );
             assert!(
-                perms.iter().all(|p| INSTANCE_PERMISSIONS.contains(&p.as_str())),
+                perms
+                    .iter()
+                    .all(|p| INSTANCE_PERMISSIONS.contains(&p.as_str())),
                 "shared as {role} leaked a panel-level permission: {perms:?}"
             );
         }
@@ -234,7 +247,12 @@ mod tests {
         let creator = add_user(&auth, &owner, "creator", &["user"]).await;
         let rec = record("creator", vec![]);
         let perms = auth.instance_permissions(&creator, &rec).await;
-        for p in ["SERVER_MANAGE", "INSTANCES_CONFIGURE", "INSTANCES_SHARE", "FILES_WRITE"] {
+        for p in [
+            "SERVER_MANAGE",
+            "INSTANCES_CONFIGURE",
+            "INSTANCES_SHARE",
+            "FILES_WRITE",
+        ] {
             assert!(perms.iter().any(|x| x == p), "creator should hold {p}");
         }
         assert!(!perms.iter().any(|p| p == "INSTANCES_LIMITS"));
@@ -277,24 +295,49 @@ mod tests {
         let helpdesk = add_user(&auth, &owner, "helpdesk1", &["helpdesk"]).await;
         add_user(&auth, &owner, "admin1", &["admin"]).await;
         let reset = auth
-            .mutate_user(&helpdesk, "admin1", Some(json!({"password": "hijacked1"})), false)
+            .mutate_user(
+                &helpdesk,
+                "admin1",
+                Some(json!({"password": "hijacked1"})),
+                false,
+            )
             .await;
-        assert!(reset.is_err(), "password reset of a stronger account must fail");
-        assert!(auth.mutate_user(&helpdesk, "admin1", None, false).await.is_err());
+        assert!(
+            reset.is_err(),
+            "password reset of a stronger account must fail"
+        );
+        assert!(
+            auth.mutate_user(&helpdesk, "admin1", None, false)
+                .await
+                .is_err()
+        );
         // Weaker accounts remain manageable.
         add_user(&auth, &owner, "watcher", &["viewer"]).await;
         let weaker = auth
-            .mutate_user(&helpdesk, "watcher", Some(json!({"display_name": "W"})), false)
+            .mutate_user(
+                &helpdesk,
+                "watcher",
+                Some(json!({"display_name": "W"})),
+                false,
+            )
             .await;
-        assert!(weaker.is_err(), "viewer holds SERVER_VIEW, which helpdesk lacks");
+        assert!(
+            weaker.is_err(),
+            "viewer holds SERVER_VIEW, which helpdesk lacks"
+        );
         auth.mutate_role(&owner, "helpdesk", Some(json!({"permissions": ["USERS_VIEW", "USERS_EDIT", "CONSOLE_VIEW", "SERVER_VIEW", "PLAYERS_VIEW", "AUDIT_VIEW"]})), false)
             .await
             .unwrap();
         let helpdesk = auth.store.lock().await.users["helpdesk1"].clone();
         assert!(
-            auth.mutate_user(&helpdesk, "watcher", Some(json!({"display_name": "W"})), false)
-                .await
-                .is_ok()
+            auth.mutate_user(
+                &helpdesk,
+                "watcher",
+                Some(json!({"display_name": "W"})),
+                false
+            )
+            .await
+            .is_ok()
         );
     }
 }

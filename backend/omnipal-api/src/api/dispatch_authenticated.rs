@@ -338,9 +338,10 @@ pub(super) async fn dispatch_authenticated(
         }
         // Every signed-in account gets the non-sensitive part (the About
         // page); the whole file needs the global SETTINGS_VIEW grant.
-        ["settings"] if read => {
-            settings::settings_view(s.config.as_ref(), s.auth.require(u, "SETTINGS_VIEW").await.is_ok())
-        }
+        ["settings"] if read => settings::settings_view(
+            s.config.as_ref(),
+            s.auth.require(u, "SETTINGS_VIEW").await.is_ok(),
+        ),
         ["settings", "server"] if read => {
             s.require_for(u, "SERVER_VIEW", svc).await?;
             let mut v = json!(svc.server.settings.borrow().clone());

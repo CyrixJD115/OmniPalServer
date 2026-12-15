@@ -144,7 +144,10 @@ pub(super) async fn set_many(s: &AppState, svc: &Arc<Instance>, b: &Value) -> Re
         }
     }
     if !errors.is_empty() {
-        return Err(ApiError::bad(format!("Nothing saved: {}", errors.join("; "))));
+        return Err(ApiError::bad(format!(
+            "Nothing saved: {}",
+            errors.join("; ")
+        )));
     }
     atomic_write_shared(
         &svc.paths.palworld_settings_path(),
@@ -152,7 +155,10 @@ pub(super) async fn set_many(s: &AppState, svc: &Arc<Instance>, b: &Value) -> Re
     )
     .await?;
     let n = values.len();
-    let mut v = success(format!("{n} setting{} saved", if n == 1 { "" } else { "s" }));
+    let mut v = success(format!(
+        "{n} setting{} saved",
+        if n == 1 { "" } else { "s" }
+    ));
     v["restart_required"] = json!(running(svc));
     Ok(v)
 }

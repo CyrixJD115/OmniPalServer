@@ -227,11 +227,7 @@ pub(super) async fn mkdir(
 
 /// POST /instances/{id}/files/rename — move {from} to {to}; both confined, the destination must not exist, and a directory
 /// cannot be moved into its own subtree.
-pub(super) async fn rename(
-    s: &AppState,
-    svc: &Arc<Instance>,
-    b: &Value,
-) -> Result<Value> {
+pub(super) async fn rename(s: &AppState, svc: &Arc<Instance>, b: &Value) -> Result<Value> {
     let from_rel = value_rel(b, "from")?;
     let to_rel = value_rel(b, "to")?;
     let from = confine(svc, &from_rel).await?;

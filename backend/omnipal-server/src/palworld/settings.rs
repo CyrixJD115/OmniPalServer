@@ -191,7 +191,6 @@ use ValueKind as K;
 
 pub const PLATFORMS: &[&str] = &["Steam", "Xbox", "PS5", "Mac"];
 
-
 /// The canonical setting list, in the game's DefaultPalWorldSettings.ini
 /// order (keys added since v1.0.2 sit next to their relatives).
 pub static DEFS: &[Def] = &[
@@ -731,7 +730,10 @@ fn check_raw(defn: &Def, raw: &str) -> anyhow::Result<()> {
         ValueKind::Str => {
             if t.starts_with('"') || t.ends_with('"') {
                 anyhow::ensure!(
-                    t.len() >= 2 && t.starts_with('"') && t.ends_with('"') && !t[1..t.len() - 1].contains('"'),
+                    t.len() >= 2
+                        && t.starts_with('"')
+                        && t.ends_with('"')
+                        && !t[1..t.len() - 1].contains('"'),
                     "unbalanced quotes"
                 );
             } else {
@@ -863,7 +865,11 @@ fn format_typed(defn: &Def, value: &Value) -> anyhow::Result<String> {
                 .collect();
             if !defn.choices.is_empty() {
                 if let Some(bad) = items.iter().find(|i| !defn.choices.contains(&i.as_str())) {
-                    bail!("{} accepts only: {} (got '{bad}')", defn.key, defn.choices.join(", "));
+                    bail!(
+                        "{} accepts only: {} (got '{bad}')",
+                        defn.key,
+                        defn.choices.join(", ")
+                    );
                 }
                 Ok(ueini::format_list(&items))
             } else if items.is_empty() {
@@ -873,13 +879,19 @@ fn format_typed(defn: &Def, value: &Value) -> anyhow::Result<String> {
                 // Free-form IDs (DenyTechnologyList) are written quoted, as in
                 // the official example ("PALBOX","RepairBench").
                 anyhow::ensure!(
-                    items.iter().all(|i| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
+                    items
+                        .iter()
+                        .all(|i| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
                     "{} items must be IDs made of letters, digits and _",
                     defn.key
                 );
                 Ok(format!(
                     "({})",
-                    items.iter().map(|i| format!("\"{i}\"")).collect::<Vec<_>>().join(",")
+                    items
+                        .iter()
+                        .map(|i| format!("\"{i}\""))
+                        .collect::<Vec<_>>()
+                        .join(",")
                 ))
             }
         }
@@ -1081,8 +1093,12 @@ mod tests {
         assert!(doc.set_int("BaseCampWorkerMaxNum", 0).is_err());
         doc.set_int("BaseCampMaxNumInGuild", 10).unwrap();
         assert!(doc.set_int("BaseCampMaxNumInGuild", 11).is_err());
-        assert!(doc.set_float("ServerReplicatePawnCullDistance", 4000.0).is_err());
-        doc.set_float("ServerReplicatePawnCullDistance", 5000.0).unwrap();
+        assert!(
+            doc.set_float("ServerReplicatePawnCullDistance", 4000.0)
+                .is_err()
+        );
+        doc.set_float("ServerReplicatePawnCullDistance", 5000.0)
+            .unwrap();
     }
 
     #[test]
@@ -1095,7 +1111,10 @@ mod tests {
             ("ChatPostLimitPerMinute", "30"),
             ("GuildRejoinCooldownMinutes", "0"),
             ("RespawnPenaltyDurationThreshold", "0.000000"),
-            ("BanListURL", "\"https://b.palworldgame.com/api/banlist.txt\""),
+            (
+                "BanListURL",
+                "\"https://b.palworldgame.com/api/banlist.txt\"",
+            ),
             ("MonsterFarmActionSpeedRate", "1.000000"),
             ("LogFormatType", "Text"),
             ("PhysicsActiveDropItemMaxNum", "-1"),
@@ -1107,12 +1126,21 @@ mod tests {
         assert!(def("ServerReplicatePawnCullDistanceInBaseCamp").is_none());
         assert_eq!(DEFS.len(), 121);
         for d in DEFS {
-            assert!(!d.label.is_empty() && !d.description.is_empty(), "{}", d.key);
+            assert!(
+                !d.label.is_empty() && !d.description.is_empty(),
+                "{}",
+                d.key
+            );
             let parsed = WorldSettings::parse(&format!(
                 "[{SECTION}]\nOptionSettings=({}={})\n",
                 d.key, d.default
             ));
-            assert!(parsed.problems().is_empty(), "{}: {:?}", d.key, parsed.problems());
+            assert!(
+                parsed.problems().is_empty(),
+                "{}: {:?}",
+                d.key,
+                parsed.problems()
+            );
         }
     }
 
@@ -1120,14 +1148,28 @@ mod tests {
     fn lists_render_the_way_the_game_writes_them() {
         let mut doc = WorldSettings::defaults();
         let text = doc.to_ini_text();
-        assert!(text.contains(",DenyTechnologyList=,"), "empty list keeps its '='");
+        assert!(
+            text.contains(",DenyTechnologyList=,"),
+            "empty list keeps its '='"
+        );
         assert!(!text.contains(",DenyTechnologyList,"));
-        doc.set("DenyTechnologyList", &json!(["PALBOX", "RepairBench"])).unwrap();
-        assert_eq!(doc.get("DenyTechnologyList"), Some("(\"PALBOX\",\"RepairBench\")"));
-        assert_eq!(doc.typed("DenyTechnologyList"), Some(json!(["PALBOX", "RepairBench"])));
+        doc.set("DenyTechnologyList", &json!(["PALBOX", "RepairBench"]))
+            .unwrap();
+        assert_eq!(
+            doc.get("DenyTechnologyList"),
+            Some("(\"PALBOX\",\"RepairBench\")")
+        );
+        assert_eq!(
+            doc.typed("DenyTechnologyList"),
+            Some(json!(["PALBOX", "RepairBench"]))
+        );
         assert!(doc.set("DenyTechnologyList", &json!(["bad id"])).is_err());
-        assert!(doc.set("CrossplayPlatforms", &json!(["Steam", "Switch"])).is_err());
-        doc.set("CrossplayPlatforms", &json!(["Steam", "PS5"])).unwrap();
+        assert!(
+            doc.set("CrossplayPlatforms", &json!(["Steam", "Switch"]))
+                .is_err()
+        );
+        doc.set("CrossplayPlatforms", &json!(["Steam", "PS5"]))
+            .unwrap();
         assert_eq!(doc.get("CrossplayPlatforms"), Some("(Steam,PS5)"));
     }
 
@@ -1137,13 +1179,24 @@ mod tests {
         let doc = WorldSettings::parse(text);
         let problems = doc.problems();
         for needle in ["ExpRate", "bIsPvP", "DeathPenalty", "BaseCampWorkerMaxNum"] {
-            assert!(problems.iter().any(|p| p.contains(needle)), "{needle}: {problems:?}");
+            assert!(
+                problems.iter().any(|p| p.contains(needle)),
+                "{needle}: {problems:?}"
+            );
         }
-        assert!(!problems.iter().any(|p| p.contains("ServerName") || p.contains("CrossplayPlatforms")));
+        assert!(
+            !problems
+                .iter()
+                .any(|p| p.contains("ServerName") || p.contains("CrossplayPlatforms"))
+        );
         // Unknown keys are not errors; they are shown and preserved.
         assert!(!problems.iter().any(|p| p.contains("Mystery")));
         let view = doc.describe();
-        let unknown = view.iter().filter(|v| v.unknown).map(|v| v.key.as_str()).collect::<Vec<_>>();
+        let unknown = view
+            .iter()
+            .filter(|v| v.unknown)
+            .map(|v| v.key.as_str())
+            .collect::<Vec<_>>();
         assert!(unknown.contains(&"Mystery"), "{unknown:?}");
         assert!(warnings(&doc, false).iter().any(|w| w.contains("ExpRate")));
     }

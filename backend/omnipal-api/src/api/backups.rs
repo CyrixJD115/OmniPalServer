@@ -44,7 +44,11 @@ fn command_hooks(pre_post: &Value) -> Option<Vec<String>> {
             .iter()
             .flat_map(|l| l.as_array().cloned().unwrap_or_default())
             .filter(|h| h["type"] == "command")
-            .map(|h| h["value"].as_str().map_or_else(|| h["value"].to_string(), String::from))
+            .map(|h| {
+                h["value"]
+                    .as_str()
+                    .map_or_else(|| h["value"].to_string(), String::from)
+            })
             .collect(),
     )
 }

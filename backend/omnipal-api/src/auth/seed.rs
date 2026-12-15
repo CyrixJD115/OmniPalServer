@@ -176,7 +176,12 @@ fn legacy_stock_permissions(name: &str) -> Vec<Vec<&'static str>> {
             "BACKUPS_RESTORE",
             "FILES_VIEW",
         ]],
-        "viewer" => vec![vec!["CONSOLE_VIEW", "SERVER_VIEW", "PLAYERS_VIEW", "AUDIT_VIEW"]],
+        "viewer" => vec![vec![
+            "CONSOLE_VIEW",
+            "SERVER_VIEW",
+            "PLAYERS_VIEW",
+            "AUDIT_VIEW",
+        ]],
         _ => vec![],
     }
 }
@@ -216,7 +221,8 @@ pub(super) fn seed_roles(store: &mut BTreeMap<String, Role>) {
                     role.color = stock.color.into();
                 }
                 if role.description.is_empty()
-                    || role.description == "Manages every instance and can delegate access, within owner-set quotas."
+                    || role.description
+                        == "Manages every instance and can delegate access, within owner-set quotas."
                 {
                     role.description = stock.description.into();
                 }
@@ -263,7 +269,12 @@ mod tests {
         let mut store = BTreeMap::new();
         store.insert("admin".into(), role("admin", PERMISSIONS_V2));
         seed_roles(&mut store);
-        assert!(!store["admin"].permissions.iter().any(|p| p == "INSTANCES_LIMITS"));
+        assert!(
+            !store["admin"]
+                .permissions
+                .iter()
+                .any(|p| p == "INSTANCES_LIMITS")
+        );
 
         // A customized admin (the owner deliberately granted limits plus a
         // subset of the rest) is never rewritten.
