@@ -9,6 +9,7 @@
   import type { EditInstanceForm } from '$lib/instances/forms';
   import { parseMounts } from '$lib/instances/forms';
   import { communityExposureWarning } from '$lib/instances/community';
+  import NetworkExposureFields from './NetworkExposureFields.svelte';
 
   let { editForm = $bindable(), instance, hostInfo, caps, roles, users = [], accessUser = $bindable(''), accessRoles = $bindable(new Set<string>(['viewer'])), onaddaccess, ontogglerole, onsave, onclose }: {
     editForm: EditInstanceForm;
@@ -122,9 +123,19 @@
           <input id="ei-image" bind:value={editForm.image} class="input w-full text-xs mt-1" />
           <label for="ei-bind-ip" class="block mt-3"><span class="text-[10px] uppercase tracking-wider text-muted">Bind IP (blank = all interfaces)</span>
             <input id="ei-bind-ip" bind:value={editForm.bindIp} placeholder="100.64.0.5 / 127.0.0.1" class="input w-full text-xs mt-1" />
-            <span class="block text-[10px] text-surface-500 mt-1">Requires the instance to be stopped to apply.</span>
+            <span class="block text-[10px] text-surface-500 mt-1">Where Public ports are published. Requires the instance to be stopped to apply.</span>
           </label>
         </div>
+        <NetworkExposureFields idPrefix="ei"
+          bind:gameExpose={editForm.gameExpose} bind:queryExpose={editForm.queryExpose}
+          bind:restExpose={editForm.restExpose} bind:restHostPort={editForm.restHostPort}
+          bind:rconExpose={editForm.rconExpose} bind:rconHostPort={editForm.rconHostPort}
+          bind:acknowledgeRisk={editForm.acknowledgeRisk}
+          bindIp={editForm.bindIp} gamePort={editForm.port} queryPort={editForm.queryPort}
+          restContainerPort={instance.network?.rest.container_port ?? 8212}
+          rconContainerPort={instance.network?.rcon.container_port ?? 25575}
+          rconEnabled={instance.network?.rcon.enabled ?? null}
+          before={{ rest: instance.docker?.rest?.expose ?? 'internal', rcon: instance.docker?.rcon?.expose ?? 'internal', bindIp: instance.docker?.bind_ip ?? '' }} />
         <div>
           <label for="ei-mounts" class="text-[10px] uppercase tracking-wider text-muted">Extra bind mounts (one host:container[:opts] per line)</label>
           <textarea id="ei-mounts" bind:value={editForm.mounts} rows="2" class="input w-full text-xs mt-1 font-mono"></textarea>
@@ -138,7 +149,7 @@
         <div>
           <label for="ei-ports" class="text-[10px] uppercase tracking-wider text-muted">Extra published ports (one host[:container][/tcp|udp] per line)</label>
           <textarea id="ei-ports" bind:value={editForm.ports} rows="2" placeholder={'17992/tcp\n17993/tcp\n17994:17993/tcp'} class="input w-full text-xs mt-1 font-mono"></textarea>
-          <span class="block text-[10px] text-surface-500 mt-1">Published on the bind IP like the game ports. RCON and the REST API stay inside the container unless listed here; PalDefender's API shares the REST port, so <code>17994:17993</code> gives it a second address.</span>
+          <span class="block text-[10px] text-surface-500 mt-1">Published on the bind IP. Use Network exposure above for the REST API and RCON. <code>host:container</code> maps a host port onto a port inside the container (e.g. <code>17994:17993</code> for PalDefender); the mod's RESTConfig.json must name the <em>container</em> side.</span>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>

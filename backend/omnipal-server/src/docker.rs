@@ -235,8 +235,13 @@ pub fn mount_args(
 
 /// Whether the panel itself runs inside a container (its paths then live on
 /// some host volume the daemon resolves differently).
-fn running_in_container() -> bool {
+pub(crate) fn running_in_container() -> bool {
     std::path::Path::new("/.dockerenv").exists()
+}
+
+/// [`running_in_container`] for other crates.
+pub fn in_container() -> bool {
+    running_in_container()
 }
 
 /// Map a mountinfo line's escaped fields back to raw text (space, tab,

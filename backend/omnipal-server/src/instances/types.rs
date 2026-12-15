@@ -261,9 +261,69 @@ impl PortPublish {
 /// Most extra ports one instance may publish.
 pub const MAX_EXTRA_PORTS: usize = 16;
 
+/// Who can reach one of an instance's container ports from outside the
+/// container. The panel itself never needs a published port: it reaches the
+/// REST API and RCON through `docker exec`, so `Internal` keeps every panel
+/// feature working.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Exposure {
+    /// Not published: reachable only inside the container.
+    #[default]
+    Internal,
+    /// Published on 127.0.0.1: programs on this host only.
+    Local,
+    /// Published on the instance's bind IP, or on every interface when none
+    /// is set. Reaching it from the internet still needs a port forward.
+    Public,
+}
+
+impl Exposure {
+    pub fn public() -> Self {
+        Self::Public
+    }
+    pub fn is_published(self) -> bool {
+        self != Self::Internal
+    }
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Internal => "internal",
+            Self::Local => "local",
+            Self::Public => "public",
+        }
+    }
+    /// The host address Docker publishes on: `None` = every interface.
+    /// `None` is also returned for `Internal`, which publishes nothing.
+    pub fn host_ip(self, bind_ip: Option<&str>) -> Option<std::net::IpAddr> {
+        match self {
+            Self::Internal => None,
+            Self::Local => Some(std::net::Ipv4Addr::LOCALHOST.into()),
+            Self::Public => bind_ip.and_then(|ip| ip.trim().parse().ok()),
+        }
+    }
+}
+
+/// A TCP service inside the container whose exposure the operator picks
+/// (the game's REST API, RCON). The container-side port is the one the
+/// game's PalWorldSettings.ini configures; `host_port` is where it appears
+/// on the host when published.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ServicePort {
+    #[serde(default)]
+    pub expose: Exposure,
+    /// Host-side port. Required (non-zero) when `expose` publishes it.
+    #[serde(default)]
+    pub host_port: u16,
+}
+
+/// The game's REST API (`RESTAPIPort`).
+pub const SERVICE_REST: &str = "REST API";
+/// The game's RCON (`RCONPort`).
+pub const SERVICE_RCON: &str = "RCON";
+
 /// Per-instance Docker options. Optional: every field falls back to the
 /// panel-level defaults.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DockerConfig {
     /// Image override; `None` uses the panel default
     /// (`omnipal-palworld:psp-…`, built from the vendored
@@ -274,14 +334,41 @@ pub struct DockerConfig {
     /// spec each. Host paths require `DOCKER_ALLOW_HOST_MOUNTS`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_mounts: Vec<String>,
-    /// Publish the game/query ports on this IP only (e.g. a tailscale
-    /// address or 127.0.0.1). Empty/None publishes on every interface.
+    /// The address `Public` ports are published on (e.g. a tailscale
+    /// address). Empty/None publishes them on every interface.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bind_ip: Option<String>,
-    /// Extra ports published on the container (RCON, REST, aliases), on
+    /// Extra ports published on the container (aliases, mod ports), on
     /// `bind_ip` like the game ports. Applied at the next container start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_ports: Vec<PortPublish>,
+    /// Who can reach the game (join) port. Public by default: players need it.
+    #[serde(default = "Exposure::public")]
+    pub game_expose: Exposure,
+    /// Who can reach the Steam query port. Public by default.
+    #[serde(default = "Exposure::public")]
+    pub query_expose: Exposure,
+    /// The game's REST API: inside the container only by default.
+    #[serde(default)]
+    pub rest: ServicePort,
+    /// RCON: inside the container only by default.
+    #[serde(default)]
+    pub rcon: ServicePort,
+}
+
+impl Default for DockerConfig {
+    fn default() -> Self {
+        Self {
+            image: None,
+            extra_mounts: Vec::new(),
+            bind_ip: None,
+            extra_ports: Vec::new(),
+            game_expose: Exposure::Public,
+            query_expose: Exposure::Public,
+            rest: ServicePort::default(),
+            rcon: ServicePort::default(),
+        }
+    }
 }
 
 impl DockerConfig {
@@ -332,8 +419,105 @@ impl DockerConfig {
                 p.proto.as_str()
             );
         }
+        for (name, service) in [(SERVICE_REST, &self.rest), (SERVICE_RCON, &self.rcon)] {
+            anyhow::ensure!(
+                !service.expose.is_published() || service.host_port > 0,
+                "the {name} is exposed but has no host port; pick one between 1 and 65535"
+            );
+        }
         Ok(())
     }
+
+    /// The services exposed beyond this host's loopback or the container:
+    /// REST/RCON published `Local` or `Public`, by name.
+    pub fn exposed_services(&self) -> Vec<(&'static str, Exposure, u16)> {
+        [(SERVICE_REST, self.rest), (SERVICE_RCON, self.rcon)]
+            .into_iter()
+            .filter(|(_, s)| s.expose.is_published())
+            .map(|(n, s)| (n, s.expose, s.host_port))
+            .collect()
+    }
+}
+
+/// One port an instance's container publishes on the host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostPublish {
+    /// What it is: "game", "query", "REST API", "RCON" or "extra".
+    pub label: &'static str,
+    /// Host address; `None` = every interface.
+    pub ip: Option<std::net::IpAddr>,
+    pub host: u16,
+    /// Container-side port; `None` for the REST API and RCON, whose
+    /// container port lives in PalWorldSettings.ini.
+    pub container: Option<u16>,
+    pub proto: PortProto,
+}
+
+impl HostPublish {
+    /// The `docker run -p` value: `[ip:]host:container/proto`, IPv6
+    /// addresses bracketed. `container_fallback` fills in a REST/RCON
+    /// container port (from PalWorldSettings.ini).
+    pub fn spec(&self, container_fallback: u16) -> String {
+        let prefix = match self.ip {
+            None => String::new(),
+            Some(std::net::IpAddr::V4(ip)) => format!("{ip}:"),
+            Some(std::net::IpAddr::V6(ip)) => format!("[{ip}]:"),
+        };
+        format!(
+            "{prefix}{}:{}/{}",
+            self.host,
+            self.container.unwrap_or(container_fallback),
+            self.proto.as_str()
+        )
+    }
+}
+
+/// Every port a container with these options publishes on the host: game
+/// and query (UDP) unless kept internal, the REST API and RCON (TCP) when
+/// exposed, then the extra ports (on the bind IP).
+pub fn publishes_for(docker: &DockerConfig, game_port: u16, query_port: u16) -> Vec<HostPublish> {
+    let bind = docker.bind_ip.as_deref();
+    let mut out = Vec::new();
+    if docker.game_expose.is_published() {
+        out.push(HostPublish {
+            label: "game",
+            ip: docker.game_expose.host_ip(bind),
+            host: game_port,
+            container: Some(game_port),
+            proto: PortProto::Udp,
+        });
+    }
+    if query_port > 0 && docker.query_expose.is_published() {
+        out.push(HostPublish {
+            label: "query",
+            ip: docker.query_expose.host_ip(bind),
+            host: query_port,
+            container: Some(query_port),
+            proto: PortProto::Udp,
+        });
+    }
+    for (label, service) in [(SERVICE_REST, docker.rest), (SERVICE_RCON, docker.rcon)] {
+        if service.expose.is_published() {
+            out.push(HostPublish {
+                label,
+                ip: service.expose.host_ip(bind),
+                host: service.host_port,
+                container: None,
+                proto: PortProto::Tcp,
+            });
+        }
+    }
+    let extra_ip = bind.and_then(|ip| ip.trim().parse().ok());
+    for p in &docker.extra_ports {
+        out.push(HostPublish {
+            label: "extra",
+            ip: extra_ip,
+            host: p.host,
+            container: Some(p.container_port()),
+            proto: p.proto,
+        });
+    }
+    out
 }
 
 /// The Palworld-specific per-instance configuration: launch flags, UE4SS,
@@ -479,15 +663,22 @@ impl InstanceRecord {
     pub fn paths(&self, data_dir: &std::path::Path) -> InstancePaths {
         InstancePaths::new(data_dir, &self.id)
     }
-    /// Every `(host port, protocol)` this instance's container publishes:
-    /// the game and query ports (UDP) plus the extra ports.
+    /// The instance's Docker options, defaults filled in.
+    pub fn docker_config(&self) -> DockerConfig {
+        self.docker.clone().unwrap_or_default()
+    }
+    /// Every port this instance's container publishes on the host, with its
+    /// address: game and query (UDP) unless kept internal, the REST API and
+    /// RCON (TCP) when exposed, then the extra ports.
+    pub fn publishes(&self) -> Vec<HostPublish> {
+        publishes_for(&self.docker_config(), self.port, self.palworld.query_port)
+    }
+    /// Every `(host port, protocol)` this instance's container publishes.
     pub fn host_ports(&self) -> Vec<(u16, PortProto)> {
-        let mut out = vec![(self.port, PortProto::Udp)];
-        if self.palworld.query_port > 0 {
-            out.push((self.palworld.query_port, PortProto::Udp));
-        }
-        out.extend(self.extra_host_ports());
-        out
+        self.publishes()
+            .into_iter()
+            .map(|p| (p.host, p.proto))
+            .collect()
     }
     /// The `(host port, protocol)` of each extra port only.
     pub fn extra_host_ports(&self) -> Vec<(u16, PortProto)> {
@@ -496,18 +687,32 @@ impl InstanceRecord {
             .map(|d| d.extra_ports.iter().map(|p| (p.host, p.proto)).collect())
             .unwrap_or_default()
     }
-    /// An extra port that lands on this instance's own game or query port.
+    /// Ports of this one instance that collide with each other: the game and
+    /// query ports share the container's network (published or not), and no
+    /// host port may be published twice on one protocol.
     pub fn validate_ports(&self) -> anyhow::Result<()> {
-        let Some(docker) = &self.docker else {
-            return Ok(());
-        };
-        for p in &docker.extra_ports {
-            anyhow::ensure!(
-                !(p.proto == PortProto::Udp
-                    && (p.host == self.port || p.host == self.palworld.query_port)),
-                "extra port {} collides with this instance's game or query port",
-                p.spec()
-            );
+        anyhow::ensure!(
+            self.port == 0 || self.port != self.palworld.query_port,
+            "the game port and the query port must differ (both are UDP port {})",
+            self.port
+        );
+        let mut seen: Vec<&HostPublish> = Vec::new();
+        let published = self.publishes();
+        for p in &published {
+            if p.host == 0 {
+                // Auto-allocated later (game/query on create).
+                continue;
+            }
+            if let Some(first) = seen.iter().find(|s| s.host == p.host && s.proto == p.proto) {
+                anyhow::bail!(
+                    "host port {}/{} is used twice by this instance (the {} port and the {} port)",
+                    p.host,
+                    p.proto.as_str(),
+                    first.label,
+                    p.label
+                );
+            }
+            seen.push(p);
         }
         Ok(())
     }
@@ -697,6 +902,7 @@ mod tests {
                     proto: PortProto::Tcp,
                 },
             ],
+            ..Default::default()
         };
         assert!(ok.validate().is_ok());
         assert_eq!(ok.extra_ports[0].spec(), "17992:17992/tcp");
@@ -744,6 +950,7 @@ mod tests {
                 extra_mounts: vec![],
                 bind_ip: None,
                 extra_ports: vec![],
+                ..Default::default()
             }
             .validate()
             .is_err()
@@ -754,6 +961,7 @@ mod tests {
                 extra_mounts: vec!["/a:relative".into()],
                 bind_ip: None,
                 extra_ports: vec![],
+                ..Default::default()
             }
             .validate()
             .is_err()
@@ -764,6 +972,7 @@ mod tests {
                 extra_mounts: vec![],
                 bind_ip: Some("not-an-ip".into()),
                 extra_ports: vec![],
+                ..Default::default()
             }
             .validate()
             .is_err()
@@ -839,6 +1048,92 @@ mod tests {
         assert!(clash.validate_ports().is_err());
         clash.docker.as_mut().unwrap().extra_ports[0].proto = PortProto::Tcp;
         assert!(clash.validate_ports().is_ok());
+    }
+
+    #[test]
+    fn exposure_decides_what_is_published() {
+        let mut record: InstanceRecord =
+            serde_yaml::from_str("id: x\nname: X\nowner: o\ncreated_at: ''\nport: 8211\n").unwrap();
+        // No docker section: game + query public on every interface, REST
+        // and RCON stay inside the container.
+        let specs = |r: &InstanceRecord| -> Vec<String> {
+            r.publishes().iter().map(|p| p.spec(8212)).collect()
+        };
+        assert_eq!(specs(&record), ["8211:8211/udp", "27015:27015/udp"]);
+        // An old record's docker section (no exposure keys) keeps the game
+        // ports public.
+        let old: DockerConfig = serde_yaml::from_str("bind_ip: 100.64.0.5\n").unwrap();
+        assert_eq!(old.game_expose, Exposure::Public);
+        assert_eq!(old.rest.expose, Exposure::Internal);
+        record.docker = Some(old);
+        assert_eq!(
+            specs(&record),
+            ["100.64.0.5:8211:8211/udp", "100.64.0.5:27015:27015/udp"]
+        );
+        // REST on this host only, RCON public on the bind IP, query hidden.
+        let docker = record.docker.as_mut().unwrap();
+        docker.rest = ServicePort {
+            expose: Exposure::Local,
+            host_port: 18212,
+        };
+        docker.rcon = ServicePort {
+            expose: Exposure::Public,
+            host_port: 25575,
+        };
+        docker.query_expose = Exposure::Internal;
+        assert!(docker.validate().is_ok());
+        let published = record.publishes();
+        assert_eq!(
+            published.iter().map(|p| p.spec(9999)).collect::<Vec<_>>(),
+            [
+                "100.64.0.5:8211:8211/udp",
+                "127.0.0.1:18212:9999/tcp",
+                "100.64.0.5:25575:9999/tcp"
+            ]
+        );
+        assert_eq!(record.docker_config().exposed_services().len(), 2);
+        // IPv6 bind addresses are bracketed for docker -p.
+        record.docker.as_mut().unwrap().bind_ip = Some("fd7a::5".into());
+        assert_eq!(record.publishes()[0].spec(0), "[fd7a::5]:8211:8211/udp");
+        // Exposed without a host port is refused.
+        let mut bad = record.docker_config();
+        bad.rest.host_port = 0;
+        assert!(bad.validate().is_err());
+        // Internal needs no host port.
+        bad.rest.expose = Exposure::Internal;
+        assert!(bad.validate().is_ok());
+    }
+
+    #[test]
+    fn one_instance_cannot_publish_a_host_port_twice() {
+        let mut record: InstanceRecord =
+            serde_yaml::from_str("id: x\nname: X\nowner: o\ncreated_at: ''\nport: 8211\n").unwrap();
+        assert!(record.validate_ports().is_ok());
+        let docker = DockerConfig {
+            rest: ServicePort {
+                expose: Exposure::Public,
+                host_port: 25575,
+            },
+            rcon: ServicePort {
+                expose: Exposure::Local,
+                host_port: 25575,
+            },
+            ..Default::default()
+        };
+        record.docker = Some(docker);
+        let err = record.validate_ports().unwrap_err().to_string();
+        assert!(err.contains("REST API") && err.contains("RCON"), "{err}");
+        // Game and query on the same number collide even when unpublished.
+        let mut same: InstanceRecord = serde_yaml::from_str(
+            "id: x\nname: X\nowner: o\ncreated_at: ''\nport: 9000\npalworld:\n  query_port: 9000\n",
+        )
+        .unwrap();
+        same.docker = Some(DockerConfig {
+            game_expose: Exposure::Internal,
+            query_expose: Exposure::Internal,
+            ..Default::default()
+        });
+        assert!(same.validate_ports().is_err());
     }
 
     #[test]

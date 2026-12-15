@@ -110,6 +110,70 @@ fn explain(failure: omnipal_server::palworld::rest::PdFailure, port: u16) -> Api
     }
 }
 
+/// Why nothing answered on PalDefender's configured `port` inside the
+/// container, from what is actually there: a host-side alias port put in
+/// RESTConfig.json by mistake, the game's own REST port, and the ports
+/// something really listens on in the container right now.
+async fn refused_detail(svc: &Instance, port: u16) -> String {
+    let record = svc.record();
+    let ini = WorldSettings::parse(
+        &std::fs::read_to_string(svc.paths.palworld_settings_path()).unwrap_or_default(),
+    );
+    let mut out = Vec::new();
+    // The usual mistake: `17994:17993` publishes container port 17993 on host
+    // port 17994, and 17994 ends up in RESTConfig.json. The mod listens
+    // inside the container, so it needs the container side.
+    let docker = record.docker_config();
+    if let Some(alias) = docker.extra_ports.iter().find(|p| {
+        p.proto == omnipal_server::instances::PortProto::Tcp
+            && p.host == port
+            && p.container_port() != port
+    }) {
+        out.push(format!(
+            "{port} is a HOST port of this instance (published to container port {c}). \
+             RESTConfig.json must name the port inside the container: set its Port to {c} \
+             and restart.",
+            c = alias.container_port()
+        ));
+    }
+    if docker.rest.expose.is_published()
+        && docker.rest.host_port == port
+        && ini.rest_api_port() != port
+    {
+        out.push(format!(
+            "{port} is the host port the game's REST API is exposed on, not a port inside the \
+             container."
+        ));
+    }
+    if let Some(listening) = omnipal_server::instances::container_tcp_listeners(
+        &omnipal_server::instances::container_name(&record.id),
+    )
+    .await
+    {
+        let named: Vec<String> = listening
+            .iter()
+            .map(|p| {
+                if *p == ini.rest_api_port() {
+                    format!("{p} (the game's REST API)")
+                } else if ini.rcon_enabled() && *p == ini.rcon_port() {
+                    format!("{p} (RCON)")
+                } else {
+                    p.to_string()
+                }
+            })
+            .collect();
+        out.push(if named.is_empty() {
+            "Nothing listens on any TCP port inside the container yet (still booting?).".to_owned()
+        } else {
+            format!(
+                "Listening on TCP inside the container right now: {}.",
+                named.join(", ")
+            )
+        });
+    }
+    out.join(" ")
+}
+
 /// One proxied PalDefender route. `GET` relays as-is; `POST` forwards the
 /// JSON body. Upstream errors come back with the mod's own code and message
 /// and, for the ambiguous ones, what they actually mean here.
@@ -145,11 +209,24 @@ pub(super) async fn proxy(
     };
     let method = if *m == Method::GET { "GET" } else { "POST" };
     let body = (*m == Method::POST).then(|| b.to_string());
-    let reply = svc
+    let reply = match svc
         .rest
         .pdapi(config.port, &token, method, route, body.as_deref())
         .await
-        .map_err(|e| explain(e, config.port))?;
+    {
+        Ok(reply) => reply,
+        Err(e) => {
+            let refused = matches!(e, omnipal_server::palworld::rest::PdFailure::Refused);
+            let mut err = explain(e, config.port);
+            if refused {
+                let detail = refused_detail(svc, config.port).await;
+                if !detail.is_empty() {
+                    err.message = format!("{} {detail}", err.message);
+                }
+            }
+            return Err(err);
+        }
+    };
     if (200..300).contains(&reply.status) {
         let value: Value =
             serde_json::from_str(&reply.body).unwrap_or_else(|_| json!({"raw": reply.body}));
@@ -248,11 +325,34 @@ pub(super) async fn rest_configure(
     // The game's own REST port belongs to the game's HTTP server; PalDefender
     // binding to it serves nothing while its log still says "OK" (the
     // silent port conflict from the field report).
-    let game_rest = WorldSettings::parse(
+    let ini = WorldSettings::parse(
         &std::fs::read_to_string(svc.paths.palworld_settings_path()).unwrap_or_default(),
-    )
-    .get("RESTAPIPort")
-    .and_then(|p| p.parse::<u16>().ok());
+    );
+    let game_rest = ini.get("RESTAPIPort").and_then(|p| p.parse::<u16>().ok());
+    // RCON listens in the same container on TCP too: one of them would lose.
+    if let Some(port) = port
+        && ini.rcon_enabled()
+        && ini.rcon_port() == port
+    {
+        return Err(ApiError::bad(format!(
+            "Port {port} is RCON's port inside the container; PalDefender needs a port of its own. \
+             Its default is 17993."
+        )));
+    }
+    // A host-side alias (`17994:17993`) is not where the mod listens.
+    if let Some(port) = port
+        && let Some(alias) = svc.record().docker_config().extra_ports.iter().find(|p| {
+            p.proto == omnipal_server::instances::PortProto::Tcp
+                && p.host == port
+                && p.container_port() != port
+        })
+    {
+        return Err(ApiError::bad(format!(
+            "Port {port} is a host port of this instance, published to container port {c}. \
+             PalDefender listens inside the container: use {c} here.",
+            c = alias.container_port()
+        )));
+    }
     if let Some(port) = port
         && game_rest == Some(port)
     {
@@ -446,8 +546,16 @@ pub(super) async fn rest_test(svc: &Arc<Instance>) -> Result<Value> {
                 omnipal_server::palworld::rest::PdFailure::AuthRejected => "rejected",
                 omnipal_server::palworld::rest::PdFailure::Transport(..) => "transport",
             };
+            let refused = matches!(failure, omnipal_server::palworld::rest::PdFailure::Refused);
             let explained = explain(failure, config.port);
-            problem(&mut report, code, explained.message);
+            let mut message = explained.message;
+            if refused {
+                let detail = refused_detail(svc, config.port).await;
+                if !detail.is_empty() {
+                    message = format!("{message} {detail}");
+                }
+            }
+            problem(&mut report, code, message);
         }
     }
     Ok(report)

@@ -605,6 +605,16 @@ impl WorldSettings {
             .and_then(|v| v.parse().ok())
             .unwrap_or(8212)
     }
+    /// `RCONEnabled` (off unless the ini says True).
+    pub fn rcon_enabled(&self) -> bool {
+        self.get("RCONEnabled")
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+    }
+    pub fn rcon_port(&self) -> u16 {
+        self.get("RCONPort")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(25575)
+    }
 
     pub fn to_ini_text(&self) -> String {
         let mut text = String::from("[");
@@ -940,6 +950,13 @@ pub fn validate_for_start(document: &WorldSettings) -> anyhow::Result<()> {
     );
     let port = document.rest_api_port();
     anyhow::ensure!((1..=65535).contains(&port), "RESTAPIPort {port} is invalid");
+    // Both are TCP listeners in the same container: the second one to bind
+    // fails, and the game does not say so.
+    anyhow::ensure!(
+        !document.rcon_enabled() || document.rcon_port() != port,
+        "RCONPort and RESTAPIPort are both TCP port {port} inside the container; \
+         change one of them in World Settings"
+    );
     anyhow::ensure!(
         !document.admin_password().is_empty(),
         "AdminPassword must not be empty (the panel generates one on instance create)"

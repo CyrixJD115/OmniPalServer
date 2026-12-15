@@ -29,12 +29,10 @@ pub(super) struct RunSpec {
     pub restart: &'static str,
     pub memory_mb: Option<u64>,
     pub cpus: Option<f64>,
-    pub game_port: u16,
-    pub query_port: u16,
-    /// Publish the ports on this IP only; None = every interface.
-    pub bind_ip: Option<String>,
-    /// Extra publishes (RCON, REST, aliases) as `host:container/proto`.
-    pub extra_ports: Vec<String>,
+    /// Every `-p` value: `[ip:]host:container/proto`. Only what the
+    /// instance's exposure settings publish; the REST API and RCON stay
+    /// inside the container unless exposed.
+    pub ports: Vec<String>,
     pub mounts: Vec<String>,
     pub env: Vec<(String, String)>,
     pub stop_grace: u64,
@@ -137,6 +135,7 @@ pub(super) fn docker_run_args(
         config.docker_allow_host_mounts,
         &ctx.docker.extra_mounts,
     )?;
+    let ports = publish_specs(ctx, &ini.0);
     let spec = RunSpec {
         container: container.clone(),
         image,
@@ -147,10 +146,7 @@ pub(super) fn docker_run_args(
         },
         memory_mb: ctx.resources.memory_mb,
         cpus: ctx.resources.cpus,
-        game_port: ctx.game_port,
-        query_port: ctx.query_port,
-        bind_ip: ctx.docker.bind_ip.clone(),
-        extra_ports: ctx.docker.extra_ports.iter().map(|p| p.spec()).collect(),
+        ports,
         mounts,
         env: pairs.into_iter().collect(),
         stop_grace: stop_grace(settings),
@@ -158,8 +154,36 @@ pub(super) fn docker_run_args(
     Ok(run_args(&spec))
 }
 
+/// Every port the instance publishes, resolved against the ini (the REST
+/// API's and RCON's container ports live there).
+pub(super) fn publishes(
+    ctx: &LaunchContext,
+    ini: &crate::palworld::settings::WorldSettings,
+) -> Vec<(crate::instances::HostPublish, u16)> {
+    crate::instances::publishes_for(&ctx.docker, ctx.game_port, ctx.query_port)
+        .into_iter()
+        .map(|p| {
+            let container = p.container.unwrap_or(match p.label {
+                crate::instances::SERVICE_RCON => ini.rcon_port(),
+                _ => ini.rest_api_port(),
+            });
+            (p, container)
+        })
+        .collect()
+}
+
+fn publish_specs(
+    ctx: &LaunchContext,
+    ini: &crate::palworld::settings::WorldSettings,
+) -> Vec<String> {
+    publishes(ctx, ini)
+        .iter()
+        .map(|(p, container)| p.spec(*container))
+        .collect()
+}
+
 /// `(WorldSettings, admin_password)` read synchronously from the ini path.
-fn tokio_ini_snapshot(
+pub(super) fn tokio_ini_snapshot(
     path: &std::path::Path,
 ) -> (crate::palworld::settings::WorldSettings, String) {
     let text = std::fs::read_to_string(path).unwrap_or_default();
@@ -197,26 +221,12 @@ pub(super) fn run_args(spec: &RunSpec) -> Vec<std::ffi::OsString> {
         args.push("-e".into());
         args.push(format!("{k}={v}").into());
     }
-    // The game and query ports are always published. The REST API and RCON
-    // stay inside the container (the panel reaches them through docker
-    // exec) unless the instance lists them in `docker.extra_ports`.
-    // bind_ip pins the publication to one interface (tailscale/loopback):
+    // Only what the exposure settings publish (see `RunSpec::ports`).
+    // A bind IP pins a publication to one interface (tailscale/loopback):
     // Docker's DNAT otherwise bypasses host firewalls for 0.0.0.0 binds.
-    let prefix = spec
-        .bind_ip
-        .as_deref()
-        .filter(|ip| !ip.trim().is_empty())
-        .map(|ip| format!("{}:", ip.trim()))
-        .unwrap_or_default();
-    args.push("-p".into());
-    args.push(format!("{}{}:{}/udp", prefix, spec.game_port, spec.game_port).into());
-    if spec.query_port > 0 {
+    for port in &spec.ports {
         args.push("-p".into());
-        args.push(format!("{}{}:{}/udp", prefix, spec.query_port, spec.query_port).into());
-    }
-    for extra in &spec.extra_ports {
-        args.push("-p".into());
-        args.push(format!("{prefix}{extra}").into());
+        args.push(port.clone().into());
     }
     for mount in &spec.mounts {
         args.push("-v".into());
@@ -329,10 +339,7 @@ mod docker_args_tests {
             restart: "unless-stopped",
             memory_mb: Some(16384),
             cpus: Some(4.0),
-            game_port: 8211,
-            query_port: 27015,
-            bind_ip: None,
-            extra_ports: vec![],
+            ports: vec!["8211:8211/udp".into(), "27015:27015/udp".into()],
             mounts: vec!["/data/instances/t/game:/palworld".into()],
             env: vec![
                 ("PORT".into(), "8211".into()),
@@ -364,10 +371,11 @@ mod docker_args_tests {
         assert_eq!(args[memory + 1], "16384m");
         let cpus = args.iter().position(|a| a == "--cpus").unwrap();
         assert_eq!(args[cpus + 1], "4");
-        assert!(args.contains(&"-p".to_string()));
-        assert!(args.contains(&"8211:8211/udp".to_string()));
-        assert!(args.contains(&"27015:27015/udp".to_string()));
-        // No REST port is ever published.
+        for p in ["8211:8211/udp", "27015:27015/udp"] {
+            let at = args.iter().position(|a| a == p).unwrap();
+            assert_eq!(args[at - 1], "-p");
+        }
+        // No REST port is published unless the spec lists it.
         assert!(!args.iter().any(|a| a.contains("8212")));
         assert!(args.contains(&"/data/instances/t/game:/palworld".to_string()));
         // One tree: nothing is mounted over a part of /palworld.
@@ -382,51 +390,22 @@ mod docker_args_tests {
     }
 
     #[test]
-    fn bind_ip_pins_the_publication() {
+    fn no_ports_means_no_publish_flags() {
         let mut s = spec();
-        s.bind_ip = Some("100.64.0.5".into());
+        s.ports.clear();
         let args = plain(&run_args(&s));
-        assert!(args.contains(&"100.64.0.5:8211:8211/udp".to_string()));
-        assert!(args.contains(&"100.64.0.5:27015:27015/udp".to_string()));
-        // Unset means every interface (the old behavior).
-        let mut s = spec();
-        s.bind_ip = None;
-        let args = plain(&run_args(&s));
-        assert!(args.contains(&"8211:8211/udp".to_string()));
-        assert!(args.contains(&"27015:27015/udp".to_string()));
-        assert!(!args.iter().any(|a| a.starts_with("100.64.0.5:")));
-    }
-
-    #[test]
-    fn extra_ports_are_published_on_the_bind_ip() {
-        let mut s = spec();
-        s.extra_ports = vec![
-            "17992:17992/tcp".into(),
-            "17993:17993/tcp".into(),
-            "17994:17993/tcp".into(),
-        ];
-        let args = plain(&run_args(&s));
-        for p in ["17992:17992/tcp", "17993:17993/tcp", "17994:17993/tcp"] {
-            let at = args.iter().position(|a| a == p).unwrap();
-            assert_eq!(args[at - 1], "-p");
-        }
-        s.bind_ip = Some("100.64.0.5".into());
-        let args = plain(&run_args(&s));
-        assert!(args.contains(&"100.64.0.5:17994:17993/tcp".to_string()));
-        // Still before the image, which stays last.
+        assert!(!args.iter().any(|a| a == "-p"));
         assert_eq!(args.last().unwrap(), "omnipal-palworld:test");
     }
 
     #[test]
-    fn limits_and_query_port_are_optional() {
+    fn limits_are_optional() {
         let mut s = spec();
         s.memory_mb = None;
         s.cpus = None;
-        s.query_port = 0;
         let args = plain(&run_args(&s));
         assert!(!args.iter().any(|a| a == "--memory"));
         assert!(!args.iter().any(|a| a == "--cpus"));
-        assert!(!args.iter().any(|a| a == "27015:27015/udp"));
         let mut s = spec();
         s.restart = "no";
         let args = plain(&run_args(&s));

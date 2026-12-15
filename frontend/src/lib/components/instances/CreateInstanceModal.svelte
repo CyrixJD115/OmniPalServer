@@ -8,6 +8,7 @@
   import type { HostInfo } from '$types/index';
   import type { CreateInstanceForm } from '$lib/instances/forms';
   import { communityExposureWarning } from '$lib/instances/community';
+  import NetworkExposureFields from './NetworkExposureFields.svelte';
 
   let { form = $bindable(), hostInfo, creating, canSetResources = false, oncreate, onclose }: {
     form: CreateInstanceForm;
@@ -74,9 +75,16 @@
           <input id="ci-image" bind:value={form.image} placeholder="omnipal-palworld:psp-…" class="input w-full text-xs mt-1" />
           <label for="ci-bind-ip" class="block mt-3"><span class="text-[10px] uppercase tracking-wider text-muted">Bind IP (blank = all interfaces)</span>
             <input id="ci-bind-ip" bind:value={form.bindIp} placeholder="100.64.0.5 / 127.0.0.1" class="input w-full text-xs mt-1" />
-            <span class="block text-[10px] text-surface-500 mt-1">Pin the published game ports to one interface (e.g. your tailscale IP) — Docker otherwise exposes them on every interface.</span>
+            <span class="block text-[10px] text-surface-500 mt-1">Where Public ports are published (e.g. your tailscale IP). Blank = every interface, which Docker opens past host firewalls.</span>
           </label>
         </div>
+        <NetworkExposureFields idPrefix="ci"
+          bind:gameExpose={form.gameExpose} bind:queryExpose={form.queryExpose}
+          bind:restExpose={form.restExpose} bind:restHostPort={form.restHostPort}
+          bind:rconExpose={form.rconExpose} bind:rconHostPort={form.rconHostPort}
+          bind:acknowledgeRisk={form.acknowledgeRisk}
+          bindIp={form.bindIp} gamePort={form.gamePort} queryPort={form.queryPort}
+          before={{ rest: 'internal', rcon: 'internal', bindIp: '' }} />
         <div>
           <label for="ci-mounts" class="text-[10px] uppercase tracking-wider text-muted">Extra bind mounts (one host:container[:opts] per line)</label>
           <textarea id="ci-mounts" bind:value={form.mounts} rows="2" placeholder="/mnt/pal/shared:/palworld/shared:ro" class="input w-full text-xs mt-1 font-mono"></textarea>
@@ -84,7 +92,7 @@
         <div>
           <label for="ci-ports" class="text-[10px] uppercase tracking-wider text-muted">Extra published ports (one host[:container][/tcp|udp] per line)</label>
           <textarea id="ci-ports" bind:value={form.ports} rows="2" placeholder={'17992/tcp\n17993/tcp\n17994:17993/tcp'} class="input w-full text-xs mt-1 font-mono"></textarea>
-          <span class="block text-[10px] text-surface-500 mt-1">Published on the bind IP like the game ports. RCON and the REST API stay inside the container unless listed here; PalDefender's API shares the REST port, so <code>17994:17993</code> gives it a second address.</span>
+          <span class="block text-[10px] text-surface-500 mt-1">Published on the bind IP. Use Network exposure above for the REST API and RCON. <code>host:container</code> maps a host port onto a port inside the container (e.g. <code>17994:17993</code> for PalDefender); the mod's RESTConfig.json must name the <em>container</em> side.</span>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>

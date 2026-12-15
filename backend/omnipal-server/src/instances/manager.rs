@@ -6,8 +6,9 @@ use super::builder::{build_instance, create_record, launch_context};
 use super::capabilities::DeployCapabilities;
 use super::capabilities::probe_capabilities;
 use super::helpers::container_name;
-use super::ports::{ensure_instance_port, port_bindable, ports_overlap, tcp_port_bindable};
-use super::types::{InstanceRecord, PortProto};
+use super::hostports::{HostPorts, Wanted};
+use super::ports::{ensure_instance_port, port_bindable, ports_overlap};
+use super::types::{HostPublish, InstanceRecord, PortProto};
 use crate::palworld::{engine::EngineIni, settings::WorldSettings};
 use crate::server::Status;
 use anyhow::{Context, bail};
@@ -296,14 +297,16 @@ impl InstanceManager {
     }
 
     /// Check that no LIVE instance claims any host port `record` publishes
-    /// (game, query, extras), and that the host can bind the game port and
-    /// every port in `fresh` (newly added extras) right now. Takes
-    /// (record, claims) pairs so callers can hold the manager write lock.
+    /// (game, query, REST/RCON when exposed, extras), and that nothing on
+    /// the host — another container, the panel, any program — holds the
+    /// ports in `probe` right now. The host view comes from Docker and the
+    /// host's own socket tables, so it holds when the panel itself runs in
+    /// a container. Takes (record, claims) pairs so callers can hold the
+    /// manager write lock.
     async fn ensure_port_free(
         &self,
         record: &InstanceRecord,
-        probe_game: bool,
-        fresh: &[HostPort],
+        probe: &[HostPublish],
         claims: &[(InstanceRecord, PortClaims)],
     ) -> anyhow::Result<()> {
         record.validate_ports()?;
@@ -322,39 +325,38 @@ impl InstanceManager {
                     other.port,
                     other.palworld.query_port,
                     if claims.ports.len() > 2 {
-                        ", plus its extra ports"
+                        ", plus its other published ports"
                     } else {
                         ""
                     },
                 );
             }
         }
-        // Published ports bind through the daemon, which reports failures
-        // only at `docker run`; probe them now for an early, clear error.
-        anyhow::ensure!(
-            !probe_game || port_bindable(record.port).await,
-            "UDP port {} is not available on this host",
-            record.port
-        );
-        for &(port, proto) in fresh {
-            let free = match proto {
-                PortProto::Tcp => tcp_port_bindable(port).await,
-                PortProto::Udp => port_bindable(port).await,
-            };
-            anyhow::ensure!(
-                free,
-                "{} port {port} is not available on this host",
-                proto.as_str().to_uppercase()
-            );
+        if probe.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        // Published ports bind through the daemon, which reports failures
+        // only at `docker run`; check them now for an early, clear error.
+        let wanted: Vec<Wanted> = probe
+            .iter()
+            .map(|p| Wanted {
+                ip: p.ip,
+                port: p.host,
+                proto: p.proto,
+                label: p.label.to_owned(),
+            })
+            .collect();
+        HostPorts::snapshot(Some(&container_name(&record.id)))
+            .await
+            .ensure_free(&wanted)
+            .await
     }
 
     /// Auto-allocate the lowest free game port at or above 8211, together
     /// with the query port derived from it. Ports are first chosen clear of
     /// every instance's pair (even stopped ones, so a later start of that
-    /// instance keeps working); when the host is that full, stopped
-    /// instances' ports become eligible.
+    /// instance keeps working) and of everything the host already holds;
+    /// when the host is that full, stopped instances' ports become eligible.
     async fn next_port(&self) -> u16 {
         let claims: Vec<PortClaims> = self
             .instances
@@ -363,6 +365,8 @@ impl InstanceManager {
             .values()
             .map(|i| PortClaims::of(&i.record(), is_live(i)))
             .collect();
+        let host = HostPorts::snapshot(None).await;
+        let probe_binds = !host.sockets_known && !crate::docker::running_in_container();
         for strict in [true, false] {
             for port in 8211u16..=65500 {
                 let query = super::ports::query_port_for(port);
@@ -371,8 +375,9 @@ impl InstanceManager {
                     let same = first_conflict(&pair, &c.ports).is_some();
                     // The relaxed pass only respects instances that are up.
                     !same || (!strict && !c.live)
-                });
-                if free && port_bindable(port).await {
+                }) && !host.is_held(port, PortProto::Udp)
+                    && !host.is_held(query, PortProto::Udp);
+                if free && (!probe_binds || port_bindable(port).await) {
                     return port;
                 }
             }
@@ -423,9 +428,8 @@ impl InstanceManager {
             &mut record,
         )?;
         record.resources.validate()?;
-        let extras = record.extra_host_ports();
-        self.ensure_port_free(&record, true, &extras, &snapshot)
-            .await?;
+        let probe = record.publishes();
+        self.ensure_port_free(&record, &probe, &snapshot).await?;
         let paths = record.paths(&self.config.data_dir);
         seed_instance_files(&record, &paths).await?;
         let instance = build_instance(&self.config, record.clone()).await?;
@@ -493,7 +497,7 @@ impl InstanceManager {
                 })
                 .collect();
             quota_check(&projected)?;
-            if next.host_ports() != current.host_ports() {
+            if next.publishes() != current.publishes() {
                 // The edited instance is stopped (enforced above), so its old
                 // ports are not live; compare against the others as they are.
                 let claims: Vec<(InstanceRecord, PortClaims)> = instances
@@ -506,17 +510,19 @@ impl InstanceManager {
                     })
                     .collect();
                 // Probe only what is new: a port this instance already
-                // published is its own, not a conflict.
-                let before = current.host_ports();
-                let fresh: Vec<HostPort> = next
-                    .extra_host_ports()
+                // published and keeps is checked again at start, so an
+                // unrelated edit is not blocked by it.
+                let before = current.publishes();
+                let probe: Vec<HostPublish> = next
+                    .publishes()
                     .into_iter()
-                    .filter(|p| !before.contains(p))
+                    .filter(|p| {
+                        !before
+                            .iter()
+                            .any(|b| b.host == p.host && b.proto == p.proto && b.ip == p.ip)
+                    })
                     .collect();
-                let probe_game = next.port != current.port
-                    || next.palworld.query_port != current.palworld.query_port;
-                self.ensure_port_free(&next, probe_game, &fresh, &claims)
-                    .await?;
+                self.ensure_port_free(&next, &probe, &claims).await?;
             }
             *instance.record.write().expect("instance record lock") = next.clone();
             instance

@@ -40,6 +40,13 @@
   const listed = $derived(instance.palworld?.flags?.community ?? false);
   /** Set when the server is listed but bound to an address the internet cannot reach. */
   const exposure = $derived(communityExposureWarning(listed, instance.docker?.bind_ip ?? ''));
+  /** REST/RCON published outside the container, as "REST API on 127.0.0.1:18212". */
+  const exposedAdmin = $derived(
+    (['rest', 'rcon'] as const)
+      .map((k) => ({ k, n: instance.network?.[k] }))
+      .filter(({ n }) => n && n.expose !== 'internal')
+      .map(({ k, n }) => `${k === 'rest' ? 'REST API' : 'RCON'} on ${n!.address === '0.0.0.0' ? 'every interface' : n!.address}:${n!.host_port}`),
+  );
 </script>
 
 <div class="card flex flex-col gap-3">
@@ -50,6 +57,12 @@
         <h3 class="text-sm font-bold text-surface-50 truncate">{instance.name}</h3>
         {#if active}
           <span class="px-1.5 py-0.5 border border-primary-500/40 bg-primary-500/10 text-primary-300 text-[10px] uppercase tracking-wider">active</span>
+        {/if}
+        {#if exposedAdmin.length > 0}
+          <span class="px-1.5 py-0.5 border border-error-500/40 bg-error-500/10 text-error-300 text-[10px] uppercase tracking-wider flex items-center gap-1 shrink-0"
+                title={`Exposed outside the container: ${exposedAdmin.join('; ')}. Edit → Network exposure to change it.`}>
+            <ShieldAlert size={9} /> admin port exposed
+          </span>
         {/if}
         {#if listed}
           <span class="px-1.5 py-0.5 border border-success-500/40 bg-success-500/10 text-success-300 text-[10px] uppercase tracking-wider flex items-center gap-1 shrink-0"

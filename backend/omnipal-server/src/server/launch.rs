@@ -208,6 +208,83 @@ pub(super) async fn prepare_engine_ini(ctx: &LaunchContext) -> anyhow::Result<()
     atomic_write_shared(&path, EngineIni::defaults().to_text().as_bytes()).await
 }
 
+/// Before `docker run`: say what the container will publish, and refuse
+/// ports something on the host already holds (another instance, another
+/// container, any program) with a clear message instead of Docker's bind
+/// error. Runs after the instance's own old container is removed, so its
+/// previous publishes do not count against it.
+async fn check_published_ports(
+    ctx: &LaunchContext,
+    console: &Console,
+    container: &str,
+) -> anyhow::Result<()> {
+    let (ini, _) = super::docker::tokio_ini_snapshot(&ctx.paths.palworld_settings_path());
+    let publishes = super::docker::publishes(ctx, &ini);
+    for (p, container_port) in &publishes {
+        if matches!(
+            p.label,
+            crate::instances::SERVICE_REST | crate::instances::SERVICE_RCON
+        ) {
+            let place = match p.ip {
+                None => "every interface".to_owned(),
+                Some(ip) if ip.is_loopback() => format!("{ip} (this host only)"),
+                Some(ip) => ip.to_string(),
+            };
+            console
+                .publish(
+                    format!(
+                        "[LOCAL] The {} is exposed: host port {}/tcp on {place} → container \
+                         port {container_port}. It is a full admin channel; keep it off the \
+                         internet unless you mean it.",
+                        p.label, p.host
+                    ),
+                    "panel",
+                    false,
+                )
+                .await;
+            if p.label == crate::instances::SERVICE_RCON && !ini.rcon_enabled() {
+                console
+                    .publish(
+                        "[LOCAL] RCON is exposed but RCONEnabled is off in World Settings, so \
+                         nothing answers on that port."
+                            .into(),
+                        "panel",
+                        false,
+                    )
+                    .await;
+            }
+        }
+    }
+    if ctx.palworld.flags.community && !ctx.docker.game_expose.is_published() {
+        console
+            .publish(
+                "[LOCAL] Community listing is on but the game port is not exposed, so nobody \
+                 can join. Set the game port's exposure to Public."
+                    .into(),
+                "panel",
+                false,
+            )
+            .await;
+    }
+    let wanted: Vec<crate::instances::Wanted> = publishes
+        .iter()
+        .map(|(p, _)| crate::instances::Wanted {
+            ip: p.ip,
+            port: p.host,
+            proto: p.proto,
+            label: p.label.to_owned(),
+        })
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    crate::instances::HostPorts::snapshot(Some(container))
+        .await
+        .ensure_free(&wanted)
+        .await
+        .context("cannot start: a port this instance publishes is taken")
+}
+
 pub(super) async fn launch(
     config: &Config,
     settings: &ServerSettings,
@@ -238,6 +315,7 @@ pub(super) async fn launch(
         }
         _ => {
             docker::rm(&container).await;
+            check_published_ports(ctx, console, &container).await?;
             let args = docker_run_args(config, settings, ctx, update.clone())?;
             let output = tokio::time::timeout(
                 Duration::from_secs(120),

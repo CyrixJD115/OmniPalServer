@@ -2,9 +2,55 @@
  * Instance create/edit form models shared by the instances page and its
  * modals, plus the bind-mount textarea parser.
  */
-import type { AccessEntry, PortPublish } from '$types/index';
+import type { AccessEntry, Exposure, PortPublish } from '$types/index';
+import { hostPortOf } from './exposure.ts';
 
-export interface CreateInstanceForm {
+/** Per-port exposure fields shared by the create and edit forms. */
+export interface ExposureFields {
+  gameExpose: Exposure;
+  queryExpose: Exposure;
+  restExpose: Exposure;
+  /** Blank = the container's own port. */
+  restHostPort: string | number;
+  rconExpose: Exposure;
+  rconHostPort: string | number;
+  /** The security-warning checkbox for exposing REST/RCON. */
+  acknowledgeRisk: boolean;
+}
+
+/** New instances: game ports public, REST and RCON inside Docker only. */
+export function defaultExposure(): ExposureFields {
+  return {
+    gameExpose: 'public',
+    queryExpose: 'public',
+    restExpose: 'internal',
+    restHostPort: '',
+    rconExpose: 'internal',
+    rconHostPort: '',
+    acknowledgeRisk: false,
+  };
+}
+
+/** The exposure keys of a `docker` request body. */
+export function exposureBody(f: ExposureFields): Record<string, unknown> {
+  const service = (expose: Exposure, port: string | number) => ({
+    expose,
+    host_port: expose === 'internal' ? null : hostPortOf(port) || null,
+  });
+  return {
+    game_expose: f.gameExpose,
+    query_expose: f.queryExpose,
+    rest: service(f.restExpose, f.restHostPort),
+    rcon: service(f.rconExpose, f.rconHostPort),
+  };
+}
+
+/** Whether the form differs from the API defaults (anything to send). */
+export function exposureIsDefault(f: ExposureFields): boolean {
+  return f.gameExpose === 'public' && f.queryExpose === 'public' && f.restExpose === 'internal' && f.rconExpose === 'internal';
+}
+
+export interface CreateInstanceForm extends ExposureFields {
   name: string;
   gamePort: string | number;
   queryPort: string | number;
@@ -21,7 +67,7 @@ export interface CreateInstanceForm {
   enableUe4ss: boolean;
 }
 
-export interface EditInstanceForm {
+export interface EditInstanceForm extends ExposureFields {
   name: string;
   port: string | number;
   queryPort: string | number;
@@ -69,13 +115,15 @@ export function toPayload(form: CreateInstanceForm, canSetResources = true): Rec
   if (Number(form.cpus) > 0) payload.cpus = Number(form.cpus);
   const mounts = parseMounts(form.mounts);
   const ports = parseMounts(form.ports);
-  if (form.image.trim() || mounts.length || form.bindIp.trim() || ports.length) {
+  if (form.image.trim() || mounts.length || form.bindIp.trim() || ports.length || !exposureIsDefault(form)) {
     payload.docker = {
       image: form.image.trim() || null,
       bind_ip: form.bindIp.trim() || null,
       extra_mounts: mounts,
       extra_ports: ports,
+      ...exposureBody(form),
     };
+    if (form.acknowledgeRisk) payload.acknowledge_exposure_risk = true;
   }
   return payload;
 }

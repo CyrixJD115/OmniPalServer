@@ -4,11 +4,13 @@
   import { addToast } from '$stores/toast';
   import { currentUser, userPermissions, isPanelOwner, canManageInfrastructure } from '$stores/auth';
   import { instances, hostInfo, activeInstanceId, loadHost, refreshInstances, switchInstance } from '$stores/instances';
-  import type { Instance, AccessEntry, RoleInfo } from '$types/index';
+  import type { Instance, AccessEntry, RoleInfo, Exposure, ServicePort } from '$types/index';
   import { Plus, RefreshCw, Layers } from '@lucide/svelte';
   import { goto } from '$app/navigation';
   import { normalizePort, parseMounts, portSpec, toPayload } from '$lib/instances/forms';
   import type { CreateInstanceForm, EditInstanceForm } from '$lib/instances/forms';
+  import { defaultExposure, exposureBody } from '$lib/instances/forms';
+  import { widenedServices } from '$lib/instances/exposure';
     import HostCapacityCard from '$lib/components/instances/HostCapacityCard.svelte';
   import InstanceCard from '$lib/components/instances/InstanceCard.svelte';
   import CreateInstanceModal from '$lib/components/instances/CreateInstanceModal.svelte';
@@ -46,9 +48,11 @@
       multithreading: true,
       community: false,
       enableUe4ss: true,
+      ...defaultExposure(),
     };
   }
   let editForm = $state<EditInstanceForm>({
+    ...defaultExposure(),
     name: '',
     port: '',
     queryPort: '',
@@ -124,9 +128,19 @@
     if (!form.name.trim()) { addToast('Name required', 'error'); return; }
     creating = true;
     try {
+      const widened = widenedServices(
+        { rest: 'internal', rcon: 'internal', bindIp: '' },
+        { rest: form.restExpose, rcon: form.rconExpose, bindIp: form.bindIp },
+      );
+      if ($canManageInfrastructure && widened.length > 0 && !form.acknowledgeRisk) {
+        addToast(`Tick the security warning to expose the ${widened.join(' and ')}, or keep it inside Docker only.`, 'error', 8000);
+        creating = false;
+        return;
+      }
       const payload = toPayload({ ...form, name: form.name.trim() }, $canManageInfrastructure);
       const created = await api.createInstance(payload as never);
       addToast(`Instance '${created.name}' created on port ${created.port}`, 'success');
+      showNotices(created);
       showCreate = false;
       await refreshInstances();
     } catch (e) {
@@ -159,7 +173,33 @@
       steamPassword: '',
       steamClear: false,
       access: [...i.access],
+      ...exposureOf(i),
     };
+  }
+
+  /** The saved exposure of an instance as form fields. */
+  function exposureOf(i: Instance) {
+    const d = i.docker;
+    const service = (s: ServicePort | undefined) => ({
+      expose: (s?.expose ?? 'internal') as Exposure,
+      port: s && s.expose !== 'internal' && s.host_port ? s.host_port : '',
+    });
+    const rest = service(d?.rest);
+    const rcon = service(d?.rcon);
+    return {
+      gameExpose: (d?.game_expose ?? 'public') as Exposure,
+      queryExpose: (d?.query_expose ?? 'public') as Exposure,
+      restExpose: rest.expose,
+      restHostPort: rest.port,
+      rconExpose: rcon.expose,
+      rconHostPort: rcon.port,
+      acknowledgeRisk: false,
+    };
+  }
+
+  /** Security warnings and port-forward notes the API sent back. */
+  function showNotices(i: Instance) {
+    for (const n of i.notices ?? []) addToast(n.text, n.level === 'danger' ? 'error' : 'info', 12000);
   }
 
   async function openEdit(i: Instance) {
@@ -222,13 +262,28 @@
     const bindIp = editForm.bindIp.trim() || null;
     const mounts = parseMounts(editForm.mounts);
     const ports = parseMounts(editForm.ports).map(normalizePort);
+    const exposureNow = exposureBody(editForm);
+    const exposureBefore = exposureBody({ ...exposureOf(o) });
     if (c.resources && (
       image !== (o.docker?.image ?? null) ||
       bindIp !== (o.docker?.bind_ip ?? null) ||
       !same(mounts, o.docker?.extra_mounts ?? []) ||
-      !same(ports, (o.docker?.extra_ports ?? []).map(portSpec))
+      !same(ports, (o.docker?.extra_ports ?? []).map(portSpec)) ||
+      !same(exposureNow, exposureBefore)
     )) {
-      body.docker = { image, bind_ip: bindIp, extra_mounts: mounts, extra_ports: ports };
+      body.docker = { image, bind_ip: bindIp, extra_mounts: mounts, extra_ports: ports, ...exposureNow };
+      const before = exposureOf(o);
+      const widened = widenedServices(
+        { rest: before.restExpose, rcon: before.rconExpose, bindIp: o.docker?.bind_ip ?? '' },
+        { rest: editForm.restExpose, rcon: editForm.rconExpose, bindIp: editForm.bindIp },
+      );
+      if (widened.length > 0) {
+        if (!editForm.acknowledgeRisk) {
+          addToast(`Tick the security warning to expose the ${widened.join(' and ')}, or keep it inside Docker only.`, 'error', 8000);
+          return;
+        }
+        body.acknowledge_exposure_risk = true;
+      }
     }
 
     const queryPort = Number(editForm.queryPort) || 0;
@@ -284,8 +339,9 @@
       return;
     }
     try {
-      await api.updateInstance(editing.id, body);
+      const updated = await api.updateInstance(editing.id, body);
       addToast('Instance updated', 'success');
+      if (body.docker) showNotices(updated);
       editing = null;
       await refreshInstances();
     } catch (e) {

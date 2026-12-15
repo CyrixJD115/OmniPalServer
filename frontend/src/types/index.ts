@@ -518,7 +518,15 @@ export interface Instance {
     bind_ip?: string | null;
     /** Extra published ports; `container` 0 or absent means the same as `host`. */
     extra_ports?: PortPublish[];
+    game_expose?: Exposure;
+    query_expose?: Exposure;
+    rest?: ServicePort;
+    rcon?: ServicePort;
   } | null;
+  /** How each port is reachable (exposure, host/container port, address). */
+  network?: InstanceNetwork;
+  /** Security warnings and port-forward notes (create/update responses only). */
+  notices?: Array<{ level: 'danger' | 'info'; text: string }>;
   resources: ResourcePolicy;
   palworld: PalworldConfig;
   access: Array<{ user: string; roles: string[] }>;
@@ -704,6 +712,39 @@ export interface ExplorerListing {
   root?: string;
   entries: ExplorerEntry[];
   truncated: boolean;
+}
+
+/**
+ * Who can reach one of an instance's container ports: `internal` = inside
+ * Docker only (the panel still uses it through docker exec), `local` =
+ * 127.0.0.1 on the host, `public` = the bind IP or every interface.
+ */
+export type Exposure = 'internal' | 'local' | 'public';
+
+/** The REST API's or RCON's exposure and host-side port. */
+export interface ServicePort {
+  expose: Exposure;
+  /** Host-side port; 0 while internal. */
+  host_port: number;
+}
+
+export interface NetworkPort {
+  expose: Exposure;
+  host_port: number;
+  /** The port inside the container (REST/RCON: from PalWorldSettings.ini). */
+  container_port: number;
+  /** Published address: null while internal, `0.0.0.0` for every interface. */
+  address: string | null;
+  /** RCON only: RCONEnabled in the ini. */
+  enabled?: boolean;
+}
+
+export interface InstanceNetwork {
+  bind_ip: string | null;
+  game: NetworkPort;
+  query: NetworkPort;
+  rest: NetworkPort;
+  rcon: NetworkPort;
 }
 
 /** One extra port published on an instance's container (RCON, REST, an alias). */

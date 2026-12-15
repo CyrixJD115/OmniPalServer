@@ -39,6 +39,28 @@ impl Instance {
     pub fn bans_path(&self) -> std::path::PathBuf {
         self.paths.root.join("bans.yaml")
     }
+    /// How each of the instance's ports is reachable: the exposure the
+    /// record asks for, with the REST/RCON container ports from the ini.
+    pub fn network(&self, record: &InstanceRecord) -> Value {
+        let ini = crate::palworld::settings::WorldSettings::parse(
+            &std::fs::read_to_string(self.paths.palworld_settings_path()).unwrap_or_default(),
+        );
+        let docker = record.docker_config();
+        let address = |e: super::types::Exposure| match e {
+            super::types::Exposure::Internal => Value::Null,
+            e => json!(
+                e.host_ip(docker.bind_ip.as_deref())
+                    .map_or_else(|| "0.0.0.0".to_owned(), |ip| ip.to_string())
+            ),
+        };
+        json!({
+            "bind_ip": docker.bind_ip,
+            "game": {"expose": docker.game_expose, "host_port": record.port, "container_port": record.port, "address": address(docker.game_expose)},
+            "query": {"expose": docker.query_expose, "host_port": record.palworld.query_port, "container_port": record.palworld.query_port, "address": address(docker.query_expose)},
+            "rest": {"expose": docker.rest.expose, "host_port": docker.rest.host_port, "container_port": ini.rest_api_port(), "address": address(docker.rest.expose)},
+            "rcon": {"expose": docker.rcon.expose, "host_port": docker.rcon.host_port, "container_port": ini.rcon_port(), "address": address(docker.rcon.expose), "enabled": ini.rcon_enabled()},
+        })
+    }
     /// Summary JSON: identity, runtime state, and configured limits.
     pub fn summary(&self) -> Value {
         let record = self.record();
@@ -54,6 +76,7 @@ impl Instance {
             "port": record.port,
             "query_port": record.palworld.query_port,
             "docker": record.docker,
+            "network": self.network(&record),
             "resources": {
                 "memory_mb": record.resources.memory_mb,
                 "cpus": record.resources.cpus,

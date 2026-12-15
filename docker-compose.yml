@@ -20,7 +20,7 @@ services:
       # Initial admin password (6+ chars); blank seeds the documented default
       # and pins the listener to loopback until it is changed.
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:17754}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:${PANEL_PORT:-17754}}
       # Run the panel as this uid/gid (same model as psp-palworld-server: the
       # entrypoint maps the image user onto them). Game containers receive
       # the same PUID/PGID so bind mounts stay writable on both sides.
@@ -37,8 +37,17 @@ services:
       BACKUP_HOOKS_ENABLED: ${BACKUP_HOOKS_ENABLED:-false}
     ports:
       # UI + API on one port (the release binary embeds the web UI). Game
-      # ports are published by each game container, not by the panel.
-      - "17754:17754"
+      # ports are published by each game container, not by the panel, and
+      # each instance's REST API / RCON stay inside its container unless
+      # exposed per instance (Instances → Edit → Network exposure).
+      #
+      # PANEL_BIND: the host address the panel is published on. 0.0.0.0 =
+      #   every interface (reachable from your LAN, and from the internet
+      #   only if your router forwards PANEL_PORT); 127.0.0.1 = this machine
+      #   only; or one interface such as a Tailscale IP.
+      # PANEL_PORT: the host port. The panel keeps 17754 inside the
+      #   container, so only this side changes.
+      - "${PANEL_BIND:-0.0.0.0}:${PANEL_PORT:-17754}:17754"
     volumes:
       # The host Docker daemon: how the panel builds the psp-palworld-server
       # image and creates/attaches game containers.

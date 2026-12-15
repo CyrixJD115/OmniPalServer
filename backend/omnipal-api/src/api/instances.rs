@@ -3,8 +3,8 @@
 use crate::auth::{INSTANCE_PERMISSIONS, User};
 use omnipal_core::error::{ApiError, Result};
 use omnipal_server::instances::{
-    AccessEntry, DockerConfig, Instance, InstanceRecord, PalworldInstanceConfig, PortPublish,
-    ResourcePolicy,
+    AccessEntry, DockerConfig, Exposure, Instance, InstanceRecord, PalworldInstanceConfig,
+    PortProto, PortPublish, ResourcePolicy, SERVICE_RCON, SERVICE_REST, ServicePort,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -128,7 +128,11 @@ pub(super) async fn capabilities(s: &AppState, u: &User, record: &InstanceRecord
 /// drops the whole section. Replacing wholesale let any edit that carried a
 /// partial `docker` object — or a stale form — silently reset the bind IP,
 /// republishing the game ports on every interface.
-fn merge_docker(v: &Value, current: Option<&DockerConfig>) -> Result<DockerConfig> {
+fn merge_docker(
+    v: &Value,
+    current: Option<&DockerConfig>,
+    ports: ContainerPorts,
+) -> Result<DockerConfig> {
     let mut config = current.cloned().unwrap_or_default();
     fn text(x: &Value) -> Option<String> {
         x.as_str()
@@ -173,7 +177,215 @@ fn merge_docker(v: &Value, current: Option<&DockerConfig>) -> Result<DockerConfi
             ));
         }
     }
+    if let Some(x) = v.get("game_expose") {
+        config.game_expose = parse_exposure(x, "docker.game_expose")?;
+    }
+    if let Some(x) = v.get("query_expose") {
+        config.query_expose = parse_exposure(x, "docker.query_expose")?;
+    }
+    if let Some(x) = v.get("rest") {
+        config.rest = merge_service(x, config.rest, "docker.rest", ports.rest)?;
+    }
+    if let Some(x) = v.get("rcon") {
+        config.rcon = merge_service(x, config.rcon, "docker.rcon", ports.rcon)?;
+    }
     Ok(config)
+}
+
+/// The REST API's and RCON's ports inside the container (from the
+/// instance's PalWorldSettings.ini; the game defaults before it exists).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ContainerPorts {
+    pub rest: u16,
+    pub rcon: u16,
+    pub rcon_enabled: bool,
+}
+
+impl Default for ContainerPorts {
+    fn default() -> Self {
+        Self {
+            rest: 8212,
+            rcon: 25575,
+            rcon_enabled: false,
+        }
+    }
+}
+
+impl ContainerPorts {
+    pub(super) fn of(instance: &Instance) -> Self {
+        let doc = omnipal_server::palworld::settings::WorldSettings::parse(
+            &std::fs::read_to_string(instance.paths.palworld_settings_path()).unwrap_or_default(),
+        );
+        Self {
+            rest: doc.rest_api_port(),
+            rcon: doc.rcon_port(),
+            rcon_enabled: doc.rcon_enabled(),
+        }
+    }
+}
+
+/// `"internal"`, `"local"` or `"public"`.
+fn parse_exposure(x: &Value, key: &str) -> Result<Exposure> {
+    serde_json::from_value::<Exposure>(x.clone()).map_err(|_| {
+        ApiError::bad(format!(
+            "'{key}' must be \"internal\" (inside Docker only), \"local\" (this host only) \
+             or \"public\""
+        ))
+    })
+}
+
+/// Patch one REST/RCON exposure: `{"expose": "local", "host_port": 18212}`
+/// (either key optional) or just the exposure string. Exposing it without a
+/// host port publishes it on the same number as inside the container.
+fn merge_service(
+    x: &Value,
+    current: ServicePort,
+    key: &str,
+    container: u16,
+) -> Result<ServicePort> {
+    let mut next = current;
+    match x {
+        Value::String(_) => next.expose = parse_exposure(x, key)?,
+        Value::Object(o) => {
+            if let Some(e) = o.get("expose") {
+                next.expose = parse_exposure(e, &format!("{key}.expose"))?;
+            }
+            match o.get("host_port") {
+                None => {}
+                Some(Value::Null) => next.host_port = 0,
+                Some(p) => {
+                    next.host_port =
+                        p.as_u64()
+                            .and_then(|p| u16::try_from(p).ok())
+                            .ok_or_else(|| {
+                                ApiError::bad(format!("'{key}.host_port' must be a port, 1..65535"))
+                            })?;
+                }
+            }
+        }
+        _ => {
+            return Err(ApiError::bad(format!(
+                "'{key}' must be an exposure string or {{expose, host_port}}"
+            )));
+        }
+    }
+    if next.expose.is_published() && next.host_port == 0 {
+        next.host_port = container;
+    }
+    Ok(next)
+}
+
+fn exposure_rank(e: Exposure) -> u8 {
+    match e {
+        Exposure::Internal => 0,
+        Exposure::Local => 1,
+        Exposure::Public => 2,
+    }
+}
+
+/// The REST/RCON exposures `next` widens compared to `current` (more
+/// reachable than before, or public on a different address), plus extra
+/// ports that newly republish their container ports. Each needs the
+/// operator's explicit acknowledgement.
+fn widened_services(
+    current: Option<&DockerConfig>,
+    next: &DockerConfig,
+    ports: ContainerPorts,
+) -> Vec<&'static str> {
+    let before = current.cloned().unwrap_or_default();
+    let mut out = Vec::new();
+    for (name, was, now) in [
+        (SERVICE_REST, before.rest, next.rest),
+        (SERVICE_RCON, before.rcon, next.rcon),
+    ] {
+        let wider = exposure_rank(now.expose) > exposure_rank(was.expose)
+            || (now.expose == Exposure::Public && before.bind_ip != next.bind_ip);
+        if wider {
+            out.push(name);
+        }
+    }
+    let republished = |config: &DockerConfig, port: u16| {
+        config
+            .extra_ports
+            .iter()
+            .any(|p| p.proto == PortProto::Tcp && p.container_port() == port)
+    };
+    for (name, port) in [(SERVICE_REST, ports.rest), (SERVICE_RCON, ports.rcon)] {
+        if republished(next, port) && !republished(&before, port) && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
+/// The warning an operator must accept before exposing the REST API or
+/// RCON outside the container.
+pub(super) fn security_warning(services: &[&str]) -> String {
+    let what = services.join(" and ");
+    format!(
+        "Security warning: the {what} gives full admin control of this server (kick, ban, \
+         broadcast, save, shut it down{rcon}), and it is not encrypted: the admin password \
+         crosses the network in the clear. Anyone who can reach the port can try to guess that \
+         password. The panel itself never needs it exposed (it talks to the server through \
+         Docker). If you go ahead: keep AdminPassword long and random, prefer \"This machine \
+         only\" or a VPN/Tailscale bind address over Public, and switch it back to \"Inside \
+         Docker only\" when you are done.",
+        rcon = if services.contains(&SERVICE_RCON) {
+            ", and run any admin command"
+        } else {
+            ""
+        }
+    )
+}
+
+/// The note every Public port gets: publishing opens the port on this host
+/// only; the network in front of it decides whether the internet reaches it.
+pub(super) fn port_forward_note(ports: &str) -> String {
+    format!(
+        "Public only opens {ports} on this host. For players or tools on the internet to reach \
+         it, the router or firewall in front of this host must forward it here. If you do not \
+         own or run this network (a hosting provider, school, workplace or shared network), ask \
+         its system administrator to set up the port forward; if you do, add it in your router \
+         yourself."
+    )
+}
+
+/// What the instance's exposure means, for the create/update response:
+/// security warnings for an exposed REST API/RCON and the port-forward note
+/// for Public ports.
+pub(super) fn exposure_notices(record: &InstanceRecord, ports: ContainerPorts) -> Vec<Value> {
+    let docker = record.docker_config();
+    let mut out = Vec::new();
+    let exposed: Vec<&str> = docker
+        .exposed_services()
+        .iter()
+        .map(|(n, _, _)| *n)
+        .collect();
+    if !exposed.is_empty() {
+        out.push(json!({"level": "danger", "text": security_warning(&exposed)}));
+    }
+    if docker.rcon.expose.is_published() && !ports.rcon_enabled {
+        out.push(json!({
+            "level": "info",
+            "text": "RCON is exposed but RCONEnabled is off in World Settings, so nothing answers on that port until you turn it on."
+        }));
+    }
+    let public: Vec<String> = record
+        .publishes()
+        .iter()
+        .filter(|p| p.label != "extra")
+        .filter(|p| match p.label {
+            "game" => docker.game_expose == Exposure::Public,
+            "query" => docker.query_expose == Exposure::Public,
+            SERVICE_REST => docker.rest.expose == Exposure::Public,
+            _ => docker.rcon.expose == Exposure::Public,
+        })
+        .map(|p| format!("{} {}/{}", p.label, p.host, p.proto.as_str()))
+        .collect();
+    if !public.is_empty() {
+        out.push(json!({"level": "info", "text": port_forward_note(&public.join(", "))}));
+    }
+    out
 }
 
 /// One `docker.extra_ports` entry: `"17994:17993/tcp"` or
@@ -197,6 +409,7 @@ async fn docker_from_body(
     s: &AppState,
     b: &Value,
     current: Option<&DockerConfig>,
+    ports: ContainerPorts,
 ) -> Result<Option<DockerConfig>> {
     let v = match b.get("docker") {
         // Absent keeps everything; an explicit null drops the section.
@@ -204,7 +417,24 @@ async fn docker_from_body(
         Some(Value::Null) => return Ok(None),
         Some(v) => v,
     };
-    let config = merge_docker(v, current)?;
+    let config = merge_docker(v, current, ports)?;
+    // Exposing the REST API or RCON is an explicit, acknowledged choice:
+    // the request must carry `acknowledge_exposure_risk: true` (top level
+    // or inside `docker`) after showing the operator the warning.
+    let widened = widened_services(current, &config, ports);
+    let acknowledged = [
+        b.get("acknowledge_exposure_risk"),
+        v.get("acknowledge_exposure_risk"),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|x| x.as_bool() == Some(true));
+    if !widened.is_empty() && !acknowledged {
+        return Err(ApiError::bad(format!(
+            "{} To go ahead, resend the request with \"acknowledge_exposure_risk\": true.",
+            security_warning(&widened)
+        )));
+    }
     if !config.extra_mounts.is_empty() && !s.config.docker_allow_host_mounts {
         return Err(ApiError::forbidden(
             "Docker bind mounts are disabled on this host; set \
@@ -391,7 +621,7 @@ pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result
         created_at: chrono::Utc::now().to_rfc3339(),
         port,
         docker: if infra {
-            docker_from_body(s, b, None).await?
+            docker_from_body(s, b, None, ContainerPorts::default()).await?
         } else {
             None
         },
@@ -424,6 +654,10 @@ pub(super) async fn create_instance(s: &AppState, u: &User, b: &Value) -> Result
     let mut item = instance.summary();
     item["usage"] = usage_json(&Value::Null);
     item["capabilities"] = capabilities(s, u, &instance.record()).await;
+    item["notices"] = json!(exposure_notices(
+        &instance.record(),
+        ContainerPorts::of(&instance)
+    ));
     Ok(item)
 }
 
@@ -481,7 +715,8 @@ pub(super) async fn update_instance(
         next.port = port;
     }
     if b.get("docker").is_some() {
-        let docker = docker_from_body(s, b, next.docker.as_ref()).await?;
+        let docker =
+            docker_from_body(s, b, next.docker.as_ref(), ContainerPorts::of(instance)).await?;
         next.docker = docker;
     }
     if b.get("palworld").is_some() {
@@ -619,13 +854,17 @@ pub(super) async fn update_instance(
     let mut item = instance.summary();
     item["usage"] = usage_json(&s.instance_metrics(&target_id));
     item["capabilities"] = capabilities(s, u, &instance.record()).await;
+    item["notices"] = json!(exposure_notices(
+        &instance.record(),
+        ContainerPorts::of(&instance)
+    ));
     Ok(item)
 }
 
 #[cfg(test)]
 mod docker_merge_tests {
     use super::merge_docker;
-    use super::{DockerConfig, PortPublish};
+    use super::{ContainerPorts, DockerConfig, PortPublish};
     use serde_json::json;
 
     fn pinned() -> DockerConfig {
@@ -634,6 +873,7 @@ mod docker_merge_tests {
             extra_mounts: vec!["/a:/a".into()],
             bind_ip: Some("100.74.133.65".into()),
             extra_ports: vec![PortPublish::parse("17993").unwrap()],
+            ..Default::default()
         }
     }
 
@@ -642,66 +882,186 @@ mod docker_merge_tests {
         let next = merge_docker(
             &json!({"extra_ports": ["17992", {"host": 17994, "container": 17993, "proto": "tcp"}, ""]}),
             Some(&pinned()),
+            ContainerPorts::default(),
         )
         .unwrap();
         let specs: Vec<String> = next.extra_ports.iter().map(|p| p.spec()).collect();
         assert_eq!(specs, ["17992:17992/tcp", "17994:17993/tcp"]);
         // Absent keeps, null and [] clear, junk is refused.
         assert_eq!(
-            merge_docker(&json!({}), Some(&pinned()))
+            merge_docker(&json!({}), Some(&pinned()), ContainerPorts::default())
                 .unwrap()
                 .extra_ports
                 .len(),
             1
         );
         assert!(
-            merge_docker(&json!({"extra_ports": null}), Some(&pinned()))
-                .unwrap()
-                .extra_ports
-                .is_empty()
+            merge_docker(
+                &json!({"extra_ports": null}),
+                Some(&pinned()),
+                ContainerPorts::default()
+            )
+            .unwrap()
+            .extra_ports
+            .is_empty()
         );
         assert!(
-            merge_docker(&json!({"extra_ports": []}), Some(&pinned()))
-                .unwrap()
-                .extra_ports
-                .is_empty()
+            merge_docker(
+                &json!({"extra_ports": []}),
+                Some(&pinned()),
+                ContainerPorts::default()
+            )
+            .unwrap()
+            .extra_ports
+            .is_empty()
         );
-        assert!(merge_docker(&json!({"extra_ports": "17993"}), None).is_err());
-        assert!(merge_docker(&json!({"extra_ports": ["17993/sctp"]}), None).is_err());
-        assert!(merge_docker(&json!({"extra_ports": [{"host": "x"}]}), None).is_err());
+        assert!(
+            merge_docker(
+                &json!({"extra_ports": "17993"}),
+                None,
+                ContainerPorts::default()
+            )
+            .is_err()
+        );
+        assert!(
+            merge_docker(
+                &json!({"extra_ports": ["17993/sctp"]}),
+                None,
+                ContainerPorts::default()
+            )
+            .is_err()
+        );
+        assert!(
+            merge_docker(
+                &json!({"extra_ports": [{"host": "x"}]}),
+                None,
+                ContainerPorts::default()
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn fields_absent_from_the_body_keep_their_value() {
         // An edit that only changes the image must not republish the ports.
-        let next = merge_docker(&json!({"image": "other:1"}), Some(&pinned())).unwrap();
+        let next = merge_docker(
+            &json!({"image": "other:1"}),
+            Some(&pinned()),
+            ContainerPorts::default(),
+        )
+        .unwrap();
         assert_eq!(next.bind_ip.as_deref(), Some("100.74.133.65"));
         assert_eq!(next.image.as_deref(), Some("other:1"));
         assert_eq!(next.extra_mounts, vec!["/a:/a".to_string()]);
         // An empty object changes nothing at all.
-        assert_eq!(merge_docker(&json!({}), Some(&pinned())).unwrap(), pinned());
+        assert_eq!(
+            merge_docker(&json!({}), Some(&pinned()), ContainerPorts::default()).unwrap(),
+            pinned()
+        );
     }
 
     #[test]
     fn explicit_null_or_empty_clears_a_field() {
-        let next = merge_docker(&json!({"bind_ip": null}), Some(&pinned())).unwrap();
+        let next = merge_docker(
+            &json!({"bind_ip": null}),
+            Some(&pinned()),
+            ContainerPorts::default(),
+        )
+        .unwrap();
         assert_eq!(next.bind_ip, None);
         assert_eq!(
             next.image.as_deref(),
             Some("omnipal-palworld:custom"),
             "only the cleared field changes"
         );
-        let next = merge_docker(&json!({"bind_ip": "   "}), Some(&pinned())).unwrap();
+        let next = merge_docker(
+            &json!({"bind_ip": "   "}),
+            Some(&pinned()),
+            ContainerPorts::default(),
+        )
+        .unwrap();
         assert_eq!(next.bind_ip, None);
-        let next = merge_docker(&json!({"extra_mounts": []}), Some(&pinned())).unwrap();
+        let next = merge_docker(
+            &json!({"extra_mounts": []}),
+            Some(&pinned()),
+            ContainerPorts::default(),
+        )
+        .unwrap();
         assert!(next.extra_mounts.is_empty());
     }
 
     #[test]
     fn values_are_trimmed_and_validated() {
-        let next = merge_docker(&json!({"bind_ip": " 127.0.0.1 "}), None).unwrap();
+        let next = merge_docker(
+            &json!({"bind_ip": " 127.0.0.1 "}),
+            None,
+            ContainerPorts::default(),
+        )
+        .unwrap();
         assert_eq!(next.bind_ip.as_deref(), Some("127.0.0.1"));
         assert_eq!(next.image, None, "nothing to inherit on create");
-        assert!(merge_docker(&json!({"bind_ip": "not-an-ip"}), None).is_err());
+        assert!(
+            merge_docker(
+                &json!({"bind_ip": "not-an-ip"}),
+                None,
+                ContainerPorts::default()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn exposure_patches_and_defaults_the_host_port() {
+        use super::{Exposure, merge_docker};
+        let ports = ContainerPorts {
+            rest: 8300,
+            rcon: 25600,
+            rcon_enabled: true,
+        };
+        // Exposing without a host port publishes on the container's number.
+        let next = merge_docker(&json!({"rest": "local"}), Some(&pinned()), ports).unwrap();
+        assert_eq!(next.rest.expose, Exposure::Local);
+        assert_eq!(next.rest.host_port, 8300);
+        // A chosen host port is kept; other fields survive the patch.
+        let next = merge_docker(
+            &json!({"rcon": {"expose": "public", "host_port": 26000}, "query_expose": "internal"}),
+            Some(&next),
+            ports,
+        )
+        .unwrap();
+        assert_eq!(next.rcon.host_port, 26000);
+        assert_eq!(next.rest.expose, Exposure::Local);
+        assert_eq!(next.query_expose, Exposure::Internal);
+        assert_eq!(next.bind_ip.as_deref(), Some("100.74.133.65"));
+        assert!(merge_docker(&json!({"rest": "everywhere"}), None, ports).is_err());
+        assert!(merge_docker(&json!({"rest": {"host_port": 70000}}), None, ports).is_err());
+    }
+
+    #[test]
+    fn widening_rest_or_rcon_needs_acknowledgement() {
+        use super::{merge_docker, widened_services};
+        let ports = ContainerPorts::default();
+        let base = pinned();
+        let local = merge_docker(&json!({"rest": "local"}), Some(&base), ports).unwrap();
+        assert_eq!(widened_services(Some(&base), &local, ports), ["REST API"]);
+        // Narrowing or keeping is not widening.
+        assert!(widened_services(Some(&local), &local, ports).is_empty());
+        assert!(widened_services(Some(&local), &base, ports).is_empty());
+        // Public on a new bind address is widening again.
+        let public = merge_docker(&json!({"rest": "public"}), Some(&local), ports).unwrap();
+        assert_eq!(widened_services(Some(&local), &public, ports), ["REST API"]);
+        let moved = merge_docker(&json!({"bind_ip": null}), Some(&public), ports).unwrap();
+        assert_eq!(widened_services(Some(&public), &moved, ports), ["REST API"]);
+        // Republishing RCON's container port as an extra port counts too.
+        let sneaky = merge_docker(
+            &json!({"extra_ports": ["17993", "30000:25575"]}),
+            Some(&base),
+            ports,
+        )
+        .unwrap();
+        assert_eq!(widened_services(Some(&base), &sneaky, ports), ["RCON"]);
+        let text = super::security_warning(&["REST API", "RCON"]);
+        assert!(text.contains("REST API and RCON") && text.contains("run any admin command"));
+        assert!(super::port_forward_note("game 8211/udp").contains("system administrator"));
     }
 }

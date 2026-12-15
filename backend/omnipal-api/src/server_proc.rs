@@ -59,14 +59,29 @@ pub async fn spawn(
     // Until first-run setup completes (the seeded default password is still
     // active), a wildcard bind would expose Admin/<default> to the whole
     // network; pin the listener to loopback and tell the operator how to get
-    // the configured address back.
+    // the configured address back. Inside a container that pin would make
+    // the panel unreachable through its published port (the container's
+    // loopback is its own), locking the operator out of the very page that
+    // changes the password: there the publish address in docker-compose
+    // (PANEL_BIND) decides who can reach it, so keep the bind and warn.
     let mut host = state.config.host;
     if state.auth.default_credentials_active() && host.is_unspecified() {
-        host = std::net::IpAddr::from(std::net::Ipv4Addr::LOCALHOST);
-        tracing::warn!(
-            configured_host = %state.config.host,
-            "Default admin credentials are still active — binding the panel to              {host} instead of the configured address. Change the default              password (or set ADMIN_PASSWORD before first boot) to listen on it."
-        );
+        if omnipal_server::docker::in_container() {
+            tracing::warn!(
+                "Default admin credentials are still active. Log in and change the password \
+                 now: anyone who can reach the panel's published port can use them. (Set \
+                 PANEL_BIND=127.0.0.1 in .env to keep the panel on this host only, or \
+                 ADMIN_PASSWORD before first boot.)"
+            );
+        } else {
+            host = std::net::IpAddr::from(std::net::Ipv4Addr::LOCALHOST);
+            tracing::warn!(
+                configured_host = %state.config.host,
+                "Default admin credentials are still active — binding the panel to \
+                 {host} instead of the configured address. Change the default \
+                 password (or set ADMIN_PASSWORD before first boot) to listen on it."
+            );
+        }
     }
     let address = SocketAddr::new(host, state.config.port);
     let listener = tokio::net::TcpListener::bind(address)

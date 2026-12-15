@@ -57,15 +57,15 @@ Requirements: Docker with a reachable daemon, ~12 GB disk for the game files, po
 ```bash
 git clone https://github.com/CyrixJD115/OmniPalServer.git
 cd OmniPalServer
-cp .env.example .env          # set ADMIN_PASSWORD (or leave blank for the pinned default)
+cp .env.example .env          # set ADMIN_PASSWORD; PANEL_BIND/PANEL_PORT pick where the UI listens
 # Let the unprivileged panel user reach the Docker daemon:
 echo "DOCKER_GID=$(getent group docker | cut -d: -f3)" >> .env
 docker compose up --build -d   # needs the compose plugin (docker-compose-v2 / Docker Desktop)
 docker compose logs -f panel
 ```
 
-Open **http://localhost:17754**. First boot seeds an `Admin` account (password `123456` printed to
-the panel log until changed) and, on first instance start, builds the game image from the vendored
+Open **http://localhost:17754** (or your `PANEL_PORT`). First boot seeds an `Admin` account
+(password `123456` printed to the panel log until changed — change it right away) and, on first instance start, builds the game image from the vendored
 psp-palworld-server tree — SteamCMD downloads the server and GE-Proton on that first run, which
 takes several minutes. The healthcheck covers the panel only, so the panel stays green while the
 game installs.
@@ -79,51 +79,107 @@ uid/gid, so the bind-mounted save/mod directories stay writable on both sides.
 
 ## Ports
 
-| Port | Protocol | Purpose |
+| Port | Protocol | Default exposure | Purpose |
+|---|---|---|---|
+| 17754 | TCP | every interface (`PANEL_BIND`) | Panel UI + API (the only port the panel container publishes) |
+| 8211 | UDP | Public | Palworld game port (per instance, published by the game container) |
+| 27015 | UDP | Public | Steam query port (per instance) |
+| 8212 | TCP | **inside Docker only** | Game REST API (`RESTAPIPort` in the ini) |
+| 25575 | TCP | **inside Docker only** | RCON (`RCONPort` in the ini, when `RCONEnabled`) |
+
+The panel never needs the REST API or RCON published: it talks to both through `docker exec`
+into the game container (psp's own `rest-cli` for REST, a small in-container client for RCON).
+Every panel feature works with both kept inside Docker, which is the default.
+
+### The panel's own port
+
+`PANEL_BIND` and `PANEL_PORT` in `.env` decide where the panel is published on the host
+(`0.0.0.0:17754` by default; `127.0.0.1` keeps it on this machine only, or use one interface such
+as a Tailscale address). Change the default `Admin` password at once: anyone who can reach this
+port reaches the login page.
+
+### Network exposure per instance
+
+**Instances → Edit → Network exposure** sets, for each of the game port, the query port, the REST
+API and RCON:
+
+| Exposure | Published on | Who can reach it |
 |---|---|---|
-| 17754 | TCP | Panel UI + API (this is the only port the panel publishes) |
-| 8211 | UDP | Palworld game port (per instance, published by the game container) |
-| 27015 | UDP | Query port |
-| 8212 | TCP | Game REST API — **inside the container only; never port-forward** |
+| **Inside Docker only** | nothing | the container itself (and the panel, through `docker exec`) |
+| **This machine only** | `127.0.0.1` | programs on the host |
+| **Public** | the instance's bind IP, or every interface when none is set | your network; the internet only with a port forward |
 
-The panel talks to the game REST API through psp's own `rest-cli` via `docker exec`, so 8212 does
-not need to be reachable from anything but the container itself.
+The REST API and RCON also take a **host port** (defaults to the container's own port from the
+ini). Changing exposure is a Docker option: it needs a panel owner (or `INSTANCES_LIMITS`) and a
+stopped instance, and applies at the next start.
 
-### Publishing more ports (RCON, REST, PalDefender)
+> **Security warning.** The REST API and RCON are full admin channels (kick, ban, broadcast, save,
+> shut down; RCON runs any admin command) and neither is encrypted: the admin password crosses the
+> network in the clear. The panel therefore refuses to expose either one until you acknowledge the
+> warning (a checkbox in the UI; `"acknowledge_exposure_risk": true` in the API). Keep
+> `AdminPassword` long and random, prefer *This machine only* or a VPN/Tailscale bind IP over
+> Public, and switch back to *Inside Docker only* when you are done.
 
-To reach RCON or the REST API from outside, list them under the instance's `docker.extra_ports`.
-They are stored in `instances.yaml`, so they survive every panel-driven recreate. You can set them
-in **Instances → Edit → Extra published ports** (one `host[:container][/tcp|udp]` per line), or
-through the API:
-
-```yaml
-docker:
-  bind_ip: 100.64.0.5          # optional; extra ports use it like the game ports
-  extra_ports:
-    - { host: 17992, container: 17992, proto: tcp }   # RCON (RCONPort in the ini)
-    - { host: 17993, container: 17993, proto: tcp }   # official REST API (RestAPIPort)
-    - { host: 17994, container: 17993, proto: tcp }   # PalDefender API alias
-```
+**Public is not the same as reachable from the internet.** Publishing opens the port on this
+host; the router or firewall in front of the host decides the rest. If you own the network, add
+the port forward in your router yourself. If you do not (a hosting provider, school, workplace
+or shared network), ask its system administrator to forward the port for you.
 
 ```sh
 curl -X PUT http://panel:17754/api/v1/instances/<id> -H "Authorization: Bearer $TOKEN" \
      -H 'Content-Type: application/json' \
-     -d '{"docker": {"extra_ports": ["17992/tcp", "17993/tcp", "17994:17993/tcp"]}}'
+     -d '{"docker": {"rest": {"expose": "local", "host_port": 18212},
+                     "rcon": "internal", "query_expose": "public"},
+          "acknowledge_exposure_risk": true}'
+```
+
+Stored in `instances.yaml`:
+
+```yaml
+docker:
+  bind_ip: 100.64.0.5      # optional; Public ports use it
+  game_expose: public      # internal | local | public
+  query_expose: public
+  rest: { expose: local, host_port: 18212 }
+  rcon: { expose: internal, host_port: 0 }
+```
+
+### Port conflict checks
+
+Every port an instance publishes is checked against what the **host** actually holds, at create,
+on edit, and again right before each container start:
+
+- ports published by any running container (`docker ps`): other instances, the panel itself, and
+  unrelated containers;
+- listening TCP and bound UDP sockets of any program on the host (`/proc/net`). When the panel
+  runs in Docker it reads them through a short-lived `--network host` container of its own image,
+  since its own network namespace would report every port as free;
+- the instance's own ports: game and query must differ, and no host port may be published twice.
+
+A conflict is refused with the name of whatever holds the port. Ports on different addresses do
+not clash (`127.0.0.1:8212` next to `100.64.0.5:8212`), and neither do TCP and UDP ports with the
+same number. Auto-allocated game ports (`port: 0`) skip everything the host holds.
+
+### Extra published ports (PalDefender, aliases)
+
+Anything else goes under the instance's `docker.extra_ports` (**Instances → Edit → Extra
+published ports**, one `host[:container][/tcp|udp]` per line), published on the bind IP:
+
+```yaml
+docker:
+  extra_ports:
+    - { host: 17994, container: 17993, proto: tcp }   # PalDefender API alias
 ```
 
 - `container` defaults to `host` and `proto` defaults to `tcp`. Each list fully replaces the
   previous one: send `[]` or `null` to clear it.
-- The container port must match the port the service listens on, i.e. the ini's `RCONPort` and
-  `RestAPIPort`. The panel does not rewrite them for you.
 - PalDefender has no port setting of its own: its `/v1/pdapi/*` routes share the REST API port.
   A second host port mapped to that same container port (the `17994:17993` line) gives it its own
   external address.
-- Changing extra ports is a Docker option, so it needs a panel owner (or `INSTANCES_LIMITS`), and
-  the instance must be stopped. They take effect at the next start.
-- A host port already published by another running instance on the same protocol is refused.
-  So is a port the host cannot bind. TCP and UDP ports with the same number do not conflict.
-- Published ports bypass host firewalls on `0.0.0.0` binds. Use `bind_ip` or a firewall rule on
-  `DOCKER-USER` if REST or RCON should not face the internet. Both accept the admin password.
+- An extra port that republishes the REST API's or RCON's container port needs the same
+  acknowledgement as exposing them directly.
+- Published ports bypass host firewalls on `0.0.0.0` binds. Use a bind IP or a firewall rule on
+  `DOCKER-USER` to narrow them.
 
 ## Layout on disk
 
@@ -159,9 +215,10 @@ runs in a container.
 
 ## Networking and worlds
 
-- **Publish ports on one interface**: set an instance's `Bind IP` (Instances → Edit) to pin the
-  game/query ports to that address — e.g. your tailscale IP or `127.0.0.1`. Left blank they are
-  published on every interface, and Docker's port publishing bypasses host firewalls.
+- **Publish ports on one interface**: set an instance's `Bind IP` (Instances → Edit) to pin its
+  Public ports to that address — e.g. your tailscale IP. Left blank they are published on every
+  interface, and Docker's port publishing bypasses host firewalls. See
+  [Network exposure per instance](#network-exposure-per-instance).
 - **Import a world**: upload a zip containing `SaveGames/0/<GUID>/…` (Saves → *Import world zip*,
   or `opctl saves import world.zip`). The GUID is auto-detected from the archive's
   `GameUserSettings.ini` (`DedicatedServerName=`) or its folder name; same-GUID files are replaced.
