@@ -17,6 +17,7 @@
   import Tabs from '$components/ui/Tabs.svelte';
   import { page } from '$app/state';
   import { tabId } from '$lib/urlTabs';
+  import { uniqueKeys } from '$lib/keys';
   import Callout from '$components/ui/Callout.svelte';
   import SaveBar from '$components/ui/SaveBar.svelte';
   import type { TabItem } from '$components/ui/types';
@@ -41,6 +42,8 @@
   let engineRawDraft = $state('');
   let engineRawText = $state('');
   let loading = $state(true);
+  let engineLoading = $state(true);
+  let engineError = $state<string | null>(null);
   let saving = $state<string | null>(null);
   let filter = $state('');
   let groupFilter = $state<'all' | WorldSettingGroup>('all');
@@ -56,31 +59,71 @@
     const mine = ++epoch;
     loading = true;
     entries = [];
+    engineLoading = true;
     engineEntries = [];
     void load(mine);
+    void loadEngine(mine);
   });
 
   async function load(mine: number) {
     try {
-      const [ws, engine] = await Promise.all([api.getWorldSettings(), api.getEngine()]);
+      const [ws, raw] = await Promise.all([api.getWorldSettings(), api.getWorldSettingsRaw()]);
       if (mine !== epoch) return;
       entries = ws.entries;
       warnings = ws.warnings;
       managedKeys = ws.managed_keys;
       activeWorld = ws.active_world;
       running = ws.running;
-      engineEntries = engine.entries;
-      const raw = await api.getWorldSettingsRaw();
       rawText = raw;
       rawDraft = raw;
-      engineRawDraft = engine.raw;
-      engineRawText = engine.raw;
       dirtyValues = {};
     } catch (e: any) {
       if (mine === epoch) addToast(`Failed to load settings: ${e.message}`, 'error');
     } finally {
       if (mine === epoch) loading = false;
     }
+  }
+
+  /**
+   * Engine.ini loads on its own: neither file's failure hides the other, and
+   * saving a tick rate leaves unsaved world settings alone.
+   */
+  async function loadEngine(mine: number) {
+    try {
+      const engine = await api.getEngine();
+      if (mine !== epoch) return;
+      engineEntries = engine.entries;
+      // Keep a raw draft that is still being edited.
+      if (engineRawDraft === engineRawText || engineLoading) engineRawDraft = engine.raw;
+      engineRawText = engine.raw;
+      running = engine.running;
+      engineError = null;
+    } catch (e: any) {
+      if (mine === epoch) engineError = e.message.replace(/^API Error \d+: /, '');
+    } finally {
+      if (mine === epoch) engineLoading = false;
+    }
+  }
+
+  function refresh() {
+    void load(epoch);
+    void loadEngine(epoch);
+  }
+
+  // The file can repeat a key (`Paths=` in [Core.System]), so section + key
+  // does not identify a row.
+  const engineKeys = $derived(uniqueKeys(engineEntries, (e) => `${e.section}/${e.key}/${e.index ?? ''}`));
+
+  async function saveEngineKey(e: EngineEntry, value: unknown) {
+    saving = 'engine';
+    try {
+      const r = await api.saveEngineKey(e.section, e.key, e.index, value);
+      addToast(r.restart_required ? `${e.key} saved. Restart the server to apply.` : `${e.key} saved`, 'success');
+    } catch (err: any) {
+      addToast(err.message.replace(/^API Error \d+: /, ''), 'error');
+    }
+    await loadEngine(epoch);
+    saving = null;
   }
 
   const shown = $derived(
@@ -147,7 +190,8 @@
     try {
       const r = await api.saveEngineRaw(engineRawDraft);
       addToast(r.message, 'success');
-      await load(epoch);
+      engineRawText = engineRawDraft;
+      await loadEngine(epoch);
     } catch (e: any) {
       addToast(e.message.replace(/^API Error \d+: /, ''), 'error');
     }
@@ -160,7 +204,7 @@
   <PageHeader title="World Settings" subtitle={`PalWorldSettings.ini${activeWorld ? ` · world ${activeWorld}` : ''} · changes apply at the next server start`}>
     {#snippet actions()}
       {#if running}<span class="chip chip-success">running — restart to apply</span>{/if}
-      <button type="button" onclick={() => load(epoch)} class="btn btn-neutral btn-sm gap-2" title="Refresh"><RefreshCw size={13} /> Refresh</button>
+      <button type="button" onclick={refresh} class="btn btn-neutral btn-sm gap-2" title="Refresh"><RefreshCw size={13} /> Refresh</button>
     {/snippet}
   </PageHeader>
 
@@ -174,7 +218,7 @@
 
   <Tabs tabs={TABS} param="tab" label="World settings views" />
 
-  {#if loading}
+  {#if tab === 'engine' ? engineLoading : loading}
     <div class="card h-64 flex items-center justify-center text-muted text-xs"><Loader2 size={16} class="inline animate-spin" /> Loading…</div>
   {:else if tab === 'world'}
     <div class="space-y-3">
@@ -255,8 +299,11 @@
       <div class="flex items-center justify-between">
         <h2 class="card-header mb-0!">Engine.ini — tick rate &amp; netcode</h2>
       </div>
+      {#if engineError}
+        <Callout tone="warning">Could not load Engine.ini: {engineError}</Callout>
+      {/if}
       <div class="space-y-2">
-        {#each engineEntries as e (e.section + '/' + e.key)}
+        {#each engineEntries as e, i (engineKeys[i])}
           <div class="flex flex-wrap items-center gap-2 p-2 well">
             <div class="min-w-0 flex-1 basis-64">
               <p class="text-xs font-mono text-surface-50">{e.key}</p>
@@ -265,18 +312,18 @@
             </div>
             <div class="flex items-center gap-2">
               {#if e.kind === 'bool'}
-                <button onclick={() => api.saveEngineKey(e.section, e.key, !(e.value as boolean)).then(() => load(epoch))}
-                        disabled={!canEdit}
+                <button onclick={() => saveEngineKey(e, !(e.value as boolean))}
+                        disabled={!canEdit || saving !== null}
                         class="text-xs px-3 py-1.5 border {(e.value as boolean) ? 'border-success-500/40 text-success-300' : 'border-surface-600/40 text-surface-300'}">
                   {(e.value as boolean) ? 'true' : 'false'}
                 </button>
               {:else if e.kind === 'int'}
                 <input type="number" class="input w-32 text-xs py-1.5 font-mono" value={Number(e.value)}
                        min={e.min ?? undefined} max={e.max ?? undefined} disabled={!canEdit}
-                       onchange={(ev) => api.saveEngineKey(e.section, e.key, Number((ev.currentTarget as HTMLInputElement).value)).then(() => load(epoch)).catch((err: any) => addToast(err.message, 'error'))} />
+                       onchange={(ev) => saveEngineKey(e, Number(ev.currentTarget.value))} />
               {:else}
                 <input class="input w-64 text-xs py-1.5 font-mono" value={String(e.value)} disabled={!canEdit}
-                       onchange={(ev) => api.saveEngineKey(e.section, e.key, (ev.currentTarget as HTMLInputElement).value).then(() => load(epoch)).catch((err: any) => addToast(err.message, 'error'))} />
+                       onchange={(ev) => saveEngineKey(e, ev.currentTarget.value)} />
               {/if}
               {#if e.default !== null}<span class="text-[10px] text-surface-500">default {e.default}</span>{/if}
             </div>

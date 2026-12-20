@@ -418,6 +418,8 @@ export type EngineKind = 'bool' | 'int' | 'float' | 'raw';
 export interface EngineEntry {
   section: string;
   key: string;
+  /** Position among lines repeating this key (`Paths=` twice); null for the known keys. */
+  index: number | null;
   kind: EngineKind;
   value: unknown;
   raw: string;

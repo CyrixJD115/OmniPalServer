@@ -442,11 +442,12 @@
         ]
       },
       "put": {
-        "summary": "Engine.ini: {section,key,value} or {text}",
+        "summary": "Engine.ini: {section,key,value} or {text}; index picks one line of a repeated key",
         "x-permission": "PROPERTIES_EDIT",
         "x-body": [
           "section",
           "key",
+          "index?",
           "value",
           "text"
         ]

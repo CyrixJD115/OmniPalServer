@@ -196,7 +196,8 @@ pub(super) async fn engine_save_raw(s: &AppState, svc: &Arc<Instance>, b: &Value
     Ok(v)
 }
 
-/// `PUT /engine` with `{section, key, value}`.
+/// `PUT /engine` with `{section, key, value}`, plus `index` to address one
+/// line of a repeated key.
 pub(super) async fn engine_set(
     s: &AppState,
     svc: &Arc<Instance>,
@@ -217,10 +218,21 @@ pub(super) async fn engine_set(
         .get("value")
         .cloned()
         .ok_or_else(|| ApiError::bad("'value' is required"))?;
+    let index = match &b["index"] {
+        Value::Null => None,
+        v => Some(
+            v.as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or_else(|| ApiError::bad("'index' must be a non-negative integer"))?,
+        ),
+    };
     let _lock = s.edits.lock().await;
     let mut ini = read_engine(svc);
-    ini.set(section, key, &value)
-        .map_err(|e| ApiError::bad(e.to_string()))?;
+    match index {
+        Some(n) => ini.set_nth(section, key, n, &value),
+        None => ini.set(section, key, &value),
+    }
+    .map_err(|e| ApiError::bad(e.to_string()))?;
     atomic_write_shared(&svc.paths.engine_ini_path(), ini.to_text().as_bytes()).await?;
     let mut v = success(format!("{section}/{key} updated"));
     v["restart_required"] = json!(running(svc));

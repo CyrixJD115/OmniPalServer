@@ -298,6 +298,31 @@ impl Ini {
         });
     }
 
+    /// Replace the value of the `index`-th `key` line (0-based, file order,
+    /// across every section with this header). UE arrays repeat one key per
+    /// element, so [`Ini::set`] can only ever reach the first. False when
+    /// there is no such line.
+    pub fn set_nth(&mut self, header: &str, key: &str, index: usize, value: &str) -> bool {
+        let h = header.trim().to_ascii_lowercase();
+        let line = self
+            .sections
+            .iter_mut()
+            .filter(|s| s.header == h)
+            .flat_map(|s| s.lines.iter_mut())
+            .filter_map(|l| match l {
+                Line::Kv { key: k, value } if k.eq_ignore_ascii_case(key) => Some(value),
+                _ => None,
+            })
+            .nth(index);
+        match line {
+            Some(v) => {
+                *v = value.to_owned();
+                true
+            }
+            None => false,
+        }
+    }
+
     pub fn remove(&mut self, header: &str, key: &str) -> bool {
         let k = key.to_ascii_lowercase();
         let Some(section) = self.section_mut(header) else {

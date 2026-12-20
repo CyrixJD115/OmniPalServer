@@ -8,6 +8,7 @@ use super::ueini::Ini;
 use anyhow::Context as _;
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Def {
@@ -174,6 +175,31 @@ impl EngineIni {
 
     /// Validate and set a known key. Unknown keys are written verbatim.
     pub fn set(&mut self, section: &str, key: &str, value: &Value) -> anyhow::Result<()> {
+        let raw = Self::encode(section, key, value)?;
+        self.ini.set(section, key, &raw);
+        Ok(())
+    }
+
+    /// Validate and replace one line of a repeated key (`Paths=` in
+    /// `[Core.System]`), addressed by the `index` that `describe` reports.
+    pub fn set_nth(
+        &mut self,
+        section: &str,
+        key: &str,
+        index: usize,
+        value: &Value,
+    ) -> anyhow::Result<()> {
+        let raw = Self::encode(section, key, value)?;
+        anyhow::ensure!(
+            self.ini.set_nth(section, key, index, &raw),
+            "{key} line {} is no longer in [{section}]; refresh and try again",
+            index + 1
+        );
+        Ok(())
+    }
+
+    /// The validated text of `value` for this key.
+    fn encode(section: &str, key: &str, value: &Value) -> anyhow::Result<String> {
         let known = def(section, key).copied();
         let raw = match known {
             Some(Def {
@@ -232,8 +258,7 @@ impl EngineIni {
                 s
             }
         };
-        self.ini.set(section, key, &raw);
-        Ok(())
+        Ok(raw)
     }
 
     /// Rendered document. The UE content Paths block ([Core.System]) is
@@ -268,6 +293,7 @@ impl EngineIni {
             items.push(json!({
                 "section": d.section,
                 "key": d.key,
+                "index": null,
                 "kind": d.kind,
                 "value": value,
                 "raw": raw,
@@ -277,7 +303,10 @@ impl EngineIni {
                 "description": d.description,
             }));
         }
-        // Keys the template does not know stay visible and editable raw.
+        // Keys the template does not know stay visible and editable raw. One
+        // key may repeat (UE arrays), so each line also carries its position
+        // among its namesakes: section + key alone does not identify it.
+        let mut seen: HashMap<(String, String), usize> = HashMap::new();
         for (section, pairs) in self
             .ini
             .sections
@@ -289,9 +318,15 @@ impl EngineIni {
                 if let super::ueini::Line::Kv { key, value } = line {
                     let known = def(&section, &key).is_some();
                     if !known {
+                        let count = seen
+                            .entry((section.clone(), key.to_ascii_lowercase()))
+                            .or_default();
+                        let index = *count;
+                        *count += 1;
                         items.push(json!({
                             "section": section,
                             "key": key,
+                            "index": index,
                             "kind": "raw",
                             "value": value,
                             "raw": value,
@@ -311,6 +346,39 @@ impl EngineIni {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The default file holds `Paths=` twice. The editor once keyed its rows
+    /// by section + key alone and failed to open on exactly this file.
+    #[test]
+    fn repeated_keys_are_listed_and_edited_separately() {
+        let mut e = EngineIni::parse(&EngineIni::defaults().to_text());
+        let items = e.describe();
+        let items = items.as_array().unwrap();
+        let ids: std::collections::HashSet<_> = items
+            .iter()
+            .map(|i| format!("{}/{}/{}", i["section"], i["key"], i["index"]))
+            .collect();
+        assert_eq!(ids.len(), items.len(), "every entry is addressable");
+        let paths: Vec<_> = items.iter().filter(|i| i["key"] == "Paths").collect();
+        assert_eq!(paths.len(), 2);
+        assert_eq!(paths[1]["index"], 1);
+
+        e.set_nth("core.system", "Paths", 1, &json!("../../../Pal/Other"))
+            .unwrap();
+        assert!(
+            e.to_text().contains(
+                "[Core.System]\nPaths=../../../Engine/Content\nPaths=../../../Pal/Other\n"
+            )
+        );
+        assert!(
+            e.set_nth("core.system", "Paths", 2, &json!("x")).is_err(),
+            "a line that is gone is refused, not appended"
+        );
+        assert!(
+            e.set_nth("core.system", "Paths", 0, &json!("a\nb"))
+                .is_err()
+        );
+    }
 
     #[test]
     fn defaults_carry_the_content_paths_block() {

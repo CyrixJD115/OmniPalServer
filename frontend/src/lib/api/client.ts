@@ -319,10 +319,10 @@ export const api = {
   // Engine.ini
   getEngine: () =>
     request<{ exists: boolean; entries: EngineEntry[]; raw: string; running: boolean }>('/engine'),
-  saveEngineKey: (section: string, key: string, value: unknown) =>
+  saveEngineKey: (section: string, key: string, index: number | null, value: unknown) =>
     request<{ success: boolean; message: string; restart_required?: boolean }>('/engine', {
       method: 'PUT',
-      body: JSON.stringify({ section, key, value }),
+      body: JSON.stringify({ section, key, index, value }),
     }),
   saveEngineRaw: (text: string) =>
     request<{ success: boolean; message: string; restart_required?: boolean }>('/engine', {
