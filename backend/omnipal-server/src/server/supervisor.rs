@@ -158,8 +158,7 @@ fn spawn_world_guard(
             _ = shutdown.cancelled() => return,
             _ = tokio::time::sleep(StdDuration::from_secs(75)) => {}
         }
-        let check = crate::palworld::world::check(&paths.server).await;
-        if let Some(line) = crate::palworld::world::warning_line(&check) {
+        if let Some(line) = crate::palworld::worlds::console_line(&paths).await {
             console.publish(line, "panel", false).await;
         }
     });
@@ -231,9 +230,7 @@ async fn start_attached(
     let settle = StdDuration::from_secs(current.ready_settle_seconds);
     // Blank-world guard, pre-boot: shout before the container even starts
     // when the configured GUID has no real save behind it.
-    if let Some(line) = crate::palworld::world::warning_line(
-        &crate::palworld::world::check(&ctx.paths.server).await,
-    ) {
+    if let Some(line) = crate::palworld::worlds::console_line(&ctx.paths).await {
         cx.console.publish(line, "panel", false).await;
     }
     let mut report = None;

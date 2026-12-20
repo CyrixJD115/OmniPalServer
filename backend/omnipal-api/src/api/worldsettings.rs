@@ -12,6 +12,7 @@ use omnipal_server::{
         engine::EngineIni,
         saves,
         settings::{self, WorldSettings},
+        worlds,
     },
 };
 use serde_json::{Value, json};
@@ -57,6 +58,10 @@ pub(super) async fn list(s: &AppState, svc: &Arc<Instance>) -> Result<Value> {
         "warnings": settings::warnings(&doc, world_option),
         "running": running(svc),
         "active_world": active,
+        // Settings belong to a world: switching swaps them.
+        "active_world_name": active
+            .as_deref()
+            .and_then(|id| worlds::label(&svc.paths, id)),
     }))
 }
 

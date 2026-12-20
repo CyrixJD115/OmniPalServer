@@ -145,6 +145,21 @@ pub(super) fn audit_action(
             detail,
             "backup",
         ),
+        ["saves", "switch"] => (
+            "world.switch".into(),
+            optional_string(b, "id", "").into(),
+            "files",
+        ),
+        ["saves", "create"] => (
+            "world.create".into(),
+            optional_string(b, "name", "").into(),
+            "files",
+        ),
+        ["saves", id] => (
+            "world.rename".into(),
+            format!("{id}: {}", optional_string(b, "name", "")),
+            "files",
+        ),
         ["settings", ..] => ("settings.update".into(), detail, "settings"),
         ["instances", id, "action"] => (
             format!(

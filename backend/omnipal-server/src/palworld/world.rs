@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// A `Level.sav` below this size is a fresh scaffold, not a played world.
 /// A brand-new world's Level.sav is a few KB; real saves start around 20 KB
 /// and grow quickly.
-const BLANK_SAVE_BYTES: u64 = 16 * 1024;
+pub(super) const BLANK_SAVE_BYTES: u64 = 16 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]

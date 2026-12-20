@@ -336,6 +336,20 @@ pub(super) async fn dispatch_authenticated(
             s.require_for(u, "SERVER_VIEW", svc).await?;
             super::saves::list(svc).await?
         }
+        // Switching stops and starts the server and swaps save config files.
+        ["saves", action @ ("switch" | "create")] if create => {
+            s.require_for(u, "SERVER_MANAGE", svc).await?;
+            s.require_for(u, "FILES_WRITE", svc).await?;
+            if *action == "switch" {
+                super::saves::switch(svc, b).await?
+            } else {
+                super::saves::create(svc, b).await?
+            }
+        }
+        ["saves", id] if write => {
+            s.require_for(u, "FILES_WRITE", svc).await?;
+            super::saves::rename(svc, id, b).await?
+        }
         // Every signed-in account gets the non-sensitive part (the About
         // page); the whole file needs the global SETTINGS_VIEW grant.
         ["settings"] if read => settings::settings_view(

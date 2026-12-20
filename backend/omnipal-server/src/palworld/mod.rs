@@ -10,6 +10,7 @@
 //! - [`paldefender`]: the PalDefender anti-cheat mod — its files, REST API
 //!   tokens/config, `Config.json`, Pal templates and summons
 //! - [`saves`]: save worlds under `Pal/Saved/SaveGames/`
+//! - [`worlds`]: friendly world names, per-world settings, switching worlds
 //! - [`whitelist`]: panel-side whitelist enforcement (kick on join)
 //! - [`version`]: installed/latest server build facts
 //! - [`container_env`]: the environment contract with the game image
@@ -31,3 +32,4 @@ pub mod ueini;
 pub mod version;
 pub mod whitelist;
 pub mod world;
+pub mod worlds;

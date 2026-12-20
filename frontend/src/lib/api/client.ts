@@ -298,7 +298,7 @@ export const api = {
 
   // World settings (PalWorldSettings.ini)
   getWorldSettings: () =>
-    request<{ exists: boolean; entries: WorldSettingEntry[]; managed_keys: string[]; warnings: string[]; running: boolean; active_world: string | null }>('/worldsettings'),
+    request<{ exists: boolean; entries: WorldSettingEntry[]; managed_keys: string[]; warnings: string[]; running: boolean; active_world: string | null; active_world_name: string | null }>('/worldsettings'),
   saveWorldSetting: (key: string, value: unknown) =>
     request<{ success: boolean; message: string; restart_required?: boolean }>(`/worldsettings/${encodeURIComponent(key)}`, {
       method: 'PUT',
@@ -362,10 +362,28 @@ export const api = {
   // Saves
   getSaves: () =>
     request<{ worlds: SaveWorld[]; active: string | null }>('/saves'),
-  importWorld: (file: File) => {
+  /** Stop, archive the current world, load this one. Takes as long as the stop does. */
+  switchWorld: (id: string, startAfter: boolean) =>
+    request<{ success: boolean; message: string }>('/saves/switch', {
+      method: 'POST',
+      body: JSON.stringify({ id, start_after: startAfter }),
+    }),
+  createWorld: (name: string, startAfter: boolean) =>
+    request<{ success: boolean; message: string }>('/saves/create', {
+      method: 'POST',
+      body: JSON.stringify({ name, start_after: startAfter }),
+    }),
+  renameWorld: (id: string, name: string) =>
+    request<{ success: boolean; message: string }>(`/saves/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
+    }),
+  /** Adds the world without switching to it. `exists` means the id is taken
+   *  and nothing was written; send it again with `replace` to overwrite. */
+  importWorld: (file: File, replace = false) => {
     const form = new FormData();
     form.append('file', file);
-    return fetch(`${API_BASE}/saves/import`, {
+    return fetch(`${API_BASE}/saves/import${replace ? '?replace=1' : ''}`, {
       method: 'POST',
       headers: rawHeaders(undefined, '/saves/import'),
       body: form,
@@ -373,10 +391,13 @@ export const api = {
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body?.error?.message ?? body?.detail ?? `HTTP ${r.status}`);
       return body as {
+        success: boolean;
+        message: string;
         guid: string;
-        world_files: number;
-        level_sav_bytes: number;
-        installed_config: boolean;
+        label: string | null;
+        exists?: boolean;
+        world_files?: number;
+        level_sav_bytes?: number;
       };
     });
   },

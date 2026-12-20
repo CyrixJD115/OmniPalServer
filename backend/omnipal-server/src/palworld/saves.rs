@@ -24,6 +24,10 @@ pub struct SaveWorld {
     /// World name parsed from `LevelMeta.sav` (None for Oodle-compressed
     /// blobs, which need the Oodle SDK, or when the field is absent).
     pub name: Option<String>,
+    /// The friendly name given in the panel (`worlds.yaml`).
+    pub label: Option<String>,
+    /// A new world the game creates at the next start; no files yet.
+    pub waiting: bool,
     /// `WorldOption.sav` present — its values override PalWorldSettings.ini.
     pub has_world_option: bool,
     pub player_files: usize,
@@ -77,7 +81,9 @@ pub fn list_worlds(save_games_dir: &Path) -> Vec<SaveWorld> {
             }
             let path = world.path();
             let id = world.file_name().to_string_lossy().into_owned();
-            if id.starts_with('.') || !looks_like_world(&id) {
+            // Any folder name works for the game, so a folder with a world in
+            // it counts even when its name is not a GUID.
+            if id.starts_with('.') || !(looks_like_world(&id) || path.join("Level.sav").is_file()) {
                 continue;
             }
             let players_dir = path.join("Players");
@@ -148,6 +154,8 @@ pub fn list_worlds(save_games_dir: &Path) -> Vec<SaveWorld> {
                 id,
                 group: group_name.clone(),
                 name,
+                label: None,
+                waiting: false,
                 has_world_option: path.join("WorldOption.sav").is_file(),
                 player_files,
                 players,
@@ -161,17 +169,15 @@ pub fn list_worlds(save_games_dir: &Path) -> Vec<SaveWorld> {
     out
 }
 
-/// A save imported from an uploaded archive.
-#[derive(Clone, Debug, Serialize)]
-pub struct ImportReport {
-    /// The GUID the imported world will boot under.
+/// One world read from an uploaded archive, not written anywhere yet.
+#[derive(Clone, Debug)]
+pub struct UploadedWorld {
+    /// The folder name it belongs under in `SaveGames/0/`.
     pub guid: String,
-    /// Files written under `SaveGames/0/<guid>/`.
-    pub world_files: u64,
-    /// Size of the imported `Level.sav`.
+    /// Size of its `Level.sav`.
     pub level_sav_bytes: u64,
-    /// Whether the archive's GameUserSettings.ini replaced the instance's.
-    pub installed_config: bool,
+    /// Path inside the world folder → contents.
+    files: Vec<(String, Vec<u8>)>,
 }
 
 /// A `Level.sav` below this size is a blank scaffold, not a played world.
@@ -180,13 +186,12 @@ const BLANK_SAVE_BYTES: u64 = 16 * 1024;
 /// be large; this is generous on purpose).
 const MAX_IMPORT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 
-/// Import a zipped world into the instance: locate the world GUID (from the
-/// archive's GameUserSettings.ini `DedicatedServerName=`, else the folder
-/// name around `SaveGames/0/<guid>/Level.sav`), sanity-check it is a real
-/// save, then write the world files plus the config pair into the
-/// instance's `Pal/Saved` tree. Existing files under the same GUID are
-/// replaced; other GUIDs are untouched.
-pub fn import_zip(server_dir: &Path, bytes: &[u8]) -> anyhow::Result<ImportReport> {
+/// Read a zipped world: locate its GUID (from the archive's
+/// GameUserSettings.ini `DedicatedServerName=`, else the folder name around
+/// `SaveGames/0/<guid>/Level.sav`) and check it is a real save. The
+/// archive's config files only help to find the GUID; an upload never
+/// changes which world the server loads, nor its settings.
+pub fn read_zip(bytes: &[u8]) -> anyhow::Result<UploadedWorld> {
     use std::io::Read as _;
     let cursor = std::io::Cursor::new(bytes);
     let mut archive = zip::ZipArchive::new(cursor).context("read save archive")?;
@@ -194,7 +199,6 @@ pub fn import_zip(server_dir: &Path, bytes: &[u8]) -> anyhow::Result<ImportRepor
     // Sweep the archive once: keep every entry, tag where Level.sav lives,
     // and remember the config candidates.
     let mut gus: Option<(String, Vec<u8>)> = None;
-    let mut engine: Option<(String, Vec<u8>)> = None;
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     let mut level_guids: std::collections::BTreeSet<String> = Default::default();
     let mut total: u64 = 0;
@@ -229,12 +233,6 @@ pub fn import_zip(server_dir: &Path, bytes: &[u8]) -> anyhow::Result<ImportRepor
             && gus.as_ref().is_none_or(|(n, _)| name.len() < n.len())
         {
             gus = Some((name, data));
-            continue;
-        }
-        if (lower.ends_with("/engine.ini") || lower == "engine.ini")
-            && engine.as_ref().is_none_or(|(n, _)| name.len() < n.len())
-        {
-            engine = Some((name, data));
             continue;
         }
         // Level.sav directly under SaveGames/0/<guid>/ names its world.
@@ -285,7 +283,12 @@ pub fn import_zip(server_dir: &Path, bytes: &[u8]) -> anyhow::Result<ImportRepor
             )
         })?;
 
-    // Copy the whole GUID subtree — Level.sav, its backups, Players/ and all.
+    anyhow::ensure!(
+        super::worlds::safe_id(&guid),
+        "'{guid}' cannot be used as a world folder name"
+    );
+
+    // Take the whole GUID subtree — Level.sav, its backups, Players/ and all.
     let prefix = format!("SaveGames/0/{guid}/");
     let world_files: Vec<_> = entries
         .iter()
@@ -307,43 +310,36 @@ pub fn import_zip(server_dir: &Path, bytes: &[u8]) -> anyhow::Result<ImportRepor
         level.1.len()
     );
 
-    // Write it all: world files first, then the config pair.
-    let saves_dir = server_dir.join("SaveGames").join("0").join(&guid);
-    std::fs::create_dir_all(&saves_dir).context("create SaveGames/0/<guid>")?;
-    let mut written: u64 = 0;
-    for (name, data) in &world_files {
-        let lower_prefix = prefix.to_ascii_lowercase();
-        let idx = name
-            .to_ascii_lowercase()
-            .rfind(&lower_prefix)
-            .expect("matched the prefix above");
-        let rel = &name[idx + lower_prefix.len()..];
-        let target = saves_dir.join(rel);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).ok();
-        }
-        std::fs::write(&target, data).with_context(|| format!("write {}", target.display()))?;
-        written += 1;
-    }
-
-    let mut installed_config = false;
-    let config_dir = server_dir.join("Config").join("WindowsServer");
-    std::fs::create_dir_all(&config_dir).ok();
-    if let Some((_, text)) = &gus {
-        std::fs::write(config_dir.join("GameUserSettings.ini"), text)
-            .context("write GameUserSettings.ini")?;
-        installed_config = true;
-        if let Some((_, text)) = &engine {
-            std::fs::write(config_dir.join("Engine.ini"), text).context("write Engine.ini")?;
-        }
-    }
-
-    Ok(ImportReport {
+    let level_sav_bytes = level.1.len() as u64;
+    let guid_prefix = prefix.to_ascii_lowercase();
+    let files = entries
+        .into_iter()
+        .filter_map(|(name, data)| {
+            let at = name.to_ascii_lowercase().rfind(&guid_prefix)?;
+            let rel = name[at + guid_prefix.len()..].to_owned();
+            (!rel.is_empty()).then_some((rel, data))
+        })
+        .collect();
+    Ok(UploadedWorld {
         guid,
-        world_files: written,
-        level_sav_bytes: level.1.len() as u64,
-        installed_config,
+        level_sav_bytes,
+        files,
     })
+}
+
+impl UploadedWorld {
+    /// Write the world to `dir`. Returns the number of files.
+    pub fn write_to(&self, dir: &Path) -> anyhow::Result<u64> {
+        std::fs::create_dir_all(dir).context("create the world folder")?;
+        for (rel, data) in &self.files {
+            let target = dir.join(rel);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&target, data).with_context(|| format!("write {}", target.display()))?;
+        }
+        Ok(self.files.len() as u64)
+    }
 }
 
 /// The world the server loads, from
@@ -362,7 +358,7 @@ pub fn active_world(server_dir: &Path) -> Option<String> {
         if let Some((k, v)) = line.split_once('=')
             && k.trim().eq_ignore_ascii_case("DedicatedServerName")
         {
-            let v = v.trim();
+            let v = v.trim().trim_matches('"');
             if !v.is_empty() {
                 return Some(v.to_owned());
             }
@@ -494,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn import_zip_installs_the_world_and_config() {
+    fn an_uploaded_world_is_found_and_written_without_its_config() {
         let dir = tempfile::tempdir().unwrap();
         let server = dir.path().join("server");
         let mut level = vec![0u8; 40_000];
@@ -514,23 +510,26 @@ mod tests {
                 b"[Core.System]\nPaths=../../../Pal/Content\n".to_vec(),
             ),
         ]);
-        let report = import_zip(&server, &zip).unwrap();
-        assert_eq!(report.guid, "TESTGUID");
-        assert_eq!(report.world_files, 2);
-        assert_eq!(report.level_sav_bytes, 40_000);
-        assert!(report.installed_config);
+        let upload = read_zip(&zip).unwrap();
+        assert_eq!(upload.guid, "TESTGUID");
+        assert_eq!(upload.level_sav_bytes, 40_000);
+        let target = server.join("SaveGames/0/TESTGUID");
+        assert_eq!(upload.write_to(&target).unwrap(), 2);
+        assert!(target.join("Players/Alpha/00000001.sav").is_file());
         let sav = server
             .join("SaveGames")
             .join("0")
             .join("TESTGUID")
             .join("Level.sav");
         assert_eq!(std::fs::metadata(&sav).unwrap().len(), 40_000);
-        let gus = server.join("Config/WindowsServer/GameUserSettings.ini");
-        assert!(std::fs::read_to_string(gus).unwrap().contains("TESTGUID"));
+        assert!(!server.join("Config").exists(), "the config stays out");
+        // Not a GUID, but a world the server can load: it must be listed.
+        let worlds = list_worlds(&server.join("SaveGames"));
+        assert_eq!(worlds.len(), 1);
 
         // A blank-scaffold save is refused.
         let tiny = build_zip(&[("SaveGames/0/SMALL/Level.sav", vec![0u8; 1_000])]);
-        assert!(import_zip(&server, &tiny).is_err());
+        assert!(read_zip(&tiny).is_err());
     }
 
     #[test]

@@ -38,6 +38,7 @@ daemon.
   Pal templates/summons, and its logs.
 - **Saves**: world browser with sizes, parsed character names/levels (via
   [uesave-rs](https://github.com/oMaN-Rod/uesave-rs)) and the `WorldOption.sav` override warning.
+  Name worlds, create new ones and switch between them; each keeps its own World Settings.
 - **Backups**: Palworld's own rolling backups, listed and restorable in place; compressed
   exports of them or of the live world (settings, whitelist/bans and mods tickable) on
   demand or on a schedule, with trash and retention
@@ -221,7 +222,15 @@ runs in a container.
   [Network exposure per instance](#network-exposure-per-instance).
 - **Import a world**: upload a zip containing `SaveGames/0/<GUID>/…` (Saves → *Import world zip*,
   or `opctl saves import world.zip`). The GUID is auto-detected from the archive's
-  `GameUserSettings.ini` (`DedicatedServerName=`) or its folder name; same-GUID files are replaced.
+  `GameUserSettings.ini` (`DedicatedServerName=`) or its folder name. The world is only added to the
+  list: the active world and its settings stay as they are. A GUID that already exists is replaced
+  only after you confirm (`--replace` in `opctl`), and the old world is archived first.
+- **Several worlds on one server**: Saves → *New world* or *Switch* (`opctl saves new "Event"`,
+  `opctl saves switch "Event"`). The panel stops the server, archives the current world (Backups →
+  Archives), points `DedicatedServerName=` at the other one and starts again. Each world has its own
+  `PalWorldSettings.ini`, swapped on every switch; a world loaded for the first time gets a copy of
+  the current one. Mods, whitelist, bans and `Engine.ini` are shared. Names and the stored settings
+  live in the instance's `worlds.yaml` and `worlds/`.
 - The panel warns loudly (console) if the configured world is missing or looks like a blank
   scaffold, so a silent "blank world minted" never goes unnoticed. An instance reports
   `starting` until the game REST API actually answers.
@@ -241,6 +250,8 @@ docker exec omnipal opctl backups create --tag nightly
 docker exec omnipal opctl backups native            # Palworld's own rolling backups
 docker exec omnipal opctl backups export "0/<world-id>/backup/world/Dated_2026.12.04-09.00.00"
 docker exec omnipal opctl backups restore-native "0/<world-id>/backup/world/Dated_2026.12.04-09.00.00"
+docker exec omnipal opctl saves                     # worlds and which one is active
+docker exec omnipal opctl saves switch "Event week 1"
 docker exec omnipal opctl rest info        # raw game REST API passthrough
 ```
 

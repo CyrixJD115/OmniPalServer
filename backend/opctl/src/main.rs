@@ -98,7 +98,57 @@ enum Cmd {
 #[derive(Subcommand, Clone)]
 enum SavesCmd {
     /// Upload a zipped world (SaveGames/0/<GUID>/…, GUID auto-detected).
-    Import { file: String },
+    /// It is added to the list; the active world does not change.
+    Import {
+        file: String,
+        /// Replace the world if its GUID already exists (it is archived first).
+        #[arg(long)]
+        replace: bool,
+    },
+    /// Load another world, by friendly name or id. Stops a running server,
+    /// archives the current world and starts again.
+    Switch {
+        world: String,
+        /// Leave the server stopped afterwards.
+        #[arg(long)]
+        no_start: bool,
+    },
+    /// Set up a new world and load it. The current world is kept.
+    New {
+        name: String,
+        /// Leave the server stopped afterwards.
+        #[arg(long)]
+        no_start: bool,
+    },
+    /// Give a world a friendly name.
+    Rename { world: String, name: String },
+}
+
+/// The id of the world called `wanted` (a friendly name or an id).
+async fn world_id(client: &Client, instance: &str, wanted: &str) -> anyhow::Result<String> {
+    let body = client.get_scoped("/saves", instance).await?;
+    let worlds = body["worlds"].as_array().cloned().unwrap_or_default();
+    worlds
+        .iter()
+        .find(|w| w["id"] == wanted)
+        .or_else(|| {
+            worlds.iter().find(|w| {
+                w["label"]
+                    .as_str()
+                    .is_some_and(|l| l.to_lowercase() == wanted.to_lowercase())
+            })
+        })
+        .and_then(|w| w["id"].as_str().map(str::to_owned))
+        .ok_or_else(|| anyhow::anyhow!("no world called '{wanted}' (see `opctl saves`)"))
+}
+
+/// `start_after` for a switch: left out, the server starts if it was up.
+fn switch_body(key: &str, value: &str, no_start: bool) -> Value {
+    let mut body = json!({ key: value });
+    if no_start {
+        body["start_after"] = json!(false);
+    }
+    body
 }
 
 /// The day-to-day runtime commands, all instance-scoped.
@@ -835,7 +885,34 @@ async fn runtime(
             }
         },
         RuntimeCmd::Saves { cmd } => {
-            if let Some(SavesCmd::Import { file }) = cmd {
+            match &cmd {
+                Some(SavesCmd::Switch { world, no_start }) => {
+                    let id = world_id(client, instance, world).await?;
+                    let body = client
+                        .post_scoped("/saves/switch", instance, switch_body("id", &id, *no_start))
+                        .await?;
+                    return done(&body, json_mode, &scope);
+                }
+                Some(SavesCmd::New { name, no_start }) => {
+                    let body = client
+                        .post_scoped(
+                            "/saves/create",
+                            instance,
+                            switch_body("name", name, *no_start),
+                        )
+                        .await?;
+                    return done(&body, json_mode, &scope);
+                }
+                Some(SavesCmd::Rename { world, name }) => {
+                    let id = world_id(client, instance, world).await?;
+                    let body = client
+                        .put_scoped(&format!("/saves/{id}"), instance, json!({ "name": name }))
+                        .await?;
+                    return done(&body, json_mode, &scope);
+                }
+                _ => {}
+            }
+            if let Some(SavesCmd::Import { file, replace }) = cmd {
                 let bytes = std::fs::read(&file)?;
                 let filename = std::path::Path::new(&file)
                     .file_name()
@@ -844,7 +921,15 @@ async fn runtime(
                 let part = reqwest::multipart::Part::bytes(bytes).file_name(filename);
                 let form = reqwest::multipart::Form::new().part("file", part);
                 let body = client
-                    .post_multipart_scoped("/saves/import", instance, form)
+                    .post_multipart_scoped(
+                        if replace {
+                            "/saves/import?replace=1"
+                        } else {
+                            "/saves/import"
+                        },
+                        instance,
+                        form,
+                    )
                     .await?;
                 done(&body, json_mode, &scope)?;
                 return Ok(());
@@ -862,7 +947,10 @@ async fn runtime(
                 println!(
                     "{}  {}  players {}  {} MB{}",
                     world["id"].as_str().unwrap_or("?"),
-                    world["name"].as_str().unwrap_or("?"),
+                    world["label"]
+                        .as_str()
+                        .or(world["name"].as_str())
+                        .unwrap_or("?"),
                     world["player_files"].as_u64().unwrap_or(0),
                     world["size_bytes"].as_u64().unwrap_or(0) / (1024 * 1024),
                     if world["has_world_option"].as_bool().unwrap_or(false) {

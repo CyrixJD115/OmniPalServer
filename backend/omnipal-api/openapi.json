@@ -487,8 +487,37 @@
     },
     "/saves": {
       "get": {
-        "summary": "Save worlds and the active world",
+        "summary": "Save worlds (id, friendly label, waiting for first start) and the active world",
         "x-permission": "SERVER_VIEW"
+      }
+    },
+    "/saves/switch": {
+      "post": {
+        "summary": "Load another world: stops the server, archives the current world, swaps the per-world PalWorldSettings.ini and starts again (start_after defaults to whether it was running). Needs FILES_WRITE too",
+        "x-permission": "SERVER_MANAGE",
+        "x-body": [
+          "id",
+          "start_after?"
+        ]
+      }
+    },
+    "/saves/create": {
+      "post": {
+        "summary": "Set up a new world and make it the active one; the game creates it on the next start, with a copy of the current settings. Needs FILES_WRITE too",
+        "x-permission": "SERVER_MANAGE",
+        "x-body": [
+          "name",
+          "start_after?"
+        ]
+      }
+    },
+    "/saves/{id}": {
+      "put": {
+        "summary": "Give a world a friendly name (empty removes it)",
+        "x-permission": "FILES_WRITE",
+        "x-body": [
+          "name"
+        ]
       }
     },
     "/settings/": {
@@ -857,7 +886,7 @@
     },
     "/saves/import": {
       "post": {
-        "summary": "Import a zipped world (multipart): installs SaveGames/0/<guid>/, GameUserSettings.ini and Engine.ini; GUID auto-detected",
+        "summary": "Add a zipped world (multipart) under SaveGames/0/<guid>/; GUID auto-detected. Never changes the active world or its settings. If the GUID exists, answers exists: true and changes nothing unless ?replace=1",
         "x-permission": "FILES_WRITE"
       }
     },

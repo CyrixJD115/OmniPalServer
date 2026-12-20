@@ -454,7 +454,12 @@ export interface SavePlayerFact {
 export interface SaveWorld {
   id: string;
   group: string;
+  /** Name stored in the save itself, when it could be read. */
   name: string | null;
+  /** Friendly name given in the panel. */
+  label: string | null;
+  /** A new world the game creates at the next start; it has no files yet. */
+  waiting: boolean;
   /** WorldOption.sav present — overrides PalWorldSettings.ini in-game. */
   has_world_option: boolean;
   player_files: number;

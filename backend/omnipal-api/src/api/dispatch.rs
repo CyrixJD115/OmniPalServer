@@ -165,7 +165,14 @@ pub(super) async fn dispatch(
                 ))
             } else if segments[1] == "import" {
                 Ok(super::helpers::data_response(
-                    super::saves::import_world(&svc, multipart).await?,
+                    super::saves::import_world(
+                        &svc,
+                        multipart,
+                        query
+                            .get("replace")
+                            .is_some_and(|v| v == "1" || v == "true"),
+                    )
+                    .await?,
                 ))
             } else {
                 explorer::upload(&state, &svc, &user, &query, multipart).await

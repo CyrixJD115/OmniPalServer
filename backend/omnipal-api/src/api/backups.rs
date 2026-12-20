@@ -55,7 +55,7 @@ fn command_hooks(pre_post: &Value) -> Option<Vec<String>> {
 
 /// Take the per-instance operation lock a long-running backup job needs, or
 /// explain that something else is already running.
-fn operation_lock(svc: &Arc<Instance>) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+pub(super) fn operation_lock(svc: &Arc<Instance>) -> Result<tokio::sync::OwnedMutexGuard<()>> {
     svc.operations.clone().try_lock_owned().map_err(|_| {
         ApiError::conflict("A server operation or backup is already running on this instance")
     })

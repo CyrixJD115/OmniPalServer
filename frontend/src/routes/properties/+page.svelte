@@ -72,7 +72,7 @@
       entries = ws.entries;
       warnings = ws.warnings;
       managedKeys = ws.managed_keys;
-      activeWorld = ws.active_world;
+      activeWorld = ws.active_world_name ?? ws.active_world;
       running = ws.running;
       rawText = raw;
       rawDraft = raw;

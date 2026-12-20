@@ -5,7 +5,11 @@
 //! and the filesystem swaps in `restore.rs`.
 
 use crate::backups::native::{self, NativeBackup, NativeKind};
-use crate::palworld::rest::RestClient;
+use crate::palworld::{
+    rest::RestClient,
+    saves::{UploadedWorld, active_world},
+    worlds::{self, Target},
+};
 use crate::server::{ServerManager, Status};
 use anyhow::bail;
 use omnipal_core::{
@@ -836,26 +840,45 @@ impl Backups {
         }
     }
 
-    /// Archive the current `Pal/Saved` before a restore replaces any of it,
-    /// so a bad restore is always undoable from the Backups page. Returns
-    /// the archive name, or `None` when there is nothing to archive.
-    async fn safety_export(&self) -> anyhow::Result<Option<String>> {
+    /// Archive the save (all of `Pal/Saved`, or one world) before anything
+    /// replaces it, so a bad restore or switch is always undoable from the
+    /// Backups page. Returns the archive name, or `None` when there is
+    /// nothing to archive.
+    async fn safety_export(&self, scope: &Safety) -> anyhow::Result<Option<String>> {
         if !self.paths.server.join("SaveGames").is_dir() {
             return Ok(None);
         }
         self.emit(json!({"type":"status","phase":"safety","message":"Archiving the current save before replacing it"}));
-        let filename = archive_filename("pre_restore", "pre-restore");
+        let filename = archive_filename("pre_restore", scope.tag);
         let destination = self.paths.backups.join(&filename);
-        let plan = vec![Section::tree(
-            &self.paths.server,
-            archive::ROOT,
-            archive::SKIP_DIRS,
-        )];
+        let world = scope
+            .world
+            .as_ref()
+            .filter(|id| self.paths.save_games_dir().join("0").join(id).is_dir());
+        let plan = match world {
+            Some(id) => vec![
+                Section::tree(
+                    self.paths.save_games_dir().join("0").join(id),
+                    Path::new(archive::ROOT).join("SaveGames/0").join(id),
+                    archive::SKIP_DIRS,
+                ),
+                Section::tree(
+                    self.paths.server.join("Config"),
+                    Path::new(archive::ROOT).join("Config"),
+                    archive::SKIP_DIRS,
+                ),
+            ],
+            None => vec![Section::tree(
+                &self.paths.server,
+                archive::ROOT,
+                archive::SKIP_DIRS,
+            )],
+        };
         let stats = self
             .write_plan(plan, destination.clone(), "deflate")
             .await?;
         let meta = json!({
-            "tag": "pre-restore", "created_at": chrono::Utc::now().to_rfc3339(), "live": false,
+            "tag": scope.tag, "created_at": chrono::Utc::now().to_rfc3339(), "live": false,
             "files": stats.files, "bytes": stats.bytes,
             "size_bytes": std::fs::metadata(&destination).map(|m| m.len()).unwrap_or(0),
             "skipped": stats.skipped, "compression": "deflate", "verified": null,
@@ -901,7 +924,7 @@ impl Backups {
     /// has checked its source exists; this stops the server (remembering
     /// whether it was running), archives the current save, runs `swap` on
     /// the blocking pool, and puts the server back if anything fails.
-    async fn restore_with<F>(&self, opts: RestoreOptions, swap: F) -> Result<()>
+    async fn restore_with<F>(&self, start_after: bool, scope: Safety, swap: F) -> Result<()>
     where
         F: FnOnce() -> anyhow::Result<String> + Send + 'static,
     {
@@ -914,7 +937,7 @@ impl Backups {
             self.emit(json!({"type":"done","success":false,"filename":null,"message":message}));
             return Err(e.into());
         }
-        let safety = match self.safety_export().await {
+        let safety = match self.safety_export(&scope).await {
             Ok(name) => name,
             Err(e) => {
                 return self
@@ -929,7 +952,8 @@ impl Backups {
             Ok(summary) => summary,
             Err(e) => {
                 let tail = format!(
-                    "the restore did not finish; the previous save is kept as {}",
+                    "the {} did not finish; the previous save is kept as {}",
+                    scope.what,
                     safety.as_deref().unwrap_or("a pre-restore copy")
                 );
                 return self.restore_failed(was_running, e, &tail).await;
@@ -941,8 +965,10 @@ impl Backups {
             .unwrap_or_default();
         self.note(format!("{summary}{kept}")).await;
         self.emit(json!({"type":"done","success":true,"filename":safety,"message":summary}));
-        if opts.start_after {
-            self.server.action("start").await?;
+        if start_after && let Err(e) = self.server.action("start").await {
+            return Err(ApiError::conflict(format!(
+                "{summary}, but the server did not start: {e:#}"
+            )));
         }
         Ok(())
     }
@@ -982,7 +1008,7 @@ impl Backups {
         let keep = self.keep_dir();
         let keep_root = paths.backups.join(".pre-restore");
         let label = filename.to_owned();
-        self.restore_with(opts, move || {
+        self.restore_with(opts.start_after, Safety::RESTORE, move || {
             let files = archive::extract_to(&path, &staging)?;
             anyhow::ensure!(files > 0, "archive is empty");
             let restored = staging.join(archive::ROOT);
@@ -1027,7 +1053,7 @@ impl Backups {
         let keep = self.keep_dir();
         let keep_root = paths.backups.join(".pre-restore");
         let id = id.to_owned();
-        self.restore_with(opts, move || {
+        self.restore_with(opts.start_after, Safety::RESTORE, move || {
             // Re-resolve now that the game is down and can no longer prune it.
             let backup = native::resolve(
                 &paths.save_games_dir(),
@@ -1044,6 +1070,120 @@ impl Backups {
         })
         .await
     }
+
+    // ---- Worlds -------------------------------------------------------------
+
+    /// Load another world (or a new one): stop the server, archive the
+    /// current world, swap the settings and the active id, start again.
+    /// `start_after: None` starts the server only if it was up. Returns
+    /// whether it was started.
+    pub async fn switch_world(&self, target: Target, start_after: Option<bool>) -> Result<bool> {
+        let _guard = self
+            .job
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| ApiError::conflict("A backup job is already running"))?;
+        // Refuse what cannot work before taking the server down for it.
+        let paths = self.paths.clone();
+        let (target, active) = tokio::task::spawn_blocking(move || {
+            worlds::check_target(&paths, &target)?;
+            Ok::<_, anyhow::Error>((target, active_world(&paths.server)))
+        })
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(|e| ApiError::bad(e.to_string()))?;
+        let start = start_after.unwrap_or_else(|| self.server.snapshot().status.is_live());
+        let scope = Safety {
+            tag: "world-switch",
+            what: "world switch",
+            world: active,
+        };
+        let paths = self.paths.clone();
+        self.restore_with(start, scope, move || {
+            let new = matches!(target, Target::New { .. });
+            let name = worlds::switch(&paths, &target)?;
+            Ok(if new {
+                format!("Set up the new world '{name}'")
+            } else {
+                format!("Switched to the world '{name}'")
+            })
+        })
+        .await?;
+        Ok(start)
+    }
+
+    /// Add an uploaded world. It is never made the active one. `None` when
+    /// a world with this id exists and `replace` is off.
+    pub async fn import_world(
+        &self,
+        upload: Arc<UploadedWorld>,
+        replace: bool,
+    ) -> Result<Option<u64>> {
+        let _guard = self
+            .job
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| ApiError::conflict("A backup job is already running"))?;
+        let root = self.paths.save_games_dir().join("0");
+        let live = root.join(&upload.guid);
+        let taken = live.exists();
+        if taken {
+            if !replace {
+                return Ok(None);
+            }
+            if active_world(&self.paths.server).as_deref() == Some(upload.guid.as_str())
+                && self.server.snapshot().status != Status::Stopped
+            {
+                return Err(ApiError::conflict(
+                    "The server is using this world. Stop it before replacing the world",
+                ));
+            }
+            self.safety_export(&Safety {
+                tag: "world-import",
+                what: "import",
+                world: Some(upload.guid.clone()),
+            })
+            .await?;
+        }
+        let keep = self.keep_dir();
+        let keep_root = self.paths.backups.join(".pre-restore");
+        let files = tokio::task::spawn_blocking(move || {
+            // Written aside first: a full disk must not leave half a world.
+            let staging = root.join(format!(".import-{}", Uuid::new_v4().simple()));
+            let result = upload.write_to(&staging).and_then(|files| {
+                if taken {
+                    let kept = keep.join("Saved/SaveGames/0").join(&upload.guid);
+                    swap::swap_world(&live, &staging, &kept)?;
+                    prune_pre_restore(&keep_root);
+                } else {
+                    std::fs::rename(&staging, &live)?;
+                }
+                Ok(files)
+            });
+            let _ = std::fs::remove_dir_all(&staging);
+            result
+        })
+        .await
+        .map_err(anyhow::Error::from)??;
+        Ok(Some(files))
+    }
+}
+
+/// What a safety archive covers, and how to speak of the job it protects.
+struct Safety {
+    tag: &'static str,
+    what: &'static str,
+    /// Only this world and the configs; `None` (or a world without a
+    /// folder) archives the whole save tree.
+    world: Option<String>,
+}
+
+impl Safety {
+    const RESTORE: Self = Self {
+        tag: "pre-restore",
+        what: "restore",
+        world: None,
+    };
 }
 
 /// Keep only the newest [`PRE_RESTORE_KEEP`] pre-restore copies.
