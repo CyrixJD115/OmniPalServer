@@ -85,7 +85,7 @@
               "command": {
                 "type": "string",
                 "maxLength": 1000,
-                "description": "One command line, at most 1000 UTF-8 bytes"
+                "description": "One command line, at most 1000 UTF-8 bytes. A leading chat slash is optional."
               },
               "confirm": {
                 "type": "boolean"
@@ -120,7 +120,12 @@
             "type": "integer"
           },
           "command": {
-            "type": "string"
+            "type": "string",
+            "description": "Validated line for reuse with POST /paldefender/command."
+          },
+          "rcon_command": {
+            "type": "string",
+            "description": "RCON text without the chat slash, before optional Base64 encoding."
           },
           "destructive": {
             "type": "boolean"
@@ -144,6 +149,17 @@
           },
           "command": {
             "type": "string"
+          },
+          "rcon_command": {
+            "type": "string",
+            "description": "RCON text sent to the game, before optional Base64 encoding."
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" }
+            }
           },
           "result": {
             "type": "string",

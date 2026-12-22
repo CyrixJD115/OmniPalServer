@@ -5,6 +5,7 @@ mod game;
 mod tests;
 
 use omnipal_core::error::{ApiError, Result};
+use omnipal_server::palworld::rest::rcon_line;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, sync::LazyLock};
@@ -39,6 +40,52 @@ pub(super) fn catalog() -> Value {
         serde_json::from_str(include_str!("commands.json")).expect("valid command definitions");
     catalog["player_xp"] = json!(game::thresholds());
     catalog
+}
+
+/// A valid RCON packet can still contain a refusal from the game. Preserve
+/// the original output for operators and provide a separate diagnostic.
+pub(super) fn reply(plan: &Value, output: &str) -> Value {
+    let parsed = serde_json::from_str::<Value>(output).ok();
+    let message = parsed
+        .as_ref()
+        .and_then(|v| {
+            v.as_str()
+                .or_else(|| v["Error"].as_str())
+                .or_else(|| v["error"].as_str())
+        })
+        .unwrap_or(output)
+        .trim()
+        .to_ascii_lowercase();
+    let detail = message
+        .strip_prefix("error:")
+        .unwrap_or(&message)
+        .trim_start();
+    let unknown = detail.starts_with("unknown command") || detail.starts_with("command not found");
+    let refused = unknown
+        || parsed.as_ref().is_some_and(|v| {
+            v["success"] == false
+                || v["ok"] == false
+                || !v["Error"].is_null()
+                || v["Success"] == false
+        })
+        || ["error:", "invalid command", "invalid argument"]
+            .iter()
+            .any(|p| message.starts_with(p));
+    let mut result = json!({
+        "command": plan["command"], "rcon_command": plan["rcon_command"],
+        "output": output, "data": parsed, "success": !refused, "ok": !refused,
+        "result": if refused { "rejected" } else if output.is_empty() { "empty" } else { "reply" },
+    });
+    if unknown {
+        let tip = if plan["name"] == "getrconcmds" {
+            "Check the server startup log to confirm PalDefender loaded and verify its RCONbase64 setting matches the panel."
+        } else {
+            "Run getrconcmds to check which commands this server supports. If that also fails, check that PalDefender loaded and verify RCONbase64."
+        };
+        result["error"] =
+            json!({"code":"unknown_command","message":format!("Unknown command. {tip}")});
+    }
+    result
 }
 
 fn identifier(s: &str) -> bool {
@@ -353,7 +400,8 @@ pub(super) fn preview(body: &Value) -> Result<Value> {
     let Some(spec) = CATALOG.commands.iter().find(|c| c.name == name) else {
         if let Some(line) = raw {
             return Ok(
-                json!({"name":name,"command":line.trim(),"known":false,"destructive":false,
+                json!({"name":name,"command":line.trim(),"rcon_command":rcon_line(line.trim()),
+                "known":false,"destructive":false,
                 "notes":["Custom command. Check the syntax and effects on this build before sending."]}),
             );
         }
@@ -447,6 +495,6 @@ pub(super) fn preview(body: &Value) -> Result<Value> {
     check_line(&command)?;
     Ok(
         json!({"name":name,"args":args,"variant":variant,"known":true,
-        "command":command,"destructive":spec.destructive,"notes":notes}),
+        "command":command,"rcon_command":rcon_line(&command),"destructive":spec.destructive,"notes":notes}),
     )
 }

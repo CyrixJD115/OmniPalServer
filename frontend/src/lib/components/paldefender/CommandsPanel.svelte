@@ -180,10 +180,10 @@
       // A grant changes the total we measured. Require a fresh reading
       // before another level calculation for this character.
       if (review.name === 'level' && !manual && review === plan) values.current_xp = '';
-      const output = r.data != null ? JSON.stringify(r.data, null, 2) : r.output || 'No output. Verify the effect in game before repeating.';
-      history = [{ at, command: r.command, output, failed: !r.success }, ...history].slice(0, 50);
+      const output = r.error?.message ?? (r.data != null ? JSON.stringify(r.data, null, 2) : r.output || 'No output. Verify the effect in game before repeating.');
+      history = [{ at, command: r.rcon_command, output, failed: !r.success }, ...history].slice(0, 50);
     } catch (e: any) {
-      history = [{ at, command: review.command, output: e.message, failed: true }, ...history].slice(0, 50);
+      history = [{ at, command: review.rcon_command, output: e.message, failed: true }, ...history].slice(0, 50);
       addToast(e.message, 'error', 8000);
     } finally { busy = false; }
   }
@@ -300,11 +300,11 @@
           {/if}
         {/if}
         <div class="border-surface-700/60 space-y-2 border-t pt-3">
-          <p class="form-label">Preview · {$activeInstance?.name}</p>
+          <p class="form-label">RCON preview · {$activeInstance?.name}</p>
           {#if plan}
             <div class="flex flex-wrap items-center gap-2">
-              <code class="code-pane min-w-0 flex-1 select-all">{plan.command}</code>
-              <button class="btn btn-ghost btn-icon" aria-label="Copy command" onclick={() => copy(plan.command)}><Copy size={14} /></button>
+              <code class="code-pane min-w-0 flex-1 select-all">{plan.rcon_command}</code>
+              <button class="btn btn-ghost btn-icon" aria-label="Copy RCON command" onclick={() => copy(plan.rcon_command)}><Copy size={14} /></button>
               <button type="button" class="btn gap-2 {plan.destructive ? 'btn-danger' : 'btn-primary'}" disabled={!ready || busy || readingXp || !!pending}
                       onclick={() => plan && run(plan)}><Play size={13} /> {plan.destructive ? 'Review' : 'Run'}</button>
             </div>
@@ -349,10 +349,10 @@
           <button class="btn btn-neutral btn-sm font-mono" onclick={() => select(cmd)}>/{cmd}</button>
         {/each}
       </div>
-      <p class="hint">Use /getrconcmds to check which commands your installed build supports.</p>
+      <p class="hint">RCON omits the chat slash. Run <code>getrconcmds</code> to check which commands your installed build supports.</p>
     </div>
   </div>
 {/if}
 <ConfirmDialog open={pending !== null} title="Remove player or world data?" variant="danger" confirmText="Run command"
-               message={pending ? `${pending.command} on ${$activeInstance?.name}. This cannot be undone.` : ''}
+               message={pending ? `${pending.rcon_command} on ${$activeInstance?.name}. This cannot be undone.` : ''}
                onconfirm={() => { if (pending) void run(pending, true); }} oncancel={() => pending = null} />

@@ -5,6 +5,39 @@ fn line(command: &str) -> Result<Value> {
 }
 
 #[test]
+fn unknown_command_is_a_refusal_with_a_read_only_diagnostic() {
+    let plan = line("/give steam_1 PalSphere 10").unwrap();
+    for output in [
+        "Unknown command",
+        "ERROR: Command not found",
+        r#"{"Error":"Unknown command"}"#,
+    ] {
+        let result = reply(&plan, output);
+        assert_eq!(result["rcon_command"], "give steam_1 PalSphere 10");
+        assert_eq!(result["output"], output);
+        assert_eq!(result["result"], "rejected");
+        assert_eq!(result["success"], false);
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["error"]["code"], "unknown_command");
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("getrconcmds")
+        );
+    }
+    let diagnostic = reply(&line("getrconcmds").unwrap(), "Unknown command");
+    assert!(
+        !diagnostic["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("getrconcmds")
+    );
+    assert_eq!(reply(&plan, "OK")["result"], "reply");
+    assert_eq!(reply(&plan, "")["result"], "empty");
+}
+
+#[test]
 fn every_rcon_form_builds_and_round_trips() {
     let samples = json!({
         "player":"steam_1", "target":"gdk_2", "item":"Money","items":[{"item":"Money","amount":2}],
@@ -28,7 +61,27 @@ fn every_rcon_form_builds_and_round_trips() {
                 .unwrap_or_else(|e| panic!("{}: {e}", spec.name));
             let raw = built["command"].as_str().unwrap();
             assert_eq!(line(raw).unwrap()["command"], raw);
+            let wire = built["rcon_command"].as_str().unwrap();
+            assert!(!wire.starts_with('/'));
+            assert_eq!(line(wire).unwrap()["rcon_command"], wire);
         }
+    }
+}
+
+#[test]
+fn rcon_previews_expose_the_resolved_verb_and_preserve_custom_commands() {
+    for (input, expected) in [
+        (
+            "/givepal steam_1 Chillet 25",
+            "givepal steam_1 WeaselDragon 25",
+        ),
+        ("/give steam_1 Pal Sphere 10", "give steam_1 PalSphere 10"),
+        ("level steam_1 3 65", "give_exp steam_1 135"),
+        ("/getrconcmds", "getrconcmds"),
+        ("/Broadcast use /help", "Broadcast use /help"),
+        ("ShowPlayers", "ShowPlayers"),
+    ] {
+        assert_eq!(line(input).unwrap()["rcon_command"], expected);
     }
 }
 

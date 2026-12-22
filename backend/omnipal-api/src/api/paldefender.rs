@@ -823,23 +823,7 @@ pub(super) async fn command(
     )
     .await
     .ok();
-    let parsed = serde_json::from_str::<Value>(&output).ok();
-    let refused = parsed.as_ref().is_some_and(|v| {
-        v["success"] == false || v["ok"] == false || !v["Error"].is_null() || v["Success"] == false
-    }) || [
-        "error:",
-        "unknown command",
-        "invalid command",
-        "invalid argument",
-        "command not found",
-    ]
-    .iter()
-    .any(|prefix| output.to_ascii_lowercase().starts_with(prefix));
-    Ok(json!({
-        "command": command, "output": output, "data": parsed,
-        "success": !refused, "ok": !refused,
-        "result": if refused { "rejected" } else if output.is_empty() { "empty" } else { "reply" },
-    }))
+    Ok(pd_commands::reply(&plan, &output))
 }
 
 /// `GET /paldefender/logs`: which log folders exist, for the Console page.

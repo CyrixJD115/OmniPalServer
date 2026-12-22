@@ -425,8 +425,10 @@ authenticated, on port 17993 by default, and not published unless you list the p
   positive `/give_exp` grant. Enter total XP manually or use **Read player XP** when
   [player progression](https://ultimeit.github.io/PalDefender/RESTAPI/Endpoints/progression/)
   is available. The panel checks the returned ID, level and XP range. Custom XP rules and server
-  caps can change the result. Enabling RCON requires a restart. Run `/getrconcmds` to check an
-  installed build before relying on version-specific commands.
+  caps can change the result. Enabling RCON requires a restart. Paste with or without the chat
+  slash. Preview and History show the actual RCON text, such as `givepal steam_1 WeaselDragon 25`.
+  Run `getrconcmds` to check which commands the installed build supports. If that returns
+  `Unknown command`, check the startup log for PalDefender and verify its `RCONbase64` setting.
 - **Settings**: its `Config.json` (anti-cheat enforcement, logging, announcements, admin
   whitelist, gameplay limits, anti-cheat switches, Discord webhooks) edited by key with every
   value kept in its type. The mod writes this file back itself; reload or restart after saving.
@@ -471,7 +473,8 @@ curl -fsS "$OP_URL/api/v1/paldefender/command/preview" \
 ```
 
 Preview requires `MODS_VIEW` and an installed mod. It works offline. Check the returned
-`command`, `notes`, `known` and `destructive` fields. To execute, send the reviewed line in
+`command`, `rcon_command`, `notes`, `known` and `destructive` fields. The panel removes the
+chat slash before optional Base64 encoding. To execute, send the reviewed line in
 `{"command":"<line>"}` to `POST /paldefender/command` or use `opctl -i "$OP_INSTANCE" pd send '<line>'`.
 This requires `MODS_MANAGE` and working RCON. **Destructive commands now require `"confirm":true`
 or the CLI flag `--confirm`.** Check `ok`, `result` and `output`. An empty reply or timeout leaves

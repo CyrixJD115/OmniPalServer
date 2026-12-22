@@ -85,6 +85,7 @@ export type CommandRequest = { command: string } | { name: string; args: Record<
 export interface CommandPreview {
   name: string;
   command: string;
+  rcon_command: string;
   args?: Record<string, string | { item: string; amount?: string }[]>;
   variant?: number;
   known: boolean;
@@ -173,7 +174,7 @@ export const pd = {
     request<{ results: Suggestion[] }>(`/paldefender/catalog?${new URLSearchParams({ kind, q, limit: '16' })}`),
   preview: (body: CommandRequest) => request<CommandPreview>('/paldefender/command/preview', json('POST', body)),
   runCommand: (body: CommandRequest, confirm = false) =>
-    request<{ command: string; output: string; data: unknown; success: boolean }>('/paldefender/command', json('POST', { ...body, confirm })),
+    request<{ command: string; rcon_command: string; output: string; data: unknown; success: boolean; error?: { code: string; message: string } }>('/paldefender/command', json('POST', { ...body, confirm })),
   enableRcon: () => request<{ message: string }>('/paldefender/rcon/enable', json('POST')),
 
   /** The proxy: relays to the mod's `/v1/pdapi/<route>`. Route names are

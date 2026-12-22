@@ -358,6 +358,28 @@ fn exec_failure(code: Option<i32>, stderr: &str, rcon: bool) -> PdFailure {
 /// container's own environment, so it is never passed on a command line.
 const RCON_SCRIPT: &str = include_str!("rcon.py");
 
+/// Palworld chat uses a slash to distinguish commands from messages. RCON
+/// expects the verb itself. Keep casing and the entire argument tail intact.
+pub fn rcon_line(command: &str) -> &str {
+    command.strip_prefix('/').unwrap_or(command)
+}
+
+fn rcon_payload(command: &str, base64: bool) -> Result<String, PdFailure> {
+    let line = rcon_line(command);
+    if line.is_empty()
+        || line.starts_with(['/', ' '])
+        || command.len() > 1000
+        || command.chars().any(char::is_control)
+    {
+        return Err(PdFailure::Transport(0, "invalid RCON command".into()));
+    }
+    Ok(if base64 {
+        base64_encode(line.as_bytes())
+    } else {
+        line.to_owned()
+    })
+}
+
 /// Standard base64 (with padding) for PalDefender's `RCONbase64` mode.
 fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -483,18 +505,10 @@ impl RestClient {
     /// chat commands and the game's own). `base64` matches the mod's
     /// `RCONbase64` setting.
     pub async fn rcon(&self, port: u16, command: &str, base64: bool) -> Result<String, PdFailure> {
-        if port == 0
-            || command.is_empty()
-            || command.len() > 1000
-            || command.contains(['\n', '\r', '\0'])
-        {
-            return Err(PdFailure::Transport(0, "invalid RCON command".into()));
+        if port == 0 {
+            return Err(PdFailure::Transport(0, "invalid RCON port".into()));
         }
-        let command = if base64 {
-            base64_encode(command.as_bytes())
-        } else {
-            command.to_owned()
-        };
+        let command = rcon_payload(command, base64)?;
         let mut cmd = tokio::process::Command::new("docker");
         cmd.args(["exec", "-i", &self.container, "python3", "-"])
             .arg(port.to_string())
@@ -621,7 +635,33 @@ mod tests {
         assert_eq!(base64_encode(b"h"), "aA==");
         assert_eq!(base64_encode(b"he"), "aGU=");
         assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
-        assert_eq!(base64_encode(b"/version"), "L3ZlcnNpb24=");
+    }
+
+    #[test]
+    fn rcon_removes_only_the_chat_prefix_before_encoding() {
+        for (line, encoded) in [
+            (
+                "givepal steam_1 WeaselDragon 25",
+                "Z2l2ZXBhbCBzdGVhbV8xIFdlYXNlbERyYWdvbiAyNQ==",
+            ),
+            (
+                "give steam_1 PalSphere 10",
+                "Z2l2ZSBzdGVhbV8xIFBhbFNwaGVyZSAxMA==",
+            ),
+            ("getrconcmds", "Z2V0cmNvbmNtZHM="),
+        ] {
+            for input in [line.to_owned(), format!("/{line}")] {
+                assert_eq!(rcon_payload(&input, false).unwrap(), line);
+                assert_eq!(rcon_payload(&input, true).unwrap(), encoded);
+            }
+        }
+        assert_eq!(
+            rcon_payload("/Broadcast try /help", false).unwrap(),
+            "Broadcast try /help"
+        );
+        for bad in ["/", "//give", "/ give", "/give\n/version"] {
+            assert!(rcon_payload(bad, false).is_err());
+        }
     }
 
     #[tokio::test]

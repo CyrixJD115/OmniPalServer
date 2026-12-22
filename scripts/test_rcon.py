@@ -16,16 +16,27 @@ class RconTest(unittest.TestCase):
             client.settimeout(1)
             server.sendall(packet(1, 0, "") + packet(1, 2, "") + packet(2, 0, "abc")
                            + packet(2, 0, " ✓") + packet(2, 0, ""))
-            self.assertEqual(run(client, "pass", "/version").decode(), "abc ✓")
+            self.assertEqual(run(client, "pass", "version").decode(), "abc ✓")
             self.assertEqual(read_packet(stream), (1, 3, b"pass"))
-            self.assertEqual(read_packet(stream), (2, 2, b"/version"))
+            self.assertEqual(read_packet(stream), (2, 2, b"version"))
+
+    def test_refused_grant_is_not_retried(self):
+        for command in ("givepal steam_1 WeaselDragon 25", "give steam_1 PalSphere 10"):
+            client, server = socket.socketpair()
+            with client, server, server.makefile("rb") as stream:
+                server.sendall(packet(1, 2, "") + packet(2, 0, "Unknown command") + packet(2, 0, ""))
+                self.assertEqual(run(client, "pass", command), b"Unknown command")
+                client.shutdown(socket.SHUT_WR)
+                self.assertEqual(read_packet(stream), (1, 3, b"pass"))
+                self.assertEqual(read_packet(stream), (2, 2, command.encode()))
+                self.assertIsNone(read_packet(stream))
 
     def test_auth_rejection_never_sends_command(self):
         client, server = socket.socketpair()
         with client, server:
             server.sendall(packet(-1, 2, ""))
             with self.assertRaises(SystemExit) as error:
-                run(client, "pass", "/version")
+                run(client, "pass", "version")
             self.assertEqual(error.exception.code, 2)
             self.assertEqual(server.recv(2048), packet(1, 3, "pass"))
 
@@ -35,7 +46,7 @@ class RconTest(unittest.TestCase):
             server.sendall(packet(1, 2, "") + packet(2, 0, "bad")[:-2])
             server.shutdown(socket.SHUT_WR)
             with self.assertRaises(EOFError):
-                run(client, "pass", "/version")
+                run(client, "pass", "version")
 
 
 if __name__ == "__main__":
