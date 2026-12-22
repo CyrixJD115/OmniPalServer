@@ -317,7 +317,13 @@
         </div>
       </div>
       <div class="card space-y-3">
-        <h2 class="card-header mb-0! flex items-center gap-2"><History size={14} /> History</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="card-header mb-0! flex items-center gap-2"><History size={14} /> History</h2>
+          <button type="button" class="btn btn-ghost btn-sm gap-1.5" disabled={history.length === 0}
+                  onclick={() => { history = []; }}>
+            <Trash2 size={14} /> Clear history
+          </button>
+        </div>
         {#each history as h, i (i)}
           <div class="rounded border p-2 {h.failed ? 'border-error-500/50' : 'border-surface-700/50'}">
             <div class="flex items-center gap-2 text-xs">
