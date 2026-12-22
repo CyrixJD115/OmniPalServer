@@ -6,7 +6,7 @@
    */
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
-  import { activeInstanceId, activePermissions } from '$stores/instances';
+  import { activeInstanceId, activePermissions, refreshInstances } from '$stores/instances';
   import { serverStatus } from '$stores/index';
   import type { Ue4ssMod, LogicMod, NativeMod } from '$types/index';
   import { formatBytes } from '$lib/utils';
@@ -68,7 +68,7 @@
     try {
       const r = await api.enableMod(m.name, !m.enabled);
       addToast(r.message, 'success');
-      await load(epoch);
+      await Promise.all([load(epoch), refreshInstances()]);
     } catch (e: any) { addToast(e.message.replace(/^API Error \d+: /, ''), 'error'); }
   }
 
@@ -77,7 +77,7 @@
     try {
       const r = await api.deleteMod(kind, name);
       addToast(r.message, 'success');
-      await load(epoch);
+      await Promise.all([load(epoch), refreshInstances()]);
     } catch (e: any) { addToast(e.message.replace(/^API Error \d+: /, ''), 'error'); }
   }
 
@@ -87,7 +87,7 @@
     try {
       const r = await api.uploadMod(file);
       addToast(`${r.message} (${r.report.files} files)`, 'success');
-      await load(epoch);
+      await Promise.all([load(epoch), refreshInstances()]);
     } catch (e: any) { addToast(e.message.replace(/^API Error \d+: /, ''), 'error'); }
     uploading = false;
     uploadProgress = 0;

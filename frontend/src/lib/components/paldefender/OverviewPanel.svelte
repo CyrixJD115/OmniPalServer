@@ -3,6 +3,7 @@
    * What is installed, whether the game will load it, how to reach it, and
    * where each area of the section lives.
    */
+  import { API_BASE } from '$lib/api/client';
   import { PD_LOG_DIRS, type PdOverview } from '$lib/paldefender/api';
   import { activePermissions } from '$stores/instances';
   import { Users, Gavel, MessageSquare, MessageSquareText, PlugZap, TerminalSquare, Puzzle, Settings2, ScrollText, ArrowRight } from '@lucide/svelte';
@@ -28,10 +29,10 @@
     { href: '/paldefender/messages', label: 'Messages', text: 'Broadcasts, alerts and direct messages', icon: MessageSquare, perm: 'CONSOLE_SEND' },
     { href: '/paldefender/motd', label: 'MOTD', text: 'The messages a player gets when they join', icon: MessageSquareText, perm: 'MODS_VIEW' },
     { href: '/paldefender/rest', label: 'REST API', text: 'Switch it on, pick the port, manage tokens, try a route', icon: PlugZap, perm: 'MODS_VIEW' },
-    { href: '/paldefender/commands', label: 'Commands', text: 'Its 78 admin commands over RCON, built field by field', icon: TerminalSquare, perm: 'MODS_VIEW' },
+    { href: '/paldefender/commands', label: 'Commands', text: 'Build commands, look up IDs and preview the RCON line', icon: TerminalSquare, perm: 'MODS_VIEW' },
     { href: '/paldefender/pals', label: 'Pals', text: 'Templates, summons and import rules; give and summon', icon: Puzzle, perm: 'MODS_VIEW' },
     { href: '/paldefender/settings', label: 'Settings', text: 'Config.json: anti-cheat, logging, webhooks, limits', icon: Settings2, perm: 'MODS_VIEW' },
-    { href: '/paldefender/logs', label: 'Logs', text: 'The main log and the REST API log', icon: ScrollText, perm: 'CONSOLE_VIEW' },
+    { href: '/paldefender/logs', label: 'Logs', text: 'The main log and the REST API log', icon: ScrollText, perm: 'FILES_VIEW' },
   ];
   const areas = $derived(AREAS.filter((a) => $activePermissions.includes(a.perm)));
 </script>
@@ -69,7 +70,7 @@
         Never publish that port; the panel proxies it, so nothing needs to be exposed.
       </li>
       <li>
-        Through the panel: <code>GET /api/v1/server/rest/pdapi/players</code> with your login token and the
+        Through the panel: <code>GET {API_BASE}/server/rest/pdapi/players</code> with your login token and the
         <code>X-Instance</code> header. Each route is gated by the matching panel permission
         (players → <code>PLAYERS_VIEW</code>, kick → <code>PLAYERS_KICK</code>, give/summon → <code>MODS_MANAGE</code>).
       </li>

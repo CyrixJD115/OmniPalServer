@@ -12,12 +12,15 @@
   import ConfirmDialog from '$lib/components/ui/ConfirmDialog.svelte';
   import { Gavel, ShieldOff, Globe, RefreshCw, Ban } from '@lucide/svelte';
   import Field from '$components/ui/Field.svelte';
-  import Callout from '$components/ui/Callout.svelte';
 
   const canKick = $derived($activePermissions.includes('PLAYERS_KICK'));
   const canBan = $derived($activePermissions.includes('PLAYERS_BAN'));
-  const idle = $derived(!$isServerRunning ? 'The server is not running.' : '');
+  import { getContext } from 'svelte';
+  import { OVERVIEW_KEY, type OverviewStore } from '$lib/paldefender/context';
+  const overview = getContext<OverviewStore>(OVERVIEW_KEY);
+  const idle = $derived(!$isServerRunning || !$overview?.rest.enabled);
 
+  import IdPicker from './IdPicker.svelte';
   let target = $state('');
   let reason = $state('');
   let banIp = $state(false);
@@ -73,8 +76,8 @@
   <div class="card space-y-4">
     <h2 class="card-header flex items-center gap-2"><Gavel size={14} class="text-error-300" /> Punish a player</h2>
     <p class="hint">Target a player by UserId (<code>steam_…</code>, <code>gdk_…</code>) or PlayerUID — find both on the <a href="/paldefender/players" class="text-primary-400 hover:underline">Players</a> page.</p>
-    <Field label="Player">
-      <input type="text" bind:value={target} placeholder="steam_7656…" class="input font-mono" spellcheck="false" />
+    <Field group label="Player">
+      <IdPicker label="Player" kind="player" bind:value={target} disabled={!!busy} />
     </Field>
     <Field label="Reason" optional hint="Kept in PalDefender's ban list.">
       <input type="text" bind:value={reason} maxlength="200" class="input" />
@@ -98,8 +101,8 @@
       <Field label="IP address">
         <input type="text" bind:value={ip} placeholder="203.0.113.7" class="input font-mono" spellcheck="false" />
       </Field>
-      <Field label="Player" optional hint="Recorded next to the address.">
-        <input type="text" bind:value={ipUser} placeholder="steam_…" class="input font-mono" spellcheck="false" />
+      <Field group label="Player" optional hint="Recorded next to the address.">
+        <IdPicker label="Player to record" kind="player" bind:value={ipUser} disabled={!!busy} />
       </Field>
     </div>
     <Field label="Reason" optional>
@@ -113,9 +116,7 @@
   </div>
 </div>
 
-{#if idle}
-  <Callout tone="warning">{idle} Punishments and unbanning go through the running mod.</Callout>
-{/if}
+
 
 <div class="card">
   <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -142,7 +143,7 @@
               <td class="text-error-300">banned</td>
               <td class="text-surface-200">{e.BannedBy?.NameValue ?? e.BannedBy?.Type ?? '—'}</td>
               <td class="text-surface-200">{e.BannedBy?.Reason ?? '—'}</td>
-              <td class="text-right">{#if canBan}<button type="button" class="btn btn-ghost btn-sm text-success-300" onclick={() => (confirmUnban = { kind: 'user', id: e.UserId ?? '' })}>Unban</button>{/if}</td>
+              <td class="text-right">{#if canBan}<button type="button" class="btn btn-ghost btn-sm text-success-300" disabled={!!busy || idle || !e.UserId} onclick={() => (confirmUnban = { kind: 'user', id: e.UserId ?? '' })}>Unban</button>{/if}</td>
             </tr>
           {/each}
           {#each ips.filter((e) => e.Active !== false) as e, i (i)}
@@ -151,7 +152,7 @@
               <td class="text-error-300">IP banned</td>
               <td class="text-surface-200">{e.BannedBy?.NameValue ?? e.BannedBy?.Type ?? '—'}</td>
               <td class="text-surface-200">{e.BannedBy?.Reason ?? '—'}</td>
-              <td class="text-right">{#if canBan}<button type="button" class="btn btn-ghost btn-sm text-success-300" onclick={() => (confirmUnban = { kind: 'ip', id: e.IP ?? '' })}>Unban</button>{/if}</td>
+              <td class="text-right">{#if canBan}<button type="button" class="btn btn-ghost btn-sm text-success-300" disabled={!!busy || idle || !e.IP} onclick={() => (confirmUnban = { kind: 'ip', id: e.IP ?? '' })}>Unban</button>{/if}</td>
             </tr>
           {/each}
         </tbody>

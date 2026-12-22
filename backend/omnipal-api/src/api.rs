@@ -11,6 +11,7 @@ mod instances;
 mod middleware;
 mod mods;
 mod paldefender;
+mod pd_commands;
 mod players;
 mod rest;
 mod router;

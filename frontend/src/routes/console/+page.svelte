@@ -32,6 +32,7 @@
       addToast('Announced in-game', 'success');
     } catch (e: any) {
       addToast(`Announce failed: ${e.message}`, 'error');
+      throw e;
     }
   }
 
@@ -64,7 +65,7 @@
   const ue4ssEnabled = $derived($activeInstance?.palworld?.enable_ue4ss === true);
   const tabs = $derived<TabItem<Tab>[]>([
     { id: 'console', label: 'Console', icon: TerminalIcon },
-    ...(ue4ssEnabled ? [{ id: 'ue4ss' as const, label: 'UE4SS log', icon: ScrollText }] : []),
+    ...(ue4ssEnabled && $activePermissions.includes('FILES_VIEW') ? [{ id: 'ue4ss' as const, label: 'UE4SS log', icon: ScrollText }] : []),
     { id: 'errors', label: 'Errors', icon: TriangleAlert, count: errorCount },
   ]);
   // `/console?tab=ue4ss`; a tab the instance does not have (UE4SS off) is the console.
@@ -120,7 +121,7 @@
       emptyHint={$serverStatus.status === 'running' ? '> Console output appears here…' : '> The server is stopped — start it to see console output.'}
       onclear={clearLines}
       onsend={send}
-      canSend={$activePermissions.includes('CONSOLE_SEND')}
+      canSend={$activePermissions.includes('CONSOLE_SEND') && $serverStatus.status === 'running'}
       sendPlaceholder="Announce in-game…"
     />
   {:else if tab === 'ue4ss'}

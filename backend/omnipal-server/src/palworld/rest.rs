@@ -345,6 +345,7 @@ fn exec_failure(code: Option<i32>, stderr: &str, rcon: bool) -> PdFailure {
     match code {
         Some(2) if rcon => PdFailure::AuthRejected,
         Some(3) if rcon => PdFailure::Refused,
+        Some(4) if rcon => PdFailure::NoAnswer,
         Some(7) if !rcon => PdFailure::Refused,
         Some(28 | 52 | 56) if !rcon => PdFailure::NoAnswer,
         Some(code) => PdFailure::Transport(code, stderr.trim().to_owned()),
@@ -355,66 +356,7 @@ fn exec_failure(code: Option<i32>, stderr: &str, rcon: bool) -> PdFailure {
 /// The Source RCON client the panel runs inside the container (the image
 /// ships python3 but no rcon binary). The admin password comes from the
 /// container's own environment, so it is never passed on a command line.
-const RCON_SCRIPT: &str = r#"
-import os, socket, struct, sys
-
-port = int(sys.argv[1])
-command = sys.argv[2]
-password = os.environ.get("ADMIN_PASSWORD", "")
-
-
-def packet(pid, ptype, body):
-    body = body.encode("utf-8")[:4096] + b"\x00"
-    return struct.pack("<iii", len(body) + 10, pid, ptype) + body + b"\x00\x00"
-
-
-def read(sock):
-    data = b""
-    while len(data) < 4:
-        chunk = sock.recv(4096)
-        if not chunk:
-            return None
-        data += chunk
-    size = struct.unpack("<i", data[:4])[0]
-    while len(data) < size + 4:
-        chunk = sock.recv(4096)
-        if not chunk:
-            break
-        data += chunk
-    return data[4:size + 4]
-
-
-try:
-    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
-except OSError:
-    sys.exit(3)
-sock.settimeout(10)
-try:
-    sock.sendall(packet(1, 3, password))
-    reply = read(sock)
-    if reply is None or struct.unpack("<i", reply[4:8])[0] == -1:
-        sys.exit(2)
-    sock.sendall(packet(2, 2, command))
-    out = b""
-    first = True
-    while True:
-        reply = read(sock)
-        if reply is None:
-            break
-        request_id = struct.unpack("<i", reply[4:8])[0]
-        payload = reply[12:-2]
-        # An empty packet carrying our request id ends a multi-packet answer.
-        if request_id == 2 and not payload:
-            break
-        out += payload
-        if first:
-            # Follow-up fragments arrive promptly; do not linger after them.
-            sock.settimeout(1.5)
-            first = False
-except socket.timeout:
-    pass
-sys.stdout.buffer.write(out)
-"#;
+const RCON_SCRIPT: &str = include_str!("rcon.py");
 
 /// Standard base64 (with padding) for PalDefender's `RCONbase64` mode.
 fn base64_encode(input: &[u8]) -> String {
@@ -557,6 +499,7 @@ impl RestClient {
         cmd.args(["exec", "-i", &self.container, "python3", "-"])
             .arg(port.to_string())
             .arg(command)
+            .kill_on_drop(true)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());

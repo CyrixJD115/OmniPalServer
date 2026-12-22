@@ -68,27 +68,32 @@ impl Whitelist {
     }
 
     pub fn allowed(&self, userid: &str, name: &str) -> bool {
-        self.entries.iter().any(|e| {
-            e.userid
-                .as_deref()
-                .is_some_and(|u| !u.is_empty() && u == userid)
-                || e.name
+        self.entries.iter().any(
+            |entry| match entry.userid.as_deref().filter(|id| !id.is_empty()) {
+                Some(id) => id == userid,
+                None => entry
+                    .name
                     .as_deref()
-                    .is_some_and(|n| !n.is_empty() && n.eq_ignore_ascii_case(name))
-        })
+                    .is_some_and(|n| !n.is_empty() && n.eq_ignore_ascii_case(name)),
+            },
+        )
     }
 
-    /// Add (or update) an entry. Returns true when the list changed.
+    /// Binding a previously name-only entry to a known account removes the
+    /// name-only grant. Different accounts can share a display name.
     pub fn add(&mut self, userid: Option<String>, name: Option<String>, by: &str) -> bool {
-        let dup = self.entries.iter().any(|e| {
-            (userid.is_some() && e.userid == userid)
-                || (name.is_some()
-                    && e.name
-                        .as_ref()
-                        .is_some_and(|n| name.as_ref().is_some_and(|m| n.eq_ignore_ascii_case(m)))
-                    || (name.is_none() && userid.is_none()))
-        });
-        if dup {
+        let same_name = |e: &WhitelistEntry| {
+            e.name
+                .as_deref()
+                .zip(name.as_deref())
+                .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+        };
+        if let Some(id) = &userid {
+            if self.entries.iter().any(|e| e.userid.as_ref() == Some(id)) {
+                return false;
+            }
+            self.entries.retain(|e| e.userid.is_some() || !same_name(e));
+        } else if name.is_none() || self.entries.iter().any(same_name) {
             return false;
         }
         self.entries.push(WhitelistEntry {
@@ -100,14 +105,21 @@ impl Whitelist {
         true
     }
 
-    /// Remove by userid or name (either matches). Returns the removed count.
+    /// Remove exactly the requested identity. A display label must never
+    /// remove another account that happens to have the same name.
     pub fn remove(&mut self, userid: Option<&str>, name: Option<&str>) -> usize {
         let before = self.entries.len();
-        self.entries.retain(|e| {
-            let matches_user = userid.is_some_and(|u| e.userid.as_deref() == Some(u));
-            let matches_name =
-                name.is_some_and(|n| e.name.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(n)));
-            !(matches_user || matches_name)
+        self.entries.retain(|entry| match userid {
+            Some(id) => entry.userid.as_deref() != Some(id),
+            None => {
+                entry.userid.is_some()
+                    || !name.is_some_and(|n| {
+                        entry
+                            .name
+                            .as_deref()
+                            .is_some_and(|m| m.eq_ignore_ascii_case(n))
+                    })
+            }
         });
         before - self.entries.len()
     }
@@ -188,25 +200,34 @@ mod tests {
     }
 
     #[test]
-    fn allowed_matches_userid_and_name_case_insensitively() {
+    fn named_accounts_require_their_id_and_name_only_entries_still_work() {
         let mut list = Whitelist::default();
         list.entries.push(entry(Some("steam_123"), Some("Pal")));
         assert!(list.allowed("steam_123", "Anyone"));
-        assert!(list.allowed("steam_999", "PAL"));
+        assert!(!list.allowed("steam_999", "PAL"));
+        list.entries.push(entry(None, Some("Alice")));
+        assert!(list.allowed("steam_999", "ALICE"));
         assert!(!list.allowed("steam_999", "Other"));
         assert!(!list.allowed("", "someone else"));
     }
 
     #[test]
-    fn add_is_idempotent_and_remove_matches_either_half() {
+    fn binding_and_removing_one_account_never_affects_a_namesake() {
         let mut list = Whitelist::default();
         assert!(list.add(Some("steam_123".into()), None, "Admin"));
         assert!(!list.add(Some("steam_123".into()), None, "Admin"));
         assert!(list.add(None, Some("Alice".into()), "Admin"));
-        assert!(!list.add(Some("steam_999".into()), Some("alice".into()), "Admin"));
+        assert!(list.add(Some("steam_999".into()), Some("alice".into()), "Admin"));
         assert_eq!(list.entries.len(), 2);
         assert_eq!(list.remove(Some("steam_123"), None), 1);
-        assert_eq!(list.remove(None, Some("ALICE")), 1);
+        assert!(!list.allowed("steam_777", "Alice"));
+        assert!(list.add(Some("steam_777".into()), Some("Alice".into()), "Admin"));
+        assert_eq!(list.remove(None, Some("ALICE")), 0);
+        assert_eq!(list.remove(Some("steam_999"), Some("Alice")), 1);
+        assert!(list.allowed("steam_777", "Alice"));
+        assert!(!list.allowed("steam_999", "Alice"));
+        assert!(list.add(None, Some("Bob".into()), "Admin"));
+        assert_eq!(list.remove(None, Some("BOB")), 1);
         assert_eq!(list.remove(Some("x"), None), 0);
     }
 

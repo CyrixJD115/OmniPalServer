@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { trackDraft } from '$lib/drafts';
+  trackDraft(() => dirty);
   /**
    * Per-instance supervisor: whether a crashed server comes back by itself,
    * how many crashes are tolerated, and how long each rung of the graceful
@@ -34,8 +36,10 @@
   }
 
   async function load() {
+    const mine = ++epoch;
     try {
       const s = (await api.getServerSettings()) as Record<string, unknown>;
+      if (mine !== epoch) return;
       const next = { ...DEFAULTS } as Draft;
       if (typeof s.auto_restart === 'boolean') next.auto_restart = s.auto_restart;
       for (const k of KEYS) if (typeof s[k] === 'number') next[k] = s[k] as number;
@@ -45,14 +49,13 @@
     } catch (e: any) {
       addToast(`Could not load the supervisor settings: ${e.message}`, 'error');
     }
-    loading = false;
+    if (mine === epoch) loading = false;
   }
   let epoch = 0;
   $effect(() => {
     $activeInstanceId;
-    const mine = ++epoch;
     loading = true;
-    void load().then(() => { if (mine !== epoch) loading = false; });
+    void load();
   });
 
   async function save() {

@@ -2,18 +2,19 @@
   import '../app.css';
   import Sidebar from '$components/layout/Sidebar.svelte';
   import ToastContainer from '$components/ui/ToastContainer.svelte';
-  import { serverStatus, consoleLines, errorStats, metrics } from '$stores/index';
+  import { emptyStatus, serverStatus, consoleLines, errorStats, metrics } from '$stores/index';
   import { detectLevel } from '$lib/console';
-  import { currentUser, authToken, userPermissions } from '$stores/auth';
+  import { currentUser, authToken } from '$stores/auth';
   import { onMount, onDestroy } from 'svelte';
-  import { api, getToken, setToken, setInstance } from '$lib/api/client';
+  import { api, setToken, API_BASE, discoverApiBase } from '$lib/api/client';
   import { wsManager } from '$lib/websocket';
   import { addToast } from '$stores/toast';
   import { page } from '$app/stores';
-  import { goto } from '$app/navigation';
+  import { confirmDiscardDrafts, hasDraft } from '$lib/drafts';
+  import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
   import { initShortcuts, registerShortcut } from '$lib/shortcuts';
   import { initTheme } from '$lib/theme';
-  import { instances, activeInstanceId, activeInstance, activePermissions, loadInstances, loadHost, refreshInstances } from '$stores/instances';
+  import { clearRegistry, activeInstanceId, activeInstance, activePermissions, loadInstances, loadHost, refreshInstances } from '$stores/instances';
   import { Menu } from '@lucide/svelte';
   import type { ConsoleLine } from '$types/index';
 
@@ -29,61 +30,39 @@
   });
   let checkingAuth = $state(true);
   let mounted = $state(false);
-  let connectedToken = '';
-
-  $effect(() => {
-    const token = $authToken;
-    // A token is optional: with login disabled the backend authenticates
-    // every request (including WebSockets) as the owner account.
-    if (mounted && $currentUser && !isLoginPage && token !== connectedToken) {
-      connectedToken = token;
-      void boot();
+  let main = $state<HTMLElement>();
+  beforeNavigate(({ from, to, willUnload, cancel }) => {
+    if (to?.url?.pathname === '/login') return;
+    if (willUnload) {
+      if (hasDraft()) cancel(); // Use the browser's built-in unload prompt.
+      return;
     }
-    if (!token) connectedToken = '';
+    const leaving = from?.url?.pathname !== to?.url?.pathname;
+    const settingsTab = from?.url?.pathname === '/backups' && from.url.searchParams.get('tab') !== to?.url?.searchParams.get('tab');
+    if ((leaving || settingsTab) && !confirmDiscardDrafts()) cancel();
+  });
+  afterNavigate(({ from, to }) => {
+    if (from?.url?.pathname !== to?.url?.pathname) main?.scrollTo(0, 0);
+    showShortcuts = false;
   });
 
-  // Reconnect instance-scoped streams whenever the active instance changes.
-  $effect(() => {
-    const id = $activeInstanceId;
-    if (mounted && $currentUser && !isLoginPage && connectedInstances !== '') {
-      if (id !== connectedInstances) {
-        connectedInstances = id;
-        void reconnectInstanceStreams();
-      }
-    }
-  });
-  let connectedInstances = '';
-
+  // Navigation shortcuts live as long as the layout. Session polling and
+  // instance subscriptions have separate lifetimes.
   const unsubs: Array<() => void> = [];
-  // Theme listeners live for the whole page, not the login session: logout()
-  // drains `unsubs`, and theme switching must survive a logout → login.
-  let themeUnsub: (() => void) | null = null;
-
+  const themeUnsub = initTheme();
   onDestroy(() => {
     for (const unsub of unsubs) unsub();
-    unsubs.length = 0;
     themeUnsub?.();
-    themeUnsub = null;
     wsManager.disconnectAll();
   });
-
-  // Keeps <html data-theme/data-mode> in sync with the persisted preference
-  // (app.html already applied the saved values before first paint).
-  themeUnsub = initTheme();
 
   function logout() {
     localStorage.removeItem('op_token');
     localStorage.removeItem('op_user');
     setToken('');
-    instances.set([]);
-    connectedInstances = '';
-    consoleLines.clear();
-    errorStats.set([]);
-    metrics.set(null);
-    currentUser.set(null as any);
+    clearRegistry();
+    currentUser.set(null);
     authToken.set('');
-    for (const unsub of unsubs) unsub();
-    unsubs.length = 0;
     wsManager.disconnectAll();
     goto('/login');
   }
@@ -104,16 +83,23 @@
     const cleanup = initShortcuts();
     if (cleanup) unsubs.push(cleanup);
 
-    registerShortcut({ key: '?', description: 'Toggle this overlay', handler: () => showShortcuts = !showShortcuts });
+    unsubs.push(registerShortcut({ key: '?', description: 'Toggle this overlay', handler: () => showShortcuts = !showShortcuts }));
+    unsubs.push(registerShortcut({ key: 'Escape', description: 'Close help', handler: () => showShortcuts = false }));
     for (const s of NAV_SHORTCUTS) {
-      registerShortcut({ key: s.key, ctrl: true, description: s.label, handler: () => goto(s.path) });
+      unsubs.push(registerShortcut({ key: s.key, ctrl: true, description: s.label, handler: () => goto(s.path) }));
     }
 
     const finish = () => { checkingAuth = false; mounted = true; };
 
     // Public endpoint: tells us whether a login is even required.
     let panel: { login_enabled: boolean } | null = null;
-    try { panel = await api.getPanelSettings(); } catch { /* backend still starting */ }
+    try { panel = await api.getPanelSettings(); }
+    catch {
+      try {
+        await discoverApiBase();
+        panel = await api.getPanelSettings();
+      } catch { /* backend still starting */ }
+    }
     loginDisabled = panel?.login_enabled === false;
 
     // Restore the saved credentials BEFORE any authenticated fetch: the
@@ -121,92 +107,96 @@
     // handler reset the persisted instance scope to 'default' — clobbering
     // the user's selection on every page reload.
     const savedToken = typeof localStorage !== 'undefined' ? localStorage.getItem('op_token') || '' : '';
-    const savedUser = typeof localStorage !== 'undefined' ? localStorage.getItem('op_user') || '' : '';
-    if (savedToken) {
+    if (savedToken && !loginDisabled) {
       setToken(savedToken);
       authToken.set(savedToken);
     }
 
-    // Reconcile the persisted instance scope against the real list: a
-    // selection pointing at a renamed/deleted instance must land on a scope
-    // that exists (loadInstances applies fallbackInstanceId()). When the
-    // listing fails (backend still booting) the persisted scope is KEPT —
-    // the client already sends it as X-Instance, and post-auth boot()
-    // reconciles again once the list is actually available.
-    try {
-      await loadInstances();
-    } catch { /* backend still starting — keep the persisted scope */ }
-
-    if (savedToken) {
-      if (savedUser) {
-        try {
-          currentUser.set(JSON.parse(savedUser));
-        } catch { /* ignore */ }
-      }
-      // Quick retries while the backend finishes booting (250ms steps).
+    if (savedToken || loginDisabled) {
       for (let attempt = 0; attempt < 40; attempt++) {
         try {
           const user = await api.getMe();
           currentUser.set(user as any);
           localStorage.setItem('op_user', JSON.stringify(user));
+          // Resolve the scope before mounting pages that issue requests.
+          await loadInstances().catch(() => {});
           finish();
+          if (isLoginPage) goto('/', { replaceState: true });
           return;
-        } catch {
+        } catch (e) {
+          if (String(e).includes('API Error 401')) { logout(); break; }
           if (attempt < 39) await new Promise(r => setTimeout(r, 250));
         }
       }
-      logout();
-    } else if (panel && panel.login_enabled === false) {
-      // Login is disabled: the backend serves every request as Admin.
-      try {
-        const user = await api.getMe();
-        currentUser.set(user as any);
-        localStorage.setItem('op_user', JSON.stringify(user));
-        finish();
-        if ($page.url.pathname === '/login') goto('/');
-        return;
-      } catch { /* fall through to the login page */ }
     }
     finish();
-    if (!$currentUser && !isLoginPage) {
-      goto('/login');
-    }
+    if (!$currentUser && !isLoginPage) goto('/login');
+  });
+
+  let loginDisabled = $state(false);
+  const isLoginPage = $derived($page.url.pathname === '/login');
+  const signedIn = $derived(mounted && !!$currentUser && !isLoginPage);
+  const canConsole = $derived($activePermissions.includes('CONSOLE_VIEW'));
+  const canStatus = $derived($activePermissions.includes('SERVER_VIEW'));
+  const instance = $derived($activeInstance?.id ?? '');
+  const panelPage = $derived(/^\/(instances|users|roles|audit|settings(?!\/server))(?:\/|$)/.test($page.url.pathname));
+
+  $effect(() => {
+    if (!signedIn) return;
+    void loadHost();
+    const refresh = () => void refreshInstances();
+    const timer = setInterval(refresh, 8000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   });
 
   $effect(() => {
-    if (loginDisabled && isLoginPage) goto('/');
-  });
-  let loginDisabled = $state(false);
-
-  async function boot() {
-    try {
-      await loadInstances();
-    } catch { /* backend might not be up yet */ }
-    connectedInstances = $activeInstanceId;
-    await reconnectInstanceStreams();
-    void loadHost();
-    // Keep instance statuses fresh for the switcher without a page reload.
-    const poll = setInterval(() => void refreshInstances(), 8000);
-    unsubs.push(() => clearInterval(poll));
-  }
-
-  /** Point every live stream at the active instance. */
-  async function reconnectInstanceStreams() {
-    for (const unsub of unsubs.splice(0)) unsub();
-    wsManager.disconnectAll();
+    const id = instance;
     consoleLines.clear();
-    try {
-      const status = await api.getServerStatus();
-      serverStatus.set(status);
-    } catch { /* instance might not be reachable yet */ }
-    // The WebSocket manager appends a fresh short-lived download token.
-    const instance = $activeInstanceId || '';
-    const query = `instance=${encodeURIComponent(instance)}`;
-    // Instance-scoped: ownership or an access entry counts even when the
-    // global role does not list the permission.
-    if ($activePermissions.includes('CONSOLE_VIEW')) unsubs.push(wsManager.connect(`/api/v1/console/ws?${query}`, onConsoleMessage));
-    if ($activePermissions.includes('SERVER_VIEW')) unsubs.push(wsManager.connect(`/api/v1/performance/ws?${query}`, onMetricsMessage));
-  }
+    errorStats.set([]);
+    metrics.set(null);
+    serverStatus.set(emptyStatus());
+    if (!signedIn || !id || id !== $activeInstanceId) return;
+
+    const query = `instance=${encodeURIComponent(id)}`;
+    const streams: Array<() => void> = [];
+    let disposed = false;
+    let reading = false;
+    async function refreshStatus() {
+      if (reading || disposed) return;
+      reading = true;
+      try {
+        const status = await api.getServerStatus();
+        if (!disposed) serverStatus.set(status);
+      } catch { /* A later refresh can recover. */ }
+      finally { reading = false; }
+    }
+    if (canConsole) streams.push(wsManager.connect(`${API_BASE}/console/ws?${query}`, onConsoleMessage));
+    if (canStatus) {
+      streams.push(wsManager.connect(`${API_BASE}/performance/ws?${query}`, onMetricsMessage));
+      void refreshStatus();
+      // The console stream only reports transitions, not uptime or player
+      // counts. Some accounts can read status but have no console access.
+      const timer = setInterval(() => { if (!document.hidden) void refreshStatus(); }, 15000);
+      streams.push(() => clearInterval(timer));
+    }
+    return () => {
+      disposed = true;
+      for (const unsubscribe of streams) unsubscribe();
+    };
+  });
+
+  // An instance-specific role can allow sending messages or managing
+  // players without the detailed /server/status permission.
+  $effect(() => {
+    if (signedIn && !canStatus && $activeInstance) {
+      const status = $activeInstance.status as typeof $serverStatus.status;
+      serverStatus.update(s => s.status === status ? s : { ...s, status });
+    }
+  });
 
   function onConsoleMessage(data: Record<string, unknown>) {
     if (data.type === 'hello' && data.resumed === false) {
@@ -242,7 +232,6 @@
     if (data.type === 'metrics') metrics.set(data.data as never);
   }
 
-  let isLoginPage = $derived($page.url.pathname === '/login');
 </script>
 
 {#if checkingAuth}
@@ -256,7 +245,7 @@
   <div class="flex h-dvh overflow-hidden">
     <!-- Desktop: the collapsible rail. -->
     <div class="hidden h-full shrink-0 md:flex">
-      <Sidebar bind:sidebarOpen onlogout={logout} />
+      <Sidebar bind:sidebarOpen onlogout={() => { if (confirmDiscardDrafts()) logout(); }} />
     </div>
     <!-- Phones and small tablets: an off-canvas drawer. -->
     {#if mobileNavOpen}
@@ -265,7 +254,7 @@
       <div class="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] shadow-block-lg md:hidden"
            role="dialog" aria-modal="true" aria-label="Navigation" tabindex="-1"
            onkeydown={(e) => { if (e.key === 'Escape') mobileNavOpen = false; }}>
-        <Sidebar sidebarOpen={true} mobile onclose={() => (mobileNavOpen = false)} onlogout={logout} />
+        <Sidebar sidebarOpen={true} mobile onclose={() => (mobileNavOpen = false)} onlogout={() => { if (confirmDiscardDrafts()) logout(); }} />
       </div>
     {/if}
     <div class="flex min-w-0 flex-1 flex-col">
@@ -281,9 +270,13 @@
           </span>
         {/if}
       </header>
-      <main class="flex-1 overflow-auto p-3 sm:p-4 md:p-6">
+      <main bind:this={main} class="flex-1 overflow-auto p-3 sm:p-4 md:p-6">
         <div class="mx-auto max-w-7xl animate-fade-in">
-          {@render children()}
+          <!-- Scope dialogs, command history, editor drafts and pending actions
+               to their original server. Panel-wide pages survive a switch. -->
+          {#key panelPage ? null : instance}
+            {@render children()}
+          {/key}
         </div>
       </main>
     </div>

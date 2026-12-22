@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { trackDraft } from '$lib/drafts';
+  trackDraft(() => dirty);
   /**
    * The scheduled-restart editor: every N hours or minutes counted on the
    * wall clock of a named time zone from one time of day ("every 6 hours
@@ -86,25 +88,26 @@
   let saving = $state(false);
 
   async function load() {
+    const mine = ++epoch;
     try {
       const s = (await api.getServerSettings()) as unknown as SupervisorSettings;
+      if (mine !== epoch) return;
       const merged: RestartSchedule & { status?: unknown } = { ...defaultSchedule(), ...((s.restart_schedule ?? {}) as Partial<RestartSchedule>) };
       // The live state travels with the settings; the editor only owns the schedule.
       const { status: _status, ...rest } = merged;
       schedule = rest;
       saved = structuredClone(rest);
-      if (schedule.every_minutes % 60 === 0) unit = 'hours';
+      unit = schedule.every_minutes % 60 === 0 ? 'hours' : 'minutes';
     } catch (e: any) {
       addToast(`Could not load the restart schedule: ${e.message}`, 'error');
     }
-    loading = false;
+    if (mine === epoch) loading = false;
   }
   let epoch = 0;
   $effect(() => {
     $activeInstanceId;
-    const mine = ++epoch;
     loading = true;
-    void load().then(() => { if (mine !== epoch) loading = false; });
+    void load();
   });
 
   // Hours when the interval divides evenly, minutes otherwise.
@@ -115,7 +118,7 @@
     schedule.every_minutes = nextUnit === 'hours' ? Math.round(n * 60) : Math.round(n);
   }
 
-  const dirty = $derived(JSON.stringify(schedule) !== JSON.stringify(saved));
+  const dirty = $derived(saved !== null && JSON.stringify(schedule) !== JSON.stringify(saved));
   // The saved zone and the browser's are always offered, even when the
   // browser's list spells them differently (an alias such as Asia/Calcutta).
   const zoneGroups = $derived(groupZones([...ZONE_IDS, 'UTC', browserZone(), schedule.timezone || browserZone()]));

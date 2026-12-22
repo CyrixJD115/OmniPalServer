@@ -23,7 +23,9 @@ fn main() {
     let build_dir = frontend.join("build");
     let index = build_dir.join("index.html");
     println!("cargo:rerun-if-changed={}", build_dir.display());
-    println!("cargo:rerun-if-changed={}", frontend.join("src").display());
+    for dir in ["src", "static"] {
+        println!("cargo:rerun-if-changed={}", frontend.join(dir).display());
+    }
     println!(
         "cargo:rerun-if-changed={}",
         frontend.join("package.json").display()
@@ -44,10 +46,14 @@ fn main() {
 
     let sources_exist = frontend.join("src").exists();
     let skip = std::env::var_os("OMNI_SKIP_FRONTEND_BUILD").is_some();
-    let stale = sources_exist && index.exists() && newer_than(&frontend.join("src"), &index);
+    let stale = sources_exist
+        && index.exists()
+        && ["src", "static"]
+            .iter()
+            .any(|d| newer_than(&frontend.join(d), &index));
     if sources_exist && !skip && (stale || !index.exists()) {
         if stale {
-            println!("cargo:warning=frontend/src is newer than frontend/build; rebuilding the UI");
+            println!("cargo:warning=UI source is newer than frontend/build; rebuilding the UI");
         } else {
             println!("cargo:warning=frontend/build is missing; building the UI in frontend/");
         }

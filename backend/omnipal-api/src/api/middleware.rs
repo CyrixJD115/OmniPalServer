@@ -115,8 +115,11 @@ fn envelope(
     }
     let object = value.as_object_mut().expect("checked above");
     let failed = status.is_client_error() || status.is_server_error();
-    object.insert("ok".into(), Value::Bool(!failed));
-    if failed {
+    // A successful HTTP probe may report a negative result. Preserve it.
+    if !failed {
+        object.entry("ok").or_insert(Value::Bool(true));
+    } else {
+        object.insert("ok".into(), Value::Bool(false));
         let message = ["detail", "message", "error"]
             .iter()
             .find_map(|k| object.get(*k).and_then(Value::as_str))
@@ -152,6 +155,35 @@ fn error_code(status: StatusCode) -> &'static str {
         500 => "internal_error",
         502 => "bad_gateway",
         503 => "service_unavailable",
+        504 => "gateway_timeout",
         _ => "error",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn process(status: StatusCode, input: Value) -> Value {
+        let response = envelope(
+            status,
+            &Default::default(),
+            &serde_json::to_vec(&input).unwrap(),
+            "trace-1",
+        );
+        let data = to_bytes(response.into_body(), 4096).await.unwrap();
+        serde_json::from_slice(&data).unwrap()
+    }
+
+    #[tokio::test]
+    async fn preserve_diagnostic_failures_and_bare_lists() {
+        let failure = json!({"ok":false,"message":"not listening"});
+        assert_eq!(process(StatusCode::OK, failure.clone()).await, failure);
+        assert_eq!(process(StatusCode::OK, json!([])).await, json!([]));
+        assert_eq!(process(StatusCode::OK, json!({})).await["ok"], true);
+        let err = process(StatusCode::GATEWAY_TIMEOUT, json!({"detail":"no answer"})).await;
+        assert_eq!(err["request_id"], "trace-1");
+        assert_eq!(err["error"]["code"], "gateway_timeout");
+        assert_eq!(err["ok"], false);
     }
 }

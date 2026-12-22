@@ -49,7 +49,7 @@
         <input bind:value={text} class="input" maxlength="200" />
       </Field>
       <p class="hint mt-2">
-        Palworld identifies players by userId ({target.length >= 6 && target.startsWith('steam_') ? 'looked up from their history' : 'from the history'}); the action fails if they have never joined.
+        Check the platform ID above before confirming.
       </p>
       <div class="mt-4 flex justify-end gap-2">
         <button type="button" class="btn btn-neutral btn-sm" onclick={oncancel} disabled={busy}>Cancel</button>

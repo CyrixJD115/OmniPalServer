@@ -93,7 +93,7 @@
     return () => clearTimeout(timer);
   });
   $effect(() => {
-    const tick = setInterval(() => void reload(), 30_000);
+    const tick = setInterval(() => { if (!document.hidden) void reload(); }, 30_000);
     return () => clearInterval(tick);
   });
 

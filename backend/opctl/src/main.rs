@@ -52,7 +52,7 @@ struct Cli {
     )]
     url: String,
     /// Bearer token; falls back to $OP_TOKEN. `opctl login` mints one.
-    #[arg(long, env = "OP_TOKEN", value_name = "TOKEN")]
+    #[arg(long, env = "OP_TOKEN", hide_env_values = true, value_name = "TOKEN")]
     token: Option<String>,
     /// Print raw JSON responses instead of human formatting.
     #[arg(long, global = true)]
@@ -151,9 +151,44 @@ fn switch_body(key: &str, value: &str, no_start: bool) -> Value {
     body
 }
 
+/// All commands use the panel's parser and catalog.
+#[derive(Subcommand, Clone)]
+enum PalDefenderCmd {
+    /// List forms supported by the panel and inspect RCON readiness.
+    Commands,
+    /// Find items, Pals, eggs, NPCs, technologies or locations.
+    Lookup { kind: String, query: String },
+    /// Parse a quoted command line or a JSON object without sending it.
+    Preview { command: String },
+    /// Send a reviewed command once. This affects the running game.
+    Send {
+        command: String,
+        /// Acknowledge the effects of a destructive command.
+        #[arg(long)]
+        confirm: bool,
+    },
+}
+
+fn command_body(input: &str, confirm: bool) -> anyhow::Result<Value> {
+    let mut body = if input.trim_start().starts_with('{') {
+        serde_json::from_str(input)?
+    } else {
+        json!({ "command": input })
+    };
+    // A pasted body must never provide its own confirmation.
+    body["confirm"] = json!(confirm);
+    Ok(body)
+}
+
 /// The day-to-day runtime commands, all instance-scoped.
 #[derive(Subcommand, Clone)]
 enum RuntimeCmd {
+    /// PalDefender catalog, previews and RCON execution.
+    #[command(alias = "pd", name = "paldefender")]
+    PalDefender {
+        #[command(subcommand)]
+        cmd: PalDefenderCmd,
+    },
     /// Container status, build id, and REST health.
     Status,
     /// Start the game container.
@@ -429,7 +464,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 println!("{}", serde_json::to_string_pretty(&body)?);
             } else {
                 println!("{token}");
-                eprintln!("# usage: export OP_TOKEN={token}");
+                eprintln!("# Store the returned token in OP_TOKEN.");
             }
         }
         Cmd::Instances { cmd } => match cmd {
@@ -514,11 +549,15 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
         },
         Cmd::Rest { api, body } => {
             let body = if body.trim().is_empty() {
-                client.get(&format!("/server/rest/{api}")).await?
+                client
+                    .get_scoped(&format!("/server/rest/{api}"), &cli.instance)
+                    .await?
             } else {
                 let parsed: Value = serde_json::from_str(&body)
                     .map_err(|e| anyhow::anyhow!("--body must be JSON: {e}"))?;
-                client.post(&format!("/server/rest/{api}"), parsed).await?
+                client
+                    .post_scoped(&format!("/server/rest/{api}"), &cli.instance, parsed)
+                    .await?
             };
             if cli.json {
                 println!("{}", serde_json::to_string_pretty(&body)?);
@@ -540,6 +579,45 @@ async fn runtime(
 ) -> anyhow::Result<()> {
     let scope = format!("X-Instance: {instance}");
     match cmd {
+        RuntimeCmd::PalDefender { cmd } => {
+            let result = match cmd {
+                PalDefenderCmd::Commands => {
+                    client.get_scoped("/paldefender/commands", instance).await?
+                }
+                PalDefenderCmd::Lookup { kind, query } => {
+                    let request = client
+                        .http
+                        .get(client.endpoint("/paldefender/catalog"))
+                        .query(&[("kind", kind), ("q", query)])
+                        .header("X-Instance", instance);
+                    client.send(client.auth(request)).await?
+                }
+                PalDefenderCmd::Preview { command } => {
+                    client
+                        .post_scoped(
+                            "/paldefender/command/preview",
+                            instance,
+                            command_body(&command, false)?,
+                        )
+                        .await?
+                }
+                PalDefenderCmd::Send { command, confirm } => {
+                    client
+                        .post_scoped(
+                            "/paldefender/command",
+                            instance,
+                            command_body(&command, confirm)?,
+                        )
+                        .await?
+                }
+            };
+            if json_mode {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else {
+                println!("{scope}");
+                print_value(&result, 0);
+            }
+        }
         RuntimeCmd::Status => {
             let body = client.get_scoped("/server/status", instance).await?;
             if json_mode {
@@ -616,7 +694,7 @@ async fn runtime(
             for player in body["players"].as_array().cloned().unwrap_or_default() {
                 println!(
                     "{}  {}  lvl {}  ping {}",
-                    player["userId"].as_str().unwrap_or("?"),
+                    player["user_id"].as_str().unwrap_or("?"),
                     player["name"].as_str().unwrap_or("?"),
                     player["level"].as_u64().unwrap_or(0),
                     player["ping"].as_f64().unwrap_or(0.0) as u64,
@@ -1143,13 +1221,23 @@ async fn instance_action(
 
 struct Client {
     http: reqwest::Client,
+    prefix: String,
     url: String,
     token: Option<String>,
 }
 
 impl Client {
     fn new(url: &str, token: Option<String>) -> anyhow::Result<Self> {
+        let prefix = std::env::var("OP_API_PREFIX").unwrap_or_else(|_| API_PREFIX.to_owned());
+        anyhow::ensure!(
+            prefix.starts_with('/')
+                && prefix[1..].split('/').all(|p| !matches!(p, "" | "." | "..")
+                    && p.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))),
+            "OP_API_PREFIX must be a path such as /api/v1"
+        );
         Ok(Self {
+            prefix,
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(120))
                 .build()?,
@@ -1159,7 +1247,7 @@ impl Client {
     }
 
     fn endpoint(&self, path: &str) -> String {
-        format!("{}{API_PREFIX}{path}", self.url)
+        format!("{}{}{path}", self.url, self.prefix)
     }
 
     fn auth(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -1186,7 +1274,11 @@ impl Client {
             anyhow::bail!("HTTP {status}: {message}");
         }
         if value["ok"] == json!(false) {
-            let message = value["error"]["message"].as_str().unwrap_or_default();
+            let message = value["error"]["message"]
+                .as_str()
+                .or_else(|| value["output"].as_str())
+                .or_else(|| value["message"].as_str())
+                .unwrap_or("Panel reported failure");
             anyhow::bail!("{message}");
         }
         Ok(value)
@@ -1333,4 +1425,24 @@ fn is_scalar(value: &Value) -> bool {
         value,
         Value::String(_) | Value::Number(_) | Value::Bool(_) | Value::Null
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_flag_can_confirm_a_destructive_command() {
+        let body = command_body(
+            r#"{"command":"/delitems steam_1 Money","confirm":true}"#,
+            false,
+        )
+        .unwrap();
+        assert_eq!(body["confirm"], false);
+        assert_eq!(
+            command_body("give steam_1 Money", true).unwrap()["confirm"],
+            true
+        );
+        assert!(command_body("{bad", false).is_err());
+    }
 }

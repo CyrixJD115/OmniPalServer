@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { trackDraft } from '$lib/drafts';
+  trackDraft(() => dirty);
   /**
    * Game-build updates for the active instance: installed vs latest build,
    * how the last update went (with Steam's own reason when it failed),
@@ -38,24 +40,25 @@
   // The live report (status stream) is fresher than the last fetch.
   const report = $derived($serverStatus.update ?? info?.last_update ?? null);
 
-  async function load() {
+  async function load(reset = false) {
+    const mine = ++epoch;
     try {
       const v = await api.serverVersion();
+      if (mine !== epoch) return;
       info = v;
       const policy = { ...DEFAULTS, ...(v.policy ?? {}) };
-      draft = { ...policy };
+      if (reset || !dirty) draft = { ...policy };
       saved = { ...policy };
     } catch (e: any) {
       addToast(`Could not load the game version: ${e.message}`, 'error');
     }
-    loading = false;
+    if (mine === epoch) loading = false;
   }
   let epoch = 0;
   $effect(() => {
     $activeInstanceId;
-    const mine = ++epoch;
     loading = true;
-    void load().then(() => { if (mine !== epoch) loading = false; });
+    void load();
   });
   // Refresh the build facts when an update finishes.
   let wasUpdating = false;
@@ -71,7 +74,7 @@
     try {
       await api.updateServerSettings({ updates: { ...draft, check_minutes: Number(draft.check_minutes) } });
       addToast('Update settings saved', 'success');
-      await load();
+      await load(true);
     } catch (e: any) {
       addToast(`Save failed: ${e.message.replace(/^API Error \d+: /, '')}`, 'error');
     }

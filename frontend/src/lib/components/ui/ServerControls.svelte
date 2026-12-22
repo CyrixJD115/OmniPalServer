@@ -8,7 +8,7 @@
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { serverStatus, isServerRunning, isServerUp, playersHint } from '$stores/index';
-  import { activePermissions, activeInstance } from '$stores/instances';
+  import { activePermissions, activeInstance, activeInstanceId } from '$stores/instances';
   import { Download, Play, RotateCw, Square } from '@lucide/svelte';
   import UpdateDialog from '$lib/components/updates/UpdateDialog.svelte';
 
@@ -20,6 +20,7 @@
   const size = $derived(small ? 'btn-sm' : '');
 
   async function act(action: 'start' | 'stop' | 'kill' | 'restart') {
+    const id = $activeInstanceId;
     acting = action;
     try {
       const res = await api.activeAction(action);
@@ -33,7 +34,9 @@
         // buttons honest for them too.
         setTimeout(async () => {
           try {
-            serverStatus.set(await api.getServerStatus());
+            if ($activeInstanceId !== id) return;
+            const status = await api.getServerStatus();
+            if ($activeInstanceId === id) serverStatus.set(status);
           } catch { /* the stream or the next poll catches up */ }
         }, 1500);
       }
@@ -49,8 +52,8 @@
   const updating = $derived($serverStatus.status === 'updating' || ($serverStatus.status === 'restarting' && $serverStatus.action?.kind === 'update' && $serverStatus.action?.state === 'running'));
 </script>
 
-{#if can}
-  <div class="flex flex-wrap gap-2">
+{#if can && $activeInstance}
+  <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
     <button onclick={() => act('start')} disabled={$isServerUp || acting !== null} class="btn btn-success {size} gap-2">
       <Play size={14} /> {acting === 'start' ? 'Starting…' : 'Start'}
     </button>

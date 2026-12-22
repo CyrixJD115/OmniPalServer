@@ -3,6 +3,7 @@
   import { api, setToken } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { currentUser, authToken } from '$stores/auth';
+  import { loadInstances } from '$stores/instances';
   import { goto } from '$app/navigation';
   import Field from '$components/ui/Field.svelte';
 
@@ -26,20 +27,23 @@
 
   async function handleSubmit(e: Event) {
     e.preventDefault();
-    if (!username.trim() || !password.trim()) { error = 'Enter username and password'; return; }
+    if (loading) return;
+    if (!username.trim() || !password) { error = 'Enter username and password'; return; }
     loading = true;
     error = '';
     try {
-      const res = await api.login(username.trim(), password.trim());
+      const res = await api.login(username.trim(), password);
       setToken(res.token);
       authToken.set(res.token);
       currentUser.set(res.user as any);
       localStorage.setItem('op_token', res.token);
       localStorage.setItem('op_user', JSON.stringify(res.user));
+      password = '';
+      await loadInstances().catch(() => {});
       addToast('Logged in', 'success');
       goto('/');
     } catch (e: any) {
-      error = e.message.includes('401') ? 'Invalid username or password' : e.message.includes('Failed to fetch') ? 'Server unreachable' : 'Could not sign in';
+      error = e.message.includes('401') ? 'Invalid username or password' : e.message.includes('429') ? 'Too many attempts. Wait before trying again.' : e.message.includes('Failed to fetch') ? 'Server unreachable' : 'Could not sign in';
     }
     loading = false;
   }

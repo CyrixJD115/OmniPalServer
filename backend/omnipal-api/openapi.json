@@ -3,7 +3,7 @@
   "info": {
     "title": "OmniPal Panel API",
     "version": "1.0.0",
-    "description": "Machine-readable inventory of the OmniPal control-panel API (Palworld dedicated servers in psp-palworld-server containers). Every path below lives under the API prefix (default /api/v1). Authentication is a Bearer token from POST /auth/login. Endpoints marked 'any signed-in user' need a valid token but no specific permission; otherwise the permission shown in x-permission is required (globally, or scoped to the instance via the X-Instance header / ?instance= query for non-default instances). x-body lists the JSON request-body keys; entries with no x-body take an empty JSON object. Extensions: x-permission, x-body, x-query, x-public, x-websocket. Envelope: every JSON response carries an X-Request-Id header; JSON-object bodies additionally carry \"ok\" (true on 2xx, false otherwise) and errors add \"error\": {\"code\", \"message\"} plus \"request_id\" while keeping the legacy \"detail\" field. List endpoints stay bare JSON arrays. GET / (the prefix root) returns this API as a route list; the document itself is also served at the host root /openapi.json with a human page at /api-docs."
+    "description": "Use a personal bearer key or panel login JWT. Read-only keys permit GET only. Discover accessible instances and their permissions with GET /instances. Select one explicitly with X-Instance on scoped calls. The x-body and x-query lists name inputs, with a trailing ? for optional fields where specified. Check HTTP status and ok, including ok=false on diagnostic responses. Lists remain bare arrays. Responses carry X-Request-Id. Errors include error.code, error.message and request_id. GET / returns the searchable route inventory."
   },
   "servers": [
     {
@@ -15,7 +15,8 @@
       "bearerAuth": []
     },
     {
-      "apiKeyAuth": []
+      "apiKeyAuth": [],
+      "apiUser": []
     }
   ],
   "components": {
@@ -23,13 +24,242 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "bearerFormat": "JWT"
+        "bearerFormat": "JWT or op_ API key"
       },
       "apiKeyAuth": {
         "type": "apiKey",
         "in": "header",
         "name": "X-API-Key",
         "description": "Personal API key; also send X-API-User. Read-only keys may only GET."
+      },
+      "apiUser": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-User"
+      }
+    },
+    "parameters": {
+      "Instance": {
+        "name": "X-Instance",
+        "in": "header",
+        "description": "Use an ID from GET /instances. Omitting it selects the default instance.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "schemas": {
+      "CommandRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "args": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Use one complete form from GET /paldefender/commands. Keep player IDs as strings."
+              },
+              "confirm": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false,
+            "example": {
+              "name": "give",
+              "args": {
+                "player": "steam_1",
+                "item": "Gold Coin",
+                "amount": 10
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string",
+                "maxLength": 1000,
+                "description": "One command line, at most 1000 UTF-8 bytes"
+              },
+              "confirm": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "command"
+            ],
+            "additionalProperties": false,
+            "example": {
+              "command": "/tp steam_1 240 -512"
+            }
+          }
+        ]
+      },
+      "CommandPreview": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "known": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "args": {
+            "type": "object"
+          },
+          "variant": {
+            "type": "integer"
+          },
+          "command": {
+            "type": "string"
+          },
+          "destructive": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "CommandResult": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "success": {
+            "type": "boolean"
+          },
+          "command": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "reply",
+              "rejected",
+              "empty"
+            ]
+          },
+          "output": {
+            "type": "string"
+          },
+          "data": {}
+        }
+      },
+      "CatalogPage": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "x": {
+                  "type": "integer"
+                },
+                "y": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "Request failed. Inspect error.code and request_id.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "requestBodies": {
+      "Command": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/CommandRequest"
+            }
+          }
+        }
+      },
+      "Upload": {
+        "required": true,
+        "content": {
+          "multipart/form-data": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "required": [
+                "file"
+              ]
+            }
+          }
+        }
       }
     }
   },
@@ -42,47 +272,178 @@
           "username",
           "password"
         ],
-        "x-public": true
+        "x-public": true,
+        "security": [],
+        "operationId": "post_auth_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {},
+                  "password": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/auth/me": {
       "get": {
-        "summary": "Current identity, roles, permissions, quotas",
-        "x-permission": "any signed-in user"
+        "summary": "Current identity, key_scope (full, read_only or null), global permissions and quotas",
+        "x-permission": "any signed-in user",
+        "operationId": "get_auth_me",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/auth/download-token": {
       "post": {
         "summary": "Short-lived token for downloads/WebSockets",
-        "x-permission": "any signed-in user"
+        "x-permission": "any signed-in user",
+        "operationId": "post_auth_download_token",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/auth/api-keys": {
       "get": {
         "summary": "List personal API keys (?all=1 with USERS_VIEW)",
-        "x-permission": "any signed-in user"
+        "x-permission": "any signed-in user",
+        "x-query": [
+          "all"
+        ],
+        "operationId": "get_auth_api_keys",
+        "parameters": [
+          {
+            "name": "all",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "post": {
         "summary": "Create an API key (plaintext shown once)",
         "x-permission": "any signed-in user",
         "x-body": [
           "name",
-          "scope",
-          "expires_days",
+          "scope?",
+          "expires_days?",
           "user?"
-        ]
+        ],
+        "operationId": "post_auth_api_keys",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "read_only",
+                      "full"
+                    ],
+                    "default": "full"
+                  },
+                  "expires_days": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3650
+                  },
+                  "user": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/auth/api-keys/{id}": {
       "delete": {
         "summary": "Revoke an API key",
-        "x-permission": "any signed-in user"
+        "x-permission": "any signed-in user",
+        "operationId": "delete_auth_api_keys_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/auth/users": {
       "get": {
         "summary": "List users",
-        "x-permission": "USERS_VIEW"
+        "x-permission": "USERS_VIEW",
+        "operationId": "get_auth_users",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "post": {
         "summary": "Create a user",
@@ -92,7 +453,31 @@
           "password",
           "roles?",
           "display_name?"
-        ]
+        ],
+        "operationId": "post_auth_users",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {},
+                  "password": {},
+                  "roles": {},
+                  "display_name": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/auth/users/{username}": {
@@ -104,17 +489,79 @@
           "roles?",
           "display_name?",
           "quotas?"
-        ]
+        ],
+        "operationId": "put_auth_users_username",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {},
+                  "roles": {},
+                  "display_name": {},
+                  "quotas": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "delete": {
         "summary": "Delete a user",
-        "x-permission": "USERS_DELETE"
+        "x-permission": "USERS_DELETE",
+        "operationId": "delete_auth_users_username",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "username",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/roles/": {
       "get": {
         "summary": "Role catalog",
-        "x-permission": "any signed-in user"
+        "x-permission": "any signed-in user",
+        "operationId": "get_roles",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "post": {
         "summary": "Create a role",
@@ -126,13 +573,58 @@
           "description?",
           "color?",
           "position?"
-        ]
+        ],
+        "operationId": "post_roles",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {},
+                  "display_name": {},
+                  "permissions": {},
+                  "description": {},
+                  "color": {},
+                  "position": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/roles/{name}": {
       "get": {
         "summary": "One role",
-        "x-permission": "any signed-in user"
+        "x-permission": "any signed-in user",
+        "operationId": "get_roles_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Update a role",
@@ -141,17 +633,83 @@
           "display_name?",
           "permissions?",
           "name?"
-        ]
+        ],
+        "operationId": "put_roles_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "display_name": {},
+                  "permissions": {},
+                  "name": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "delete": {
         "summary": "Delete a role",
-        "x-permission": "ROLES_MANAGE"
+        "x-permission": "ROLES_MANAGE",
+        "operationId": "delete_roles_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/status": {
       "get": {
         "summary": "Runtime status: stopped | starting | running | restarting | stopping | crashed, the last lifecycle action (id, state, message), the scheduled restart, REST health, players online. Running means the game REST API has answered steadily",
-        "x-permission": "SERVER_VIEW"
+        "x-permission": "SERVER_VIEW",
+        "operationId": "get_server_status",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/action": {
@@ -160,59 +718,249 @@
         "x-permission": "SERVER_MANAGE",
         "x-body": [
           "action"
-        ]
+        ],
+        "operationId": "post_server_action",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/update": {
       "get": {
         "summary": "Live update job (log tail, QR code / Steam Guard prompt), last report, available Steam logins",
-        "x-permission": "SERVER_MANAGE"
+        "x-permission": "SERVER_MANAGE",
+        "operationId": "get_server_update",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "post": {
         "summary": "Update the game build: stop, download (login: auto|anonymous|account|session|qr|password; remember needs global SETTINGS_EDIT), start",
-        "x-permission": "SERVER_MANAGE"
+        "x-permission": "SERVER_MANAGE",
+        "x-body": [
+          "login?",
+          "username?",
+          "password?",
+          "remember?",
+          "guard_code?"
+        ],
+        "operationId": "post_server_update",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {},
+                  "username": {},
+                  "password": {},
+                  "remember": {},
+                  "guard_code": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/update/input": {
       "post": {
         "summary": "Answer the running update's Steam Guard prompt ({code})",
-        "x-permission": "SERVER_MANAGE"
+        "x-permission": "SERVER_MANAGE",
+        "x-body": [
+          "code"
+        ],
+        "operationId": "post_server_update_input",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/update/abort": {
       "post": {
         "summary": "Abort the running update; the installed build starts",
-        "x-permission": "SERVER_MANAGE"
+        "x-permission": "SERVER_MANAGE",
+        "operationId": "post_server_update_abort",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/version": {
       "get": {
         "summary": "Installed build id vs latest public build; UE4SS version; image",
-        "x-permission": "SERVER_VIEW"
+        "x-permission": "SERVER_VIEW",
+        "operationId": "get_server_version",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/info": {
       "get": {
         "summary": "Game REST API: version, server name, description, worldguid — refused with 503 + Retry-After while the server is starting, restarting or stopping",
-        "x-permission": "SERVER_VIEW"
+        "x-permission": "SERVER_VIEW",
+        "operationId": "get_server_rest_info",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/metrics": {
       "get": {
         "summary": "Game REST API: fps, players, frame time, uptime — refused with 503 + Retry-After while the server is starting, restarting or stopping",
-        "x-permission": "SERVER_VIEW"
+        "x-permission": "SERVER_VIEW",
+        "operationId": "get_server_rest_metrics",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/settings": {
       "get": {
         "summary": "Game REST API: settings as the running server sees them — refused with 503 + Retry-After while the server is starting, restarting or stopping",
-        "x-permission": "SERVER_VIEW"
+        "x-permission": "SERVER_VIEW",
+        "operationId": "get_server_rest_settings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/players": {
       "get": {
         "summary": "Game REST API: online players (name, userId, ip, ping, level) — refused with 503 + Retry-After while the server is starting, restarting or stopping",
-        "x-permission": "PLAYERS_VIEW"
+        "x-permission": "PLAYERS_VIEW",
+        "operationId": "get_server_rest_players",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/announce": {
@@ -221,13 +969,53 @@
         "x-permission": "CONSOLE_SEND",
         "x-body": [
           "message"
-        ]
+        ],
+        "operationId": "post_server_rest_announce",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "message": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/save": {
       "post": {
         "summary": "Save the world — refused with 503 + Retry-After while the server is starting, restarting or stopping",
-        "x-permission": "BACKUPS_CREATE"
+        "x-permission": "BACKUPS_CREATE",
+        "operationId": "post_server_rest_save",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/shutdown": {
@@ -237,7 +1025,34 @@
         "x-body": [
           "waittime?",
           "message?"
-        ]
+        ],
+        "operationId": "post_server_rest_shutdown",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "waittime": {},
+                  "message": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/kick": {
@@ -247,7 +1062,34 @@
         "x-body": [
           "userid",
           "message?"
-        ]
+        ],
+        "operationId": "post_server_rest_kick",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userid": {},
+                  "message": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/ban": {
@@ -257,7 +1099,34 @@
         "x-body": [
           "userid",
           "message?"
-        ]
+        ],
+        "operationId": "post_server_rest_ban",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userid": {},
+                  "message": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/unban": {
@@ -266,24 +1135,110 @@
         "x-permission": "PLAYERS_BAN",
         "x-body": [
           "userid"
-        ]
+        ],
+        "operationId": "post_server_rest_unban",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userid": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/console/ws": {
       "get": {
         "summary": "Console stream (replay + live); client may send {announce}",
         "x-permission": "CONSOLE_VIEW",
-        "x-websocket": true
+        "x-websocket": true,
+        "x-query": [
+          "dt",
+          "instance"
+        ],
+        "operationId": "get_console_ws",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "dt",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/console/tail": {
       "get": {
         "summary": "Last N console lines (?lines=&format=text)",
         "x-permission": "CONSOLE_VIEW",
-        "x-body": [
+        "x-query": [
           "lines",
           "format"
-        ]
+        ],
+        "operationId": "get_console_tail",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/console/announce": {
@@ -292,43 +1247,186 @@
         "x-permission": "CONSOLE_SEND",
         "x-body": [
           "message"
-        ]
+        ],
+        "operationId": "post_console_announce",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "message": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/performance/metrics": {
       "get": {
         "summary": "CPU/RAM (docker stats) + fps/players (REST); ?history=1",
         "x-permission": "SERVER_VIEW",
-        "x-body": [
+        "x-query": [
           "history",
           "minutes"
-        ]
+        ],
+        "operationId": "get_performance_metrics",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "minutes",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/performance/ws": {
       "get": {
         "summary": "Metrics stream",
         "x-permission": "SERVER_VIEW",
-        "x-websocket": true
+        "x-websocket": true,
+        "x-query": [
+          "dt",
+          "instance"
+        ],
+        "operationId": "get_performance_ws",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "dt",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/logs/ws": {
       "get": {
         "summary": "Panel log tail stream",
         "x-permission": "AUDIT_VIEW",
-        "x-websocket": true
+        "x-websocket": true,
+        "x-query": [
+          "dt",
+          "instance"
+        ],
+        "operationId": "get_logs_ws",
+        "parameters": [
+          {
+            "name": "dt",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/players/": {
       "get": {
         "summary": "Online players (game REST API)",
-        "x-permission": "PLAYERS_VIEW"
+        "x-permission": "PLAYERS_VIEW",
+        "operationId": "get_players",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/players/known": {
       "get": {
         "summary": "Player history, whitelist, and ban ledger",
-        "x-permission": "PLAYERS_VIEW"
+        "x-permission": "PLAYERS_VIEW",
+        "operationId": "get_players_known",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/players/action": {
@@ -340,13 +1438,56 @@
           "target",
           "reason?",
           "userid?"
-        ]
+        ],
+        "operationId": "post_players_action",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {},
+                  "target": {},
+                  "reason": {},
+                  "userid": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/players/bans": {
       "get": {
         "summary": "Ban ledger",
-        "x-permission": "PLAYERS_VIEW"
+        "x-permission": "PLAYERS_VIEW",
+        "operationId": "get_players_bans",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "post": {
         "summary": "Ban (REST) and record",
@@ -355,19 +1496,83 @@
           "userid",
           "name?",
           "reason?"
-        ]
+        ],
+        "operationId": "post_players_bans",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userid": {},
+                  "name": {},
+                  "reason": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/players/bans/{userid}": {
       "delete": {
         "summary": "Unban and drop from the ledger",
-        "x-permission": "PLAYERS_BAN"
+        "x-permission": "PLAYERS_BAN",
+        "operationId": "delete_players_bans_userid",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "userid",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/whitelist": {
       "get": {
         "summary": "Whitelist document",
-        "x-permission": "PLAYERS_VIEW"
+        "x-permission": "PLAYERS_VIEW",
+        "operationId": "get_whitelist",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Toggle whitelist / set kick message",
@@ -375,7 +1580,34 @@
         "x-body": [
           "enabled?",
           "message?"
-        ]
+        ],
+        "operationId": "put_whitelist",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {},
+                  "message": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/whitelist/entries": {
@@ -385,7 +1617,34 @@
         "x-body": [
           "userid?",
           "name?"
-        ]
+        ],
+        "operationId": "post_whitelist_entries",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userid": {},
+                  "name": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/whitelist/entries/delete": {
@@ -395,33 +1654,140 @@
         "x-body": [
           "userid?",
           "name?"
-        ]
+        ],
+        "operationId": "post_whitelist_entries_delete",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "userid": {},
+                  "name": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/worldsettings": {
       "get": {
         "summary": "PalWorldSettings.ini: typed entries, warnings, managed keys",
-        "x-permission": "PROPERTIES_VIEW"
+        "x-permission": "PROPERTIES_VIEW",
+        "operationId": "get_worldsettings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Set several settings at once (typed, all or nothing)",
         "x-permission": "PROPERTIES_EDIT",
         "x-body": [
           "values"
-        ]
+        ],
+        "operationId": "put_worldsettings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "values": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/worldsettings/raw": {
       "get": {
         "summary": "PalWorldSettings.ini text",
-        "x-permission": "PROPERTIES_VIEW"
+        "x-permission": "PROPERTIES_VIEW",
+        "operationId": "get_worldsettings_raw",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Replace PalWorldSettings.ini (validated)",
         "x-permission": "PROPERTIES_EDIT",
         "x-body": [
           "text"
-        ]
+        ],
+        "operationId": "put_worldsettings_raw",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/worldsettings/{key}": {
@@ -430,16 +1796,71 @@
         "x-permission": "PROPERTIES_EDIT",
         "x-body": [
           "value"
-        ]
+        ],
+        "operationId": "put_worldsettings_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "value": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/engine": {
       "get": {
         "summary": "Engine.ini: typed known keys + raw",
         "x-permission": "PROPERTIES_VIEW",
-        "x-body": [
+        "x-query": [
           "format"
-        ]
+        ],
+        "operationId": "get_engine",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Engine.ini: {section,key,value} or {text}; index picks one line of a repeated key",
@@ -450,13 +1871,57 @@
           "index?",
           "value",
           "text"
-        ]
+        ],
+        "operationId": "put_engine",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "section": {},
+                  "key": {},
+                  "index": {},
+                  "value": {},
+                  "text": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/mods": {
       "get": {
         "summary": "UE4SS mods, logic mods (.pak), native DLL mods",
-        "x-permission": "MODS_VIEW"
+        "x-permission": "MODS_VIEW",
+        "operationId": "get_mods",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/mods/enable": {
@@ -466,7 +1931,34 @@
         "x-body": [
           "name",
           "enabled"
-        ]
+        ],
+        "operationId": "post_mods_enable",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {},
+                  "enabled": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/mods/delete": {
@@ -476,19 +1968,77 @@
         "x-body": [
           "kind",
           "name"
-        ]
+        ],
+        "operationId": "post_mods_delete",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {},
+                  "name": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/mods/upload": {
       "post": {
         "summary": "Upload a mod archive (multipart; auto-classified)",
-        "x-permission": "MODS_MANAGE"
+        "x-permission": "MODS_MANAGE",
+        "operationId": "post_mods_upload",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Upload"
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/saves": {
       "get": {
         "summary": "Save worlds (id, friendly label, waiting for first start) and the active world",
-        "x-permission": "SERVER_VIEW"
+        "x-permission": "SERVER_VIEW",
+        "operationId": "get_saves",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/saves/switch": {
@@ -498,7 +2048,34 @@
         "x-body": [
           "id",
           "start_after?"
-        ]
+        ],
+        "operationId": "post_saves_switch",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {},
+                  "start_after": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/saves/create": {
@@ -508,7 +2085,34 @@
         "x-body": [
           "name",
           "start_after?"
-        ]
+        ],
+        "operationId": "post_saves_create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {},
+                  "start_after": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/saves/{id}": {
@@ -517,19 +2121,76 @@
         "x-permission": "FILES_WRITE",
         "x-body": [
           "name"
-        ]
+        ],
+        "operationId": "put_saves_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/settings/": {
       "get": {
         "summary": "Panel configuration (secrets omitted). SETTINGS_VIEW gets the whole file; any other signed-in account gets only the non-sensitive keys (app_name, api_prefix, debug, the feature switches and the console limits)",
-        "x-permission": "any signed-in account; SETTINGS_VIEW for the full configuration"
+        "x-permission": "any signed-in account; SETTINGS_VIEW for the full configuration",
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/settings/server": {
       "get": {
         "summary": "Supervisor settings (auto-restart, grace periods, world-ready settle), crash count, and the scheduled restart with its live status (next_run, last_run, last_result)",
-        "x-permission": "SERVER_VIEW"
+        "x-permission": "SERVER_VIEW",
+        "operationId": "get_settings_server",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Supervisor settings; restart_schedule is patched key by key (enabled, every_minutes, at \"HH:MM\", timezone IANA, warn_minutes, message with {m})",
@@ -541,15 +2202,59 @@
           "stop_timeout?",
           "kill_timeout?",
           "ready_settle_seconds?",
-          "restart_schedule?"
-        ]
+          "restart_schedule?",
+          "updates?"
+        ],
+        "operationId": "put_settings_server",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "auto_restart": {},
+                  "auto_restart_delay": {},
+                  "max_crashes": {},
+                  "stop_timeout": {},
+                  "kill_timeout": {},
+                  "ready_settle_seconds": {},
+                  "restart_schedule": {},
+                  "updates": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/settings/panel": {
       "get": {
         "summary": "Public login-page info",
         "x-permission": "public",
-        "x-public": true
+        "x-public": true,
+        "security": [],
+        "operationId": "get_settings_panel",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Toggle login (owner-only, confirm:true)",
@@ -557,32 +2262,128 @@
         "x-body": [
           "login_enabled",
           "confirm"
-        ]
+        ],
+        "operationId": "put_settings_panel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login_enabled": {},
+                  "confirm": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/audit/": {
       "get": {
         "summary": "Audit log (?username=&category=&action=&limit=&offset=)",
         "x-permission": "AUDIT_VIEW",
-        "x-body": [
+        "x-query": [
           "username",
           "category",
           "action",
           "limit",
           "offset"
-        ]
+        ],
+        "operationId": "get_audit",
+        "parameters": [
+          {
+            "name": "username",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/": {
       "get": {
         "summary": "List panel-made archives (manual, scheduled, pre-restore safety copies)",
-        "x-permission": "BACKUPS_VIEW"
+        "x-permission": "BACKUPS_VIEW",
+        "operationId": "get_backups",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/native": {
       "get": {
         "summary": "List Palworld's own rolling backups (bIsUseBackupSaveData), newest first",
-        "x-permission": "BACKUPS_VIEW"
+        "x-permission": "BACKUPS_VIEW",
+        "operationId": "get_backups_native",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/native/export": {
@@ -599,7 +2400,41 @@
           "include_configs?",
           "include_whitelist_bans?",
           "include_mods?"
-        ]
+        ],
+        "operationId": "post_backups_native_export",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {},
+                  "tag": {},
+                  "prefix": {},
+                  "export_folder": {},
+                  "compression": {},
+                  "verify": {},
+                  "include_configs": {},
+                  "include_whitelist_bans": {},
+                  "include_mods": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/native/restore": {
@@ -609,17 +2444,72 @@
         "x-body": [
           "id",
           "start_after?"
-        ]
+        ],
+        "operationId": "post_backups_native_restore",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {},
+                  "start_after": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/trash": {
       "get": {
         "summary": "List trashed archives",
-        "x-permission": "BACKUPS_VIEW"
+        "x-permission": "BACKUPS_VIEW",
+        "operationId": "get_backups_trash",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "delete": {
         "summary": "Empty the trash",
-        "x-permission": "BACKUPS_DELETE"
+        "x-permission": "BACKUPS_DELETE",
+        "operationId": "delete_backups_trash",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/create": {
@@ -637,19 +2527,98 @@
           "include_configs?",
           "include_whitelist_bans?",
           "include_mods?"
-        ]
+        ],
+        "operationId": "post_backups_create",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tag": {},
+                  "prefix": {},
+                  "compression": {},
+                  "dry_run": {},
+                  "verify": {},
+                  "save_first": {},
+                  "export_folder": {},
+                  "include_configs": {},
+                  "include_whitelist_bans": {},
+                  "include_mods": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/restore/{filename}": {
       "post": {
         "summary": "Restore an archive from trash to the list",
-        "x-permission": "BACKUPS_RESTORE"
+        "x-permission": "BACKUPS_RESTORE",
+        "operationId": "post_backups_restore_filename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/{filename}": {
       "delete": {
         "summary": "Move an archive to trash",
-        "x-permission": "BACKUPS_DELETE"
+        "x-permission": "BACKUPS_DELETE",
+        "operationId": "delete_backups_filename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/{filename}/restore": {
@@ -660,29 +2629,137 @@
           "start_after?",
           "restore_panel?",
           "restore_mods?"
-        ]
+        ],
+        "operationId": "post_backups_filename_restore",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "start_after": {},
+                  "restore_panel": {},
+                  "restore_mods": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/{filename}/verify": {
       "post": {
         "summary": "Re-read an archive (CRC)",
-        "x-permission": "BACKUPS_VIEW"
+        "x-permission": "BACKUPS_VIEW",
+        "operationId": "post_backups_filename_verify",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/{filename}/download": {
       "get": {
         "summary": "Download an archive (?dt=)",
         "x-permission": "BACKUPS_VIEW",
-        "x-body": [
+        "x-query": [
           "dt",
           "instance"
-        ]
+        ],
+        "operationId": "get_backups_filename_download",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "dt",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/settings": {
       "get": {
         "summary": "Backup settings",
-        "x-permission": "BACKUPS_VIEW"
+        "x-permission": "BACKUPS_VIEW",
+        "operationId": "get_backups_settings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Backup settings",
@@ -691,13 +2768,55 @@
           "manual",
           "auto",
           "pre_post"
-        ]
+        ],
+        "operationId": "put_backups_settings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "manual": {},
+                  "auto": {},
+                  "pre_post": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/scheduler": {
       "get": {
         "summary": "Scheduler config + status",
-        "x-permission": "BACKUPS_VIEW"
+        "x-permission": "BACKUPS_VIEW",
+        "operationId": "get_backups_scheduler",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Scheduler config",
@@ -709,7 +2828,38 @@
           "keep_days",
           "trash_days",
           "skip_if_idle"
-        ]
+        ],
+        "operationId": "put_backups_scheduler",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {},
+                  "interval_minutes": {},
+                  "keep_count": {},
+                  "keep_days": {},
+                  "trash_days": {},
+                  "skip_if_idle": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/test-command": {
@@ -718,28 +2868,128 @@
         "x-permission": "BACKUPS_CREATE",
         "x-body": [
           "entry"
-        ]
+        ],
+        "operationId": "post_backups_test_command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "entry": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/folders": {
       "get": {
         "summary": "Export folders under the backups root",
         "x-permission": "BACKUPS_VIEW",
-        "x-body": [
+        "x-query": [
           "base"
-        ]
+        ],
+        "operationId": "get_backups_folders",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "base",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/backups/ws": {
       "get": {
         "summary": "Backup progress stream",
         "x-permission": "BACKUPS_VIEW",
-        "x-websocket": true
+        "x-websocket": true,
+        "x-query": [
+          "dt",
+          "instance"
+        ],
+        "operationId": "get_backups_ws",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "dt",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "instance",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/instances": {
       "get": {
-        "summary": "Instances the account can access, each with its capabilities and the permissions this account holds on it (permissions)"
+        "summary": "Instances the account can access, each with its capabilities and the permissions this account holds on it (permissions)",
+        "x-query": [
+          "format"
+        ],
+        "operationId": "get_instances",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "post": {
         "summary": "Create an instance",
@@ -753,12 +3003,59 @@
           "docker?",
           "palworld?",
           "autostart?"
-        ]
+        ],
+        "operationId": "post_instances",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {},
+                  "port": {},
+                  "query_port": {},
+                  "memory_mb": {},
+                  "cpus": {},
+                  "docker": {},
+                  "palworld": {},
+                  "autostart": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/instances/{id}": {
       "get": {
-        "summary": "One instance with capabilities, per-instance permissions, usage and REST health"
+        "summary": "One instance with capabilities, per-instance permissions, usage and REST health",
+        "operationId": "get_instances_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Update an instance (full document)",
@@ -772,15 +3069,86 @@
           "cpus?",
           "autostart?",
           "access?"
-        ]
+        ],
+        "operationId": "put_instances_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {},
+                  "port": {},
+                  "docker": {},
+                  "palworld": {},
+                  "memory_mb": {},
+                  "cpus": {},
+                  "autostart": {},
+                  "access": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "delete": {
         "summary": "Delete (?confirm=yes&keep_data=1)",
         "x-permission": "INSTANCES_DELETE",
-        "x-body": [
+        "x-query": [
           "confirm",
           "keep_data"
-        ]
+        ],
+        "operationId": "delete_instances_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "keep_data",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/instances/{id}/action": {
@@ -789,16 +3157,73 @@
         "x-permission": "SERVER_MANAGE",
         "x-body": [
           "action"
-        ]
+        ],
+        "operationId": "post_instances_id_action",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/instances/{id}/files": {
       "get": {
         "summary": "File explorer listing (?path=)",
         "x-permission": "FILES_VIEW",
-        "x-body": [
+        "x-query": [
           "path"
-        ]
+        ],
+        "operationId": "get_instances_id_files",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "delete": {
         "summary": "Delete (?path=&recursive=&confirm=)",
@@ -807,16 +3232,82 @@
           "path",
           "recursive",
           "confirm"
-        ]
+        ],
+        "operationId": "delete_instances_id_files",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "recursive",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "confirm",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/instances/{id}/files/raw": {
       "get": {
         "summary": "Download a file (?path=)",
         "x-permission": "FILES_VIEW",
-        "x-body": [
+        "x-query": [
           "path"
-        ]
+        ],
+        "operationId": "get_instances_id_files_raw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Save a text file (?path=)",
@@ -826,13 +3317,91 @@
         ],
         "x-query": [
           "path"
-        ]
+        ],
+        "operationId": "put_instances_id_files_raw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "content": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/instances/{id}/files/upload": {
       "post": {
         "summary": "Upload a file (multipart)",
-        "x-permission": "FILES_WRITE"
+        "x-permission": "FILES_WRITE",
+        "x-query": [
+          "path",
+          "overwrite"
+        ],
+        "operationId": "post_instances_id_files_upload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "overwrite",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Upload"
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/instances/{id}/files/mkdir": {
@@ -841,7 +3410,33 @@
         "x-permission": "FILES_WRITE",
         "x-query": [
           "path"
-        ]
+        ],
+        "operationId": "post_instances_id_files_mkdir",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/instances/{id}/files/rename": {
@@ -851,68 +3446,264 @@
         "x-body": [
           "from",
           "to"
-        ]
+        ],
+        "operationId": "post_instances_id_files_rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "from": {},
+                  "to": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/host": {
       "get": {
         "summary": "Host capacity, Docker version, overcommit",
-        "x-permission": "SERVER_VIEW"
+        "x-permission": "SERVER_VIEW",
+        "operationId": "get_host",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/": {
       "get": {
         "summary": "This API as a route list (?format=text)",
         "x-permission": "public",
-        "x-body": [
-          "format"
+        "x-public": true,
+        "x-query": [
+          "format",
+          "q"
         ],
-        "x-public": true
+        "security": [],
+        "operationId": "list_routes",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/openapi.json": {
       "get": {
         "summary": "This document",
         "x-permission": "public",
-        "x-public": true
+        "x-public": true,
+        "security": [],
+        "operationId": "get_openapi_json",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/build-id": {
       "get": {
         "summary": "Embedded UI build fingerprint",
         "x-permission": "public",
-        "x-public": true
+        "x-public": true,
+        "security": [],
+        "operationId": "get_build_id",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/saves/import": {
       "post": {
         "summary": "Add a zipped world (multipart) under SaveGames/0/<guid>/; GUID auto-detected. Never changes the active world or its settings. If the GUID exists, answers exists: true and changes nothing unless ?replace=1",
-        "x-permission": "FILES_WRITE"
+        "x-permission": "FILES_WRITE",
+        "x-query": [
+          "replace"
+        ],
+        "operationId": "post_saves_import",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "replace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Upload"
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/server/rest/pdapi/{route}": {
       "get": {
         "summary": "PalDefender REST API proxy (only when the mod is installed): relays GET /v1/pdapi/{route} from inside the server container. Permission by route: players/player/pals/items/techs/progression/guilds/guild/banlist → PLAYERS_VIEW, version → SERVER_VIEW",
-        "x-permission": "PLAYERS_VIEW"
+        "x-permission": "PLAYERS_VIEW",
+        "operationId": "get_server_rest_pdapi_route",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "post": {
         "summary": "PalDefender REST API proxy, POST with a JSON body. Permission by route: kick/* → PLAYERS_KICK; ban/*, unban/*, banip/*, unbanip/* → PLAYERS_BAN; Broadcast, Alert, SendPlayerMessage → CONSOLE_SEND; give/*, summon/*, learntech/*, forgettech/*, deletebase/*, ReloadConfig → MODS_MANAGE. Route names are case-sensitive. Upstream 401/403/404 come back as 502 with the reason",
         "x-permission": "PLAYERS_BAN",
         "x-body": [
           "JSON body (per the PalDefender wiki)"
-        ]
+        ],
+        "operationId": "post_server_rest_pdapi_route",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "route",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender": {
       "get": {
         "summary": "PalDefender (anti-cheat mod) overview: installed, loadable, version, REST API and file facts. 404 when the mod is not installed",
-        "x-permission": "MODS_VIEW"
+        "x-permission": "MODS_VIEW",
+        "operationId": "get_paldefender",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/rest": {
       "get": {
         "summary": "RESTConfig.json and the tokens (names and permissions; never the secrets)",
-        "x-permission": "MODS_VIEW"
+        "x-permission": "MODS_VIEW",
+        "operationId": "get_paldefender_rest",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Set PalDefender REST API enabled and/or port; other keys in RESTConfig.json are kept. Needs a server restart",
@@ -920,7 +3711,34 @@
         "x-body": [
           "enabled?",
           "port?"
-        ]
+        ],
+        "operationId": "put_paldefender_rest",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {},
+                  "port": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/rest/tokens": {
@@ -930,44 +3748,175 @@
         "x-body": [
           "name?",
           "permissions?"
-        ]
+        ],
+        "operationId": "post_paldefender_rest_tokens",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {},
+                  "permissions": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/rest/tokens/{name}": {
       "delete": {
         "summary": "Delete a REST token file (TokenExample is refused)",
-        "x-permission": "MODS_MANAGE"
+        "x-permission": "MODS_MANAGE",
+        "operationId": "delete_paldefender_rest_tokens_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/rest/test": {
       "post": {
         "summary": "Test the REST API and name the problem: disabled | no_token | not_running | refused | unauthorized | forbidden | not_found | timeout",
-        "x-permission": "MODS_VIEW"
+        "x-permission": "MODS_VIEW",
+        "operationId": "post_paldefender_rest_test",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/config": {
       "get": {
         "summary": "The mod's Config.json (null until its first start)",
-        "x-permission": "MODS_VIEW"
+        "x-permission": "MODS_VIEW",
+        "operationId": "get_paldefender_config",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "put": {
         "summary": "Patch Config.json; each value must keep its JSON type, unknown keys and version are refused",
         "x-permission": "MODS_MANAGE",
         "x-body": [
           "values"
-        ]
+        ],
+        "operationId": "put_paldefender_config",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "values": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/banlist": {
       "get": {
         "summary": "PalDefender's Banlist.json (user and IP bans)",
-        "x-permission": "PLAYERS_VIEW"
+        "x-permission": "PLAYERS_VIEW",
+        "operationId": "get_paldefender_banlist",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/pals/template": {
       "get": {
         "summary": "List PalDefender template files (name, size, JSON)",
-        "x-permission": "MODS_VIEW"
+        "x-permission": "MODS_VIEW",
+        "operationId": "get_paldefender_pals_template",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/pals/template/{name}": {
@@ -976,17 +3925,87 @@
         "x-permission": "MODS_MANAGE",
         "x-body": [
           "content"
-        ]
+        ],
+        "operationId": "put_paldefender_pals_template_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "content": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "delete": {
         "summary": "Delete a template file",
-        "x-permission": "MODS_MANAGE"
+        "x-permission": "MODS_MANAGE",
+        "operationId": "delete_paldefender_pals_template_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/pals/summon": {
       "get": {
         "summary": "List PalDefender summon files (name, size, JSON)",
-        "x-permission": "MODS_VIEW"
+        "x-permission": "MODS_VIEW",
+        "operationId": "get_paldefender_pals_summon",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/pals/summon/{name}": {
@@ -995,17 +4014,87 @@
         "x-permission": "MODS_MANAGE",
         "x-body": [
           "content"
-        ]
+        ],
+        "operationId": "put_paldefender_pals_summon_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "content": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "delete": {
         "summary": "Delete a summon file",
-        "x-permission": "MODS_MANAGE"
+        "x-permission": "MODS_MANAGE",
+        "operationId": "delete_paldefender_pals_summon_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/pals/rule": {
       "get": {
         "summary": "List PalDefender rule files (name, size, JSON)",
-        "x-permission": "MODS_VIEW"
+        "x-permission": "MODS_VIEW",
+        "operationId": "get_paldefender_pals_rule",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/pals/rule/{name}": {
@@ -1014,70 +4103,434 @@
         "x-permission": "MODS_MANAGE",
         "x-body": [
           "content"
-        ]
+        ],
+        "operationId": "put_paldefender_pals_rule_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "content": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "delete": {
         "summary": "Delete a rule file",
-        "x-permission": "MODS_MANAGE"
+        "x-permission": "MODS_MANAGE",
+        "operationId": "delete_paldefender_pals_rule_name",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/commands": {
       "get": {
-        "summary": "RCON status for this server (enabled, port, password set, base64)",
-        "x-permission": "MODS_VIEW"
+        "summary": "Command forms, choices, RCON readiness and running state",
+        "x-permission": "MODS_VIEW",
+        "operationId": "get_paldefender_commands",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/command": {
       "post": {
-        "summary": "Run one PalDefender / game command over RCON (one line). 409 when RCON is disabled or the server is not running",
+        "summary": "Send one validated command over RCON. Destructive commands require confirm=true. Check result and output before repeating.",
         "x-permission": "MODS_MANAGE",
         "x-body": [
-          "command"
-        ]
+          "name?",
+          "args?",
+          "command?",
+          "confirm?"
+        ],
+        "operationId": "post_paldefender_command",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/rcon/enable": {
       "post": {
         "summary": "Turn the game's RCON on (RCONEnabled=True); applies at the next start",
-        "x-permission": "MODS_MANAGE"
+        "x-permission": "MODS_MANAGE",
+        "operationId": "post_paldefender_rcon_enable",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/paldefender/logs": {
       "get": {
         "summary": "Which PalDefender log folders exist (main, REST API)",
-        "x-permission": "CONSOLE_VIEW"
+        "x-permission": "CONSOLE_VIEW",
+        "operationId": "get_paldefender_logs",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/steam/session": {
       "get": {
         "summary": "Who is signed in to Steam on this panel; the running sign-in (QR code, prompt)",
-        "x-permission": "SETTINGS_EDIT"
+        "x-permission": "SETTINGS_EDIT",
+        "operationId": "get_steam_session",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "post": {
         "summary": "Sign in with Steam for game updates (method: qr|password); keeps only Steam's login token",
-        "x-permission": "SETTINGS_EDIT"
+        "x-permission": "SETTINGS_EDIT",
+        "x-body": [
+          "method",
+          "username?",
+          "password?"
+        ],
+        "operationId": "post_steam_session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "method": {},
+                  "username": {},
+                  "password": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       },
       "delete": {
         "summary": "Sign out of Steam on this panel (delete the remembered token)",
-        "x-permission": "SETTINGS_EDIT"
+        "x-permission": "SETTINGS_EDIT",
+        "operationId": "delete_steam_session",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/steam/session/input": {
       "post": {
         "summary": "Answer the sign-in's Steam Guard prompt ({code})",
-        "x-permission": "SETTINGS_EDIT"
+        "x-permission": "SETTINGS_EDIT",
+        "x-body": [
+          "code"
+        ],
+        "operationId": "post_steam_session_input",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/steam/session/cancel": {
       "post": {
         "summary": "Cancel the running Steam sign-in",
-        "x-permission": "SETTINGS_EDIT"
+        "x-permission": "SETTINGS_EDIT",
+        "operationId": "post_steam_session_cancel",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     },
     "/updates/overview": {
       "get": {
         "summary": "Every visible instance's build, status, last update and policy, plus the Steam sign-in (panel administrators)",
-        "x-permission": "SETTINGS_EDIT"
+        "x-permission": "SETTINGS_EDIT",
+        "operationId": "get_updates_overview",
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/instances/{id}/files/tail": {
+      "get": {
+        "summary": "Read the end of a file. Supply path or latest_dir for the newest log.",
+        "x-permission": "FILES_VIEW",
+        "x-query": [
+          "path",
+          "latest_dir",
+          "bytes"
+        ],
+        "operationId": "get_instances_id_files_tail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "latest_dir",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bytes",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/paldefender/catalog": {
+      "get": {
+        "summary": "Search Palworld names and internal IDs. Travel points include approximate map coordinates.",
+        "x-permission": "MODS_VIEW",
+        "x-query": [
+          "kind",
+          "q",
+          "limit"
+        ],
+        "operationId": "get_paldefender_catalog",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "item",
+                "pal",
+                "npc",
+                "egg",
+                "tech",
+                "location"
+              ],
+              "default": "item"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/paldefender/command/preview": {
+      "post": {
+        "summary": "Validate a command and resolve names offline. Never sends a command.",
+        "x-permission": "MODS_VIEW",
+        "x-body": [
+          "name?",
+          "args?",
+          "command?"
+        ],
+        "operationId": "post_paldefender_command_preview",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Instance"
+          }
+        ],
+        "requestBody": {
+          "$ref": "#/components/requestBodies/Command"
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommandPreview"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
       }
     }
   }

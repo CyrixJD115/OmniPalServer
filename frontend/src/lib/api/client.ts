@@ -1,6 +1,16 @@
 import type { ServerStatus, ServerActionResponse, Backup, NativeBackups, ExportInclude, Player, WorldSettingEntry, EngineEntry, Ue4ssMod, LogicMod, NativeMod, SaveWorld, WhitelistDoc, BanEntry, PlayerRecord, Instance, HostInfo, ExplorerListing, ApiKeyRecord, BackupSettings, SchedulerConfig, CommandEntry, ServerVersion, UpdateOptions, UpdateJobStatus, SteamSessionStatus, UpdatesOverview } from '$types/index';
 
-const API_BASE = '/api/v1';
+export let API_BASE = '/api/v1';
+
+// Most panels use /api/v1. Only request the public discovery document
+// when that prefix failed, before sending any credentials.
+export async function discoverApiBase() {
+  const res = await fetch('/openapi.json');
+  if (!res.ok) return;
+  const prefix = (await res.json()).servers?.[0]?.url;
+  if (typeof prefix === 'string' && /^(?:\/[a-zA-Z0-9_.-]+)+$/.test(prefix)
+      && new URL(prefix, location.origin).pathname === prefix) API_BASE = prefix;
+}
 let authToken = '';
 let activeInstance = '';
 // Pages can mount and fetch before the layout finishes booting the instance
@@ -9,7 +19,7 @@ let activeInstance = '';
 // them to default.
 if (typeof localStorage !== 'undefined') {
   try {
-    const raw = localStorage.getItem('op.active-instance');
+    const raw = localStorage.getItem('omnipal.active-instance');
     const id = raw ? (JSON.parse(raw) as unknown) : null;
     if (typeof id === 'string' && id) activeInstance = id;
   } catch { /* keep unscoped */ }
@@ -17,7 +27,9 @@ if (typeof localStorage !== 'undefined') {
 
 export function setToken(token: string) {
   authToken = token;
-  // Any credential change invalidates a cached download token.
+  // Reject in-flight token responses from an earlier session too.
+  tokenRevision++;
+  pendingDownload = undefined;
   downloadToken = '';
   downloadTokenExpiresAt = 0;
 }
@@ -29,15 +41,26 @@ export function getToken(): string {
 // ─── Short-lived download tokens ────────────────────────────────────────────
 let downloadToken = '';
 let downloadTokenExpiresAt = 0;
+let tokenRevision = 0;
+let pendingDownload: Promise<string> | undefined;
 
 export async function getDownloadToken(force = false): Promise<string> {
   if (!force && downloadToken && Date.now() < downloadTokenExpiresAt) return downloadToken;
+  if (pendingDownload) return pendingDownload;
+  const pending = mintDownloadToken(tokenRevision);
+  pendingDownload = pending;
+  try { return await pending; }
+  finally { if (pendingDownload === pending) pendingDownload = undefined; }
+}
+
+async function mintDownloadToken(revision: number) {
   const res = await fetch(`${API_BASE}/auth/download-token`, {
     method: 'POST',
     headers: rawHeaders({ 'Content-Type': 'application/json' }, '/auth/download-token'),
   });
   if (!res.ok) throw new Error(`API Error ${res.status}: ${await res.text()}`);
   const body = (await res.json()) as { token: string; expires_in: number };
+  if (revision !== tokenRevision) throw new Error('Session changed');
   downloadToken = body.token;
   // Refresh a minute early so in-flight URL builds never use a stale token.
   downloadTokenExpiresAt = Date.now() + Math.max(30, (body.expires_in - 60) * 1000);
@@ -58,9 +81,7 @@ export function saveBlob(filename: string, blob: Blob) {
 
 /** Session expired server-side: drop local credentials. */
 function handleSessionExpired() {
-  authToken = '';
-  downloadToken = '';
-  downloadTokenExpiresAt = 0;
+  setToken('');
   if (typeof localStorage !== 'undefined') {
     localStorage.removeItem('op_token');
     localStorage.removeItem('op_user');
@@ -124,7 +145,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   if (!res.ok) {
     const text = await res.text();
-    if (res.status === 401 && authToken && !path.startsWith('/auth/')) {
+    if (res.status === 401 && authToken && headers.Authorization === `Bearer ${authToken}` && !path.startsWith('/auth/')) {
       handleSessionExpired();
     }
     throw new Error(`API Error ${res.status}: ${errorDetail(text)}`);

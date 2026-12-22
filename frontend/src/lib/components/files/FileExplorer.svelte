@@ -4,6 +4,8 @@
      actions are additionally enforced server-side (FILES_WRITE); hiding
      them here is only UX. -->
 <script lang="ts">
+  import { trackDraft } from '$lib/drafts';
+  trackDraft(() => editDirty);
   import { Check, Download, FolderPlus, Pencil, Trash2, Upload, RotateCw, Folder, FileText, TriangleAlert, Eye, FileCode } from '@lucide/svelte';
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
@@ -95,12 +97,6 @@
   function requestClose() {
     if (confirmDiscard()) closeEditor();
   }
-  $effect(() => {
-    if (!editDirty) return;
-    const guard = (e: BeforeUnloadEvent) => { e.preventDefault(); };
-    window.addEventListener('beforeunload', guard);
-    return () => window.removeEventListener('beforeunload', guard);
-  });
   const editLines = $derived(editContent === '' ? 1 : editContent.split('\n').length);
 
   // Re-anchor to the root whenever the active instance changes; stale loads

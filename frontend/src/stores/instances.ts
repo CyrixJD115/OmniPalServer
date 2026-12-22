@@ -1,8 +1,8 @@
 import { writable, derived, get } from 'svelte/store';
+import { confirmDiscardDrafts } from '$lib/drafts';
 import { api, setInstance } from '$lib/api/client';
 import { persisted } from '$lib/persisted';
 import { fallbackInstanceId } from '$lib/instanceScope';
-import { wsManager } from '$lib/websocket';
 import { currentUser } from '$stores/auth';
 import type { Instance, HostInfo } from '$types/index';
 
@@ -44,8 +44,21 @@ function publishInstances(list: Instance[]) {
   if (!sameInstances(current, list)) instances.set(list);
 }
 
+let revision = 0;
+let hostRevision = 0;
+
+export function clearRegistry() {
+  revision++;
+  hostRevision++;
+  instances.set([]);
+  hostInfo.set(null);
+  setInstance('');
+}
+
 export async function loadInstances(): Promise<Instance[]> {
+  const mine = ++revision;
   const list = await api.listInstances();
+  if (mine !== revision) return get(instances);
   publishInstances(list);
   const scope = fallbackInstanceId(get(activeInstanceId), list);
   if (scope !== get(activeInstanceId)) activeInstanceId.set(scope);
@@ -54,10 +67,12 @@ export async function loadInstances(): Promise<Instance[]> {
 }
 
 export async function loadHost(): Promise<void> {
+  const mine = ++hostRevision;
   try {
-    hostInfo.set(await api.getHost());
+    const host = await api.getHost();
+    if (mine === hostRevision) hostInfo.set(host);
   } catch {
-    hostInfo.set(null);
+    if (mine === hostRevision) hostInfo.set(null);
   }
 }
 
@@ -66,19 +81,20 @@ export async function loadHost(): Promise<void> {
  * reconnect against the new instance as they resubscribe.
  */
 export function switchInstance(id: string) {
-  if (get(activeInstanceId) === id) return;
-  activeInstanceId.set(id);
+  if (get(activeInstanceId) === id) return true;
+  if (!confirmDiscardDrafts()) return false;
   setInstance(id);
-  wsManager.disconnectAll();
+  activeInstanceId.set(id);
+  return true;
 }
 
-/** Refresh statuses in the list without disturbing the active selection. */
+/** Refresh statuses in the list and reconcile deleted or newly-created instances. */
 export async function refreshInstances(): Promise<void> {
   // Background tabs skip the poll; the next visible tick catches up. Every
   // forgotten tab used to keep hitting the panel every few seconds.
   if (typeof document !== 'undefined' && document.hidden) return;
   try {
-    publishInstances(await api.listInstances());
+    await loadInstances();
   } catch {
     /* keep the last known list */
   }

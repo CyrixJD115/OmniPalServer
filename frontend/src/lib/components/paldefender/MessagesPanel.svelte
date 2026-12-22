@@ -14,13 +14,17 @@
   import Callout from '$components/ui/Callout.svelte';
 
   const canSend = $derived($activePermissions.includes('CONSOLE_SEND'));
-  const idle = $derived(!$isServerRunning ? 'The server is not running.' : '');
+  import { getContext } from 'svelte';
+  import { OVERVIEW_KEY, type OverviewStore } from '$lib/paldefender/context';
+  const overview = getContext<OverviewStore>(OVERVIEW_KEY);
+  const idle = $derived(!$isServerRunning || !$overview?.rest.enabled);
   const needs = 'You need CONSOLE_SEND on this instance to send messages.';
 
   let broadcast = $state('');
   let alert = $state('');
   let sendType = $state('PlayerChat');
   let targets = $state('');
+  const recipients = $derived([...new Set(targets.split(/[\n,]/).map(t => t.trim()).filter(Boolean))]);
   let message = $state('');
   let busy = $state('');
 
@@ -42,7 +46,8 @@
     act('alert', () => pd.call('POST', 'Alert', { Message: alert }), 'Alert sent', () => (alert = ''));
   /** One player, or several — the mod takes `UserID` or `UserIDs`, never both. */
   const sendDirect = () => {
-    const list = targets.split(/[\n,]/).map((t) => t.trim()).filter(Boolean);
+    const list = recipients;
+    if (!list.length) return;
     const body = list.length > 1 ? { SendType: sendType, Message: message, UserIDs: list } : { SendType: sendType, Message: message, UserID: list[0] };
     return act('direct', () => pd.call('POST', 'SendPlayerMessage', body), `Sent to ${list.length} player${list.length === 1 ? '' : 's'}`, () => (message = ''));
   };
@@ -51,15 +56,13 @@
 {#if !canSend}
   <Callout tone="info">{needs}</Callout>
 {/if}
-{#if idle}
-  <Callout tone="warning">{idle} Messages are delivered by the running mod.</Callout>
-{/if}
+
 
 <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
   <div class="card space-y-4">
     <h2 class="card-header flex items-center gap-2"><Megaphone size={14} class="text-primary-300" /> Broadcast</h2>
     <Field label="Message" hint="Shown in chat to every player online.">
-      <input type="text" bind:value={broadcast} maxlength="500" class="input" disabled={!canSend} />
+      <input type="text" bind:value={broadcast} maxlength="500" class="input" disabled={!canSend || !!busy} />
     </Field>
     <button type="button" onclick={sendBroadcast} disabled={!!busy || !broadcast.trim() || !canSend || !!idle} class="btn btn-primary">
       <Megaphone size={13} /> Broadcast
@@ -69,7 +72,7 @@
   <div class="card space-y-4">
     <h2 class="card-header flex items-center gap-2"><AlertTriangle size={14} class="text-warning-300" /> Alert</h2>
     <Field label="Message" hint="Shown prominently on every player's screen.">
-      <textarea bind:value={alert} rows="2" maxlength="500" class="input" disabled={!canSend}></textarea>
+      <textarea bind:value={alert} rows="2" maxlength="500" class="input" disabled={!canSend || !!busy}></textarea>
     </Field>
     <button type="button" onclick={sendAlert} disabled={!!busy || !alert.trim() || !canSend || !!idle} class="btn btn-warning">
       <AlertTriangle size={13} /> Send alert
@@ -80,18 +83,18 @@
     <h2 class="card-header flex items-center gap-2"><MessageSquare size={14} class="text-secondary-300" /> Direct message</h2>
     <div class="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
       <Field label="Type" hint="Where the message lands: the player's chat, the global or guild channel, or their log.">
-        <select bind:value={sendType} class="input w-full font-mono" disabled={!canSend} aria-label="Message type">
+        <select bind:value={sendType} class="input w-full font-mono" disabled={!canSend || !!busy} aria-label="Message type">
           {#each PD_SEND_TYPES as t (t)}<option value={t}>{t}</option>{/each}
         </select>
       </Field>
       <Field label="Players" hint="UserIds, one per line or separated by commas. Find them on the Players page.">
-        <textarea bind:value={targets} rows="2" class="input font-mono" spellcheck="false" disabled={!canSend} placeholder="steam_…" aria-label="Recipients"></textarea>
+        <textarea bind:value={targets} rows="2" class="input font-mono" spellcheck="false" disabled={!canSend || !!busy} placeholder="steam_…" aria-label="Recipients"></textarea>
       </Field>
     </div>
     <Field label="Message" group>
-      <input type="text" bind:value={message} maxlength="500" class="input" disabled={!canSend} aria-label="Message" />
+      <input type="text" bind:value={message} maxlength="500" class="input" disabled={!canSend || !!busy} aria-label="Message" />
     </Field>
-    <button type="button" onclick={sendDirect} disabled={!!busy || !message.trim() || !targets.trim() || !canSend || !!idle} class="btn btn-primary">
+    <button type="button" onclick={sendDirect} disabled={!!busy || !message.trim() || !recipients.length || !canSend || !!idle} class="btn btn-primary">
       <MessageSquare size={13} /> Send
     </button>
   </div>

@@ -12,7 +12,7 @@
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
   import { writable, type Writable } from 'svelte/store';
-  import { activeInstance, activePermissions } from '$stores/instances';
+  import { activeInstanceId, activeInstance, activePermissions } from '$stores/instances';
   import { serverStatus } from '$stores/index';
   import { pd, type PdOverview } from '$lib/paldefender/api';
   import { OVERVIEW_KEY } from '$lib/paldefender/context';
@@ -51,7 +51,7 @@
   }
 
   $effect(() => {
-    $activeInstance?.id;
+    $activeInstanceId;
     void load();
   });
 
@@ -67,7 +67,7 @@
     { id: 'commands', label: 'Commands', href: '/paldefender/commands', icon: TerminalSquare, perm: 'MODS_VIEW' },
     { id: 'pals', label: 'Pals', href: '/paldefender/pals', icon: Puzzle, perm: 'MODS_VIEW' },
     { id: 'settings', label: 'Settings', href: '/paldefender/settings', icon: Settings2, perm: 'MODS_VIEW' },
-    { id: 'logs', label: 'Logs', href: '/paldefender/logs', icon: ScrollText, perm: 'CONSOLE_VIEW' },
+    { id: 'logs', label: 'Logs', href: '/paldefender/logs', icon: ScrollText, perm: 'FILES_VIEW' },
   ];
   const tabs = $derived(AREAS.filter((t) => $activePermissions.includes(t.perm)));
 
@@ -101,7 +101,7 @@
       {/if}
     {/snippet}
     {#snippet actions()}
-      <button type="button" onclick={load} class="btn btn-neutral btn-sm gap-2"><RefreshCw size={13} /> Refresh</button>
+      <button type="button" onclick={load} disabled={loading} class="btn btn-neutral btn-sm gap-2"><RefreshCw size={13} /> Refresh</button>
     {/snippet}
   </PageHeader>
 
@@ -125,7 +125,7 @@
     {#if forbidden}
       <Callout tone="info">You need <code>{forbidden}</code> on this instance for this page.</Callout>
     {:else}
-      {#if needsRest && $overview && !($overview.rest.enabled && $overview.running)}
+      {#if needsRest && $overview && !($overview.rest.enabled && $serverStatus.status === 'running')}
         <Callout tone="warning">
           {#if !$overview.rest.enabled}
             PalDefender's REST API is switched off — players, moderation and messages go through it.

@@ -145,6 +145,7 @@ impl Auth {
     }
     pub async fn me(&self, user: &User) -> Value {
         let mut v = user.safe();
+        v["key_scope"] = json!(user.key_scope);
         v["permissions"] = json!(self.permissions(user).await);
         // Owner status is a sentinel on a role, not a role name: the UI must
         // not guess it from `role == "owner"` (the role can be renamed).
@@ -184,6 +185,32 @@ mod tests {
             "bootstrap account is the owner"
         );
         (auth, owner, dir)
+    }
+
+    #[tokio::test]
+    async fn never_silently_widen_a_key_or_discard_an_expiry() {
+        let (auth, owner, _dir) = auth().await;
+        for invalid in [
+            json!({"name":"test","scope":false}),
+            json!({"name":"test","expires_days":-1}),
+            json!({"name":"test","expires_days":"30"}),
+        ] {
+            assert!(auth.create_api_key(&owner, &invalid).await.is_err());
+        }
+        let key = auth
+            .create_api_key(
+                &owner,
+                &json!({"name":"test","scope":"read_only","expires_days":1}),
+            )
+            .await
+            .unwrap();
+        let actor = auth
+            .resolve_api_key(None, key["key"].as_str().unwrap(), "local")
+            .await
+            .unwrap();
+        assert_eq!(auth.me(&actor).await["key_scope"], "read_only");
+        assert!(auth.list_api_keys(&actor, false).await.is_err());
+        assert!(auth.me(&owner).await["key_scope"].is_null());
     }
 
     async fn add_user(auth: &Auth, owner: &User, name: &str, roles: &[&str]) -> User {

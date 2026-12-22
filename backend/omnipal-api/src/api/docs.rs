@@ -18,54 +18,76 @@ const TEMPLATE: &str = r#"<!doctype html>
 <title>OmniPal Panel API</title>
 <style>
   :root { color-scheme: light dark; }
-  body { font: 14px/1.5 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+  body { font: 14px/1.5 system-ui, sans-serif; max-width: 78rem; margin: 2rem auto; padding: 0 1rem; }
   h1 { font-size: 1.3rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }
   code { background: color-mix(in srgb, currentColor 8%, transparent); padding: .1rem .35rem; border-radius: .3rem; }
   table { border-collapse: collapse; width: 100%; }
   td, th { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); vertical-align: top; }
   td.method { font-family: ui-monospace, monospace; font-weight: 600; white-space: nowrap; }
-  td.path { font-family: ui-monospace, monospace; white-space: nowrap; }
+  td.path { font-family: ui-monospace, monospace; }
+  td { overflow-wrap: anywhere; min-width: 7rem; }
+  td.method { min-width: 4rem; }
+  input { width: min(100%,32rem); border: 1px solid #888; border-radius: .4rem; padding: .6rem; font: inherit; }
+  pre, .scroll { overflow: auto; }
   .muted { opacity: .65; }
 </style>
 </head>
 <body>
 <h1>OmniPal Panel API</h1>
-<p>
-  REST API for Palworld instances, console, world settings, mods, players, and backups.
-  Authentication: <code>Authorization: Bearer &lt;token&gt;</code> from
-  <code>POST __PREFIX__/auth/login</code>, or a personal API key from
-  Settings &rarr; API keys sent as <code>X-API-User: &lt;username&gt;</code> +
-  <code>X-API-Key: op_&hellip;</code> on this same URL and port (WebSockets: mint a
-  short-lived token with <code>POST __PREFIX__/auth/download-token</code> and pass it as
-  <code>?dt=</code>) (instance-scoped calls add
-  <code>X-Instance: &lt;id&gt;</code>). Every response carries an
-  <code>X-Request-Id</code> header; JSON objects also carry
-  <code>"ok"</code>, and errors add <code>"error": {"code", "message"}</code>.
-</p>
-<h2>Machine-readable</h2>
+<p>Use <code>Authorization: Bearer &lt;token&gt;</code> with a personal key from <a href="/settings/security">Settings → Security</a> or a login JWT.
+Read-only keys allow GET requests. Check <code>GET __PREFIX__/auth/me</code> for key scope and <code>GET __PREFIX__/instances</code>
+for IDs and per-instance permissions. Set <code>X-Instance</code> explicitly where indicated.</p>
+<p>Inspect HTTP status and <code>ok</code> on JSON objects. A diagnostic can return <code>ok=false</code> on HTTP 200.
+Lists remain arrays. Report <code>X-Request-Id</code> with any error. For WebSockets mint a short-lived token
+with <code>POST __PREFIX__/auth/download-token</code> and pass it in <code>?dt=</code>.</p>
+<h2>Agents and scripts</h2>
 <ul>
-  <li><a href="/openapi.json">/openapi.json</a> — OpenAPI 3.0 document <span class="muted">(also at <code>__PREFIX__/openapi.json</code>)</span></li>
-  <li><a href="__PREFIX__">__PREFIX__</a> — route list as a JSON array of <code>{method, path, summary}</code> <span class="muted">(append <code>?format=text</code> for plain text)</span></li>
-  <li><a href="/health">/health</a> — liveness</li>
+  <li>Download the <a href="/skills/omnipal/SKILL.md" download>OmniPal skill</a> or the optional <a href="/skills/omnipal/scripts/omnipal_mcp.py" download>stdio MCP server</a>.</li>
+  <li>Import <a href="/openapi.json">OpenAPI 3.0</a> or search the <a href="__PREFIX__?q=paldefender">JSON route list</a>. Append <code>format=text</code> for plain text.</li>
+  <li>Look up <a href="/health">panel health</a> without credentials.</li>
 </ul>
+<p>To preview a PalDefender grant, POST the following body to <code>__PREFIX__/paldefender/command/preview</code> with a full key and <code>MODS_VIEW</code>. This does not contact the game.</p>
+<pre><code>{"name":"give","args":{"player":"steam_1","item":"Gold Coin","amount":10}}</code></pre>
 <h2>Routes</h2>
+<input id="search" type="search" placeholder="Filter by method, path, permission or field" aria-label="Search routes">
+<p id="count" role="status">Loading routes…</p>
+<div class="scroll">
 <table id="routes">
-  <thead><tr><th>Method</th><th>Path</th><th>Summary</th></tr></thead>
-  <tbody><tr><td colspan="3" class="muted">Loading __PREFIX__ …</td></tr></tbody>
+  <thead><tr><th>Method</th><th>Path</th><th>Permission</th><th>Inputs</th><th>Summary</th></tr></thead>
+  <tbody></tbody>
 </table>
+</div>
 <script>
+const count = document.querySelector('#count');
+const filter = document.querySelector('#search');
 fetch('__PREFIX__', {headers: {'Accept': 'application/json'}})
   .then(r => r.json())
   .then(routes => {
     const body = document.querySelector('#routes tbody');
-    body.innerHTML = routes.map(r =>
-      '<tr><td class="method">' + r.method + '</td><td class="path">' +
-      r.path + '</td><td>' + r.summary + '</td></tr>').join('');
+    const rows = routes.map(r => {
+      const row = body.insertRow();
+      const inputs = [r.instance_scoped && 'X-Instance', r.query.length && 'Query · ' + r.query.join(', '),
+                      r.body.length && 'Body · ' + r.body.join(', ')].filter(Boolean).join(' / ');
+      [r.websocket ? 'WS' : r.method, r.path, r.permission, inputs || '—', r.summary].forEach((v, i) => {
+        const cell = row.insertCell();
+        cell.className = ['method', 'path'][i] || '';
+        cell.textContent = v;
+      });
+      return row;
+    });
+    function update() {
+      const q = filter.value.trim().toLowerCase();
+      let visible = 0;
+      for (const row of rows) {
+        row.hidden = !row.textContent.toLowerCase().includes(q);
+        if (!row.hidden) visible++;
+      }
+      count.textContent = visible + ' of ' + rows.length + ' routes';
+    }
+    filter.addEventListener('input', update);
+    update();
   })
-  .catch(() => {
-    document.querySelector('#routes tbody').innerHTML =
-      '<tr><td colspan="3">Could not load the route list.</td></tr>';
-  });
+  .catch(() => { count.textContent = 'Could not load the route list.'; });
 </script>
 </body>
 </html>

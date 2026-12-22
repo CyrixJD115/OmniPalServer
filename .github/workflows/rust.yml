@@ -9,9 +9,6 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -22,7 +19,12 @@ jobs:
           npm ci
           cp vite.config.example.ts vite.config.ts
           npm run check
+          npm test
           npm run build
+      - run: python3 -B scripts/test_rcon.py
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v4
         with:

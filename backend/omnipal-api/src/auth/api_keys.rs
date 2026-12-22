@@ -239,17 +239,21 @@ impl Auth {
         if name.is_empty() || name.chars().count() > 64 {
             return Err(ApiError::bad("Key name must be 1-64 characters"));
         }
-        let scope = match body["scope"].as_str().unwrap_or("full") {
-            "full" => KeyScope::Full,
-            "read_only" | "read" => KeyScope::ReadOnly,
+        let scope = match body.get("scope").map_or(Some("full"), Value::as_str) {
+            Some("full") => KeyScope::Full,
+            Some("read_only" | "read") => KeyScope::ReadOnly,
             _ => return Err(ApiError::bad("scope must be 'full' or 'read_only'")),
         };
-        let expires_at = match body.get("expires_days").and_then(Value::as_u64) {
-            None | Some(0) => String::new(),
+        let expires_at = match body.get("expires_days").map_or(Some(0), Value::as_u64) {
+            Some(0) => String::new(),
             Some(days) if days <= 3650 => {
                 (chrono::Utc::now() + chrono::Duration::days(days as i64)).to_rfc3339()
             }
-            Some(_) => return Err(ApiError::bad("expires_days must be 0-3650")),
+            _ => {
+                return Err(ApiError::bad(
+                    "expires_days must be a whole number from 0 to 3650",
+                ));
+            }
         };
         let owner = match body["user"]
             .as_str()

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { trackDraft } from '$lib/drafts';
+  trackDraft(() => dirty);
   /**
    * The message of the day: the lines PalDefender sends a player when they
    * join, in order, with `{Placeholder}` values filled in by the mod. It is
@@ -30,22 +32,24 @@
 
   let epoch = 0;
   async function load() {
+    const mine = ++epoch;
     try {
       const r = await pd.config();
+      if (mine !== epoch) return;
       const motd = Array.isArray(r.config?.MOTD) ? (r.config!.MOTD as unknown[]).map(String) : [];
       exists = r.exists && r.config !== null;
       saved = structuredClone(motd);
       lines = structuredClone(motd);
+      focused = null;
     } catch (e: any) {
       addToast(e.message, 'error');
     }
-    loading = false;
+    if (mine === epoch) loading = false;
   }
   $effect(() => {
     $activeInstanceId;
-    const mine = ++epoch;
     loading = true;
-    void load().then(() => { if (mine !== epoch) loading = false; });
+    void load();
   });
 
   const dirty = $derived(JSON.stringify(lines) !== JSON.stringify(saved));
@@ -58,10 +62,14 @@
   }
   function remove(i: number) {
     lines = lines.filter((_, j) => j !== i);
+    if (focused === i) focused = null;
+    else if (focused !== null && focused > i) focused--;
   }
   function move(i: number, dir: -1 | 1) {
     const to = i + dir;
     if (to < 0 || to >= lines.length) return;
+    if (focused === i) focused = to;
+    else if (focused === to) focused = i;
     lines = lines.map((l, j) => (j === i ? lines[to] : j === to ? lines[i] : l));
   }
   /** Append a placeholder to the line being edited (the last one touched). */

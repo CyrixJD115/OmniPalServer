@@ -35,7 +35,7 @@
   let following = $state(false);
   /** `live.started_at` of the job before ours, to tell ours apart. */
   let previousStart = $state<string | null>(null);
-  let pane = $state<HTMLElement | null>(null);
+  import LogPane from '$components/ui/LogPane.svelte';
 
   const live = $derived(info?.live ?? null);
   const ours = $derived(!!live && live.kind === 'update' && live.started_at !== previousStart);
@@ -71,11 +71,6 @@
     if (following && !document.hidden && !finished) void refresh();
   }, 1500);
   onDestroy(() => clearInterval(timer));
-
-  $effect(() => {
-    live?.lines.length;
-    if (pane) pane.scrollTop = pane.scrollHeight;
-  });
 
   async function start() {
     starting = true;
@@ -217,7 +212,7 @@
       {/if}
 
       {#if ours && live?.lines.length}
-        <pre bind:this={pane} class="bg-surface-900/60 max-h-64 overflow-auto rounded p-2 font-mono text-[11px] whitespace-pre-wrap">{live.lines.join('\n')}</pre>
+        <LogPane content={live.lines.join('\n')} label="Steam output" maxHeight="max-h-64" />
       {/if}
 
       <div class="flex justify-end gap-2">

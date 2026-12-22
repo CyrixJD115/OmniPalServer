@@ -5,10 +5,10 @@
      adaptive height persisted per instance of the widget. The page owns the
      feed store and the send handler; this component owns the rendering. -->
 <script lang="ts">
-  import { Filter, ArrowUp, ArrowDown, Binary, Download, Trash2, Eraser, WrapText, Clock, Send } from '@lucide/svelte';
+  import { Filter, ArrowUp, ArrowDown, Binary, Download, Trash2, WrapText, Clock, Send } from '@lucide/svelte';
   import { parseAnsi, sanitizeConsoleHtml, highlightMatches, matchesQuery, nearBottom, stickToBottom, collapseRuns } from '$lib/console';
   import { cn } from '$lib/utils';
-  import type { FeedLine, CollapsedLine } from '$lib/console';
+  import type { FeedLine } from '$lib/console';
 
   let {
     title,
@@ -62,64 +62,58 @@
   // Follow new output only while the reader is at the bottom. Scrolling up
   // FREEZES the rendered view: incoming bursts accumulate invisibly (counted
   // in the jump pill) instead of shifting the text under the reader's eyes.
-  let stick = $state(true);
-  let frozenAt = $state(0);
+  let frozen = $state.raw<FeedLine[] | null>(null);
   let terminalEl = $state<HTMLDivElement | null>(null);
+  const displayed = $derived(frozen ?? lines);
+  const newCount = $derived(frozen ? Math.max(0, (lines.at(-1)?.id ?? 0) - (frozen.at(-1)?.id ?? 0)) : 0);
 
-  $effect(() => {
-    if (stick) frozenAt = lines.length;
-  });
-
-  let renderList = $derived(stick ? lines : lines.slice(0, frozenAt));
-  let newCount = $derived(Math.max(0, lines.length - frozenAt));
-
+  function freeze() {
+    // A length cannot identify the part the reader saw once the feed has
+    // reached its cap. The store publishes immutable, bounded batches.
+    if (lines.length && !frozen) frozen = lines;
+  }
   function onTerminalScroll() {
-    if (!terminalEl) return;
-    stick = nearBottom(terminalEl);
+    if (!terminalEl || !autoScroll) return;
+    if (nearBottom(terminalEl, 4)) frozen = null;
+    else freeze();
   }
 
   function jumpToLatest() {
-    stick = true;
-    if (terminalEl) stickToBottom(terminalEl);
+    autoScroll = true;
+    frozen = null;
   }
 
-  // Runs after the DOM update, so scrollHeight is final. While frozen the
-  // rendered length never changes, so this fires but no-ops.
   $effect(() => {
-    void visibleRuns.length;
-    if (!autoScroll || !stick || !terminalEl) return;
-    stickToBottom(terminalEl);
+    if (!lines.length) frozen = null;
+    else if (!autoScroll) freeze();
   });
 
-  // ─── filtering + match navigation ──────────────────────────────────────────
-  let filtered = $derived.by(() => {
-    const out: FeedLine[] = [];
-    for (const l of lines) {
-      if (levelFilter && l.level !== levelFilter) continue;
-      if (filterText && !matchesQuery(l.text, filterText, useRegex)) continue;
-      out.push(l);
-    }
-    return out;
+  $effect(() => {
+    void visibleRuns;
+    if (autoScroll && !frozen && terminalEl) stickToBottom(terminalEl);
   });
-  // The view the user scrolls: frozen slices the UNFILTERED feed so nothing
-  // shifts while reading; live rendering applies the filter. Consecutive
-  // identical lines collapse into runs (×N badge) — computed from the
-  // actually rendered slice, so counts are always exact and never split
-  // across freeze boundaries. Match navigation walks runs, not raw lines.
-  let filteredRuns = $derived(collapseRuns(filtered));
-  let visibleRuns = $derived(stick ? filteredRuns : collapseRuns(renderList));
 
+  const filtered = $derived(displayed.filter(l =>
+    (!levelFilter || l.level === levelFilter) && matchesQuery(l.text, filterText, useRegex),
+  ));
+  const visibleRuns = $derived(collapseRuns(filtered));
   let currentMatch = $state(-1);
-  let matchIds = $derived(stick ? filteredRuns.map((f) => f.id) : []);
-  let matchCount = $derived(matchIds.length);
+  const matchCount = $derived(filterActive() ? visibleRuns.length : 0);
+
+  $effect(() => {
+    filterText; useRegex; levelFilter;
+    currentMatch = -1;
+  });
 
   function navigateMatch(dir: -1 | 1) {
-    if (matchCount === 0) return;
-    currentMatch = (currentMatch + dir + matchCount) % matchCount;
-    const id = matchIds[currentMatch];
-    const el = terminalEl?.querySelector(`[data-line-id="${id}"]`) as HTMLElement | null;
+    if (!matchCount || !terminalEl) return;
+    freeze();
+    currentMatch = currentMatch < 0 && dir < 0 ? matchCount - 1 : (currentMatch + dir + matchCount) % matchCount;
+    const id = visibleRuns[currentMatch].id;
+    const el = terminalEl.querySelector<HTMLElement>(`[data-line-id="${id}"]`);
     if (el) {
-      el.scrollIntoView({ block: 'center' });
+      terminalEl.scrollTop += el.getBoundingClientRect().top - terminalEl.getBoundingClientRect().top
+        - (terminalEl.clientHeight - el.clientHeight) / 2;
       el.classList.add('console-match-active');
       setTimeout(() => el.classList.remove('console-match-active'), 1500);
     }
@@ -176,7 +170,7 @@
     const startH = startEl.getBoundingClientRect().height;
     const max = Math.max(220, Math.floor(window.innerHeight * 0.85));
     const move = (ev: PointerEvent) => {
-      heightPx = Math.round(Math.min(max, Math.max(180, startH + (startY - ev.clientY))));
+      heightPx = Math.round(Math.min(max, Math.max(180, startH + (ev.clientY - startY))));
     };
     const up = () => {
       dragging = false;
@@ -200,16 +194,18 @@
 
   async function send() {
     const cmd = input.trim();
-    if (!cmd || !onsend) return;
-    commandHistory.push(cmd);
+    if (!cmd || !onsend || !canSend) return;
+    if (commandHistory.at(-1) !== cmd) commandHistory.push(cmd);
+    if (commandHistory.length > 100) commandHistory.shift();
     historyIdx = -1;
     input = '';
     try {
       await onsend(cmd);
-    } catch { /* the page's handler reports its own errors */ }
+    } catch { if (!input) input = cmd; }
   }
 
   function onKeyDown(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === 'Enter') { void send(); return; }
     if (!onsend) return;
     if (e.key === 'ArrowUp') {
@@ -235,8 +231,8 @@
     <span class="bg-success-500/80 h-2.5 w-2.5 rounded-full"></span>
     <span class="text-surface-200 ml-2 font-mono text-xs tracking-wider uppercase">{title}</span>
     <span class="text-surface-400 text-xs font-mono">{lines.length} lines</span>
-    {#if filterActive() && stick}
-      <span class="text-surface-200 ml-auto text-xs font-mono">{filtered.length} / {lines.length}</span>
+    {#if filterActive()}
+      <span class="text-surface-200 ml-auto text-xs font-mono">{filtered.length} / {displayed.length}</span>
     {:else if newCount > 0}
       <span class="text-warning-300 ml-auto text-xs font-mono">+{newCount} frozen</span>
     {/if}
@@ -283,7 +279,7 @@
         <button type="button" onclick={onclear} class="term-btn" title="Clear view (backend history keeps flowing)"><Trash2 size={12} /></button>
       {/if}
       <label class="text-surface-200 ml-1 flex cursor-pointer select-none items-center gap-1.5 text-xs">
-        <input type="checkbox" bind:checked={autoScroll} /> Follow
+        <input type="checkbox" checked={autoScroll} onchange={() => { if (autoScroll) { autoScroll = false; freeze(); } else jumpToLatest(); }} /> Follow
       </label>
     </div>
   </div>
@@ -293,7 +289,7 @@
     <div
       bind:this={terminalEl}
       onscroll={onTerminalScroll}
-      class="terminal-container h-full overflow-y-auto p-4 font-terminal text-base leading-relaxed {wrap
+      class="terminal-container overscroll-contain h-full overflow-y-auto p-4 font-terminal text-base leading-relaxed {wrap
         ? 'whitespace-pre-wrap break-words'
         : 'whitespace-pre'}"
     >
@@ -315,7 +311,7 @@
         </div>
       {/if}
     </div>
-    {#if (!stick && lines.length > 0) || newCount > 0}
+    {#if frozen && lines.length > 0}
       <button type="button" onclick={jumpToLatest}
               class="absolute right-4 bottom-4 z-10 flex items-center gap-1.5 rounded border border-primary-400/60 bg-black/70 px-3 py-1.5 text-primary-200 text-xs font-semibold tracking-wider uppercase backdrop-blur transition-colors hover:border-primary-300">
         <ArrowDown size={12} />

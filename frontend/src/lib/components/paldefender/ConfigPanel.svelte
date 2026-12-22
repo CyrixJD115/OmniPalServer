@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { trackDraft } from '$lib/drafts';
+  trackDraft(() => dirtyKeys.length > 0 || invalid.length > 0);
   /**
    * PalDefender's own settings (`Config.json`), grouped as its wiki groups
    * them. The mod parses each key in exactly one shape, so every editor
@@ -79,7 +81,15 @@
     ...otherKeys,
   ].filter((k) => changed(k)));
 
+  let invalid = $state<string[]>([]);
+  function updateJson(key: string, input: string) {
+    invalid = invalid.filter(k => k !== key);
+    try { set(key, JSON.parse(input)); }
+    catch { invalid.push(key); }
+  }
+
   async function save() {
+    if (invalid.length) return;
     busy = true;
     try {
       const values: Record<string, unknown> = {};
@@ -142,7 +152,7 @@
       {#if canManage}
         <button type="button" onclick={reload} disabled={busy || !$isServerRunning} class="btn btn-ghost btn-sm gap-2"
                 title="Ask the running mod to re-read its files (needs its REST API enabled)"><RotateCw size={12} /> Reload config</button>
-        <button type="button" onclick={save} disabled={busy || dirtyKeys.length === 0} class="btn btn-primary btn-sm gap-2"><Save size={13} /> Save</button>
+        <button type="button" onclick={save} disabled={busy || dirtyKeys.length === 0 || invalid.length > 0} class="btn btn-primary btn-sm gap-2"><Save size={13} /> Save</button>
       {:else}
         <span class="hint">Read-only: you need <code>MODS_MANAGE</code> to change these.</span>
       {/if}
@@ -207,8 +217,10 @@
             <div class="flex flex-wrap items-center gap-3 text-sm">
               <code class="text-surface-50 w-60 font-mono break-all">{key}</code>
               <input type="text" value={JSON.stringify(value)} disabled={!canManage} spellcheck="false"
-                     onchange={(e) => { try { set(key, JSON.parse(e.currentTarget.value)); } catch { addToast('Not valid JSON', 'error'); } }}
+                     aria-label={key} aria-invalid={invalid.includes(key)}
+                     onchange={(e) => updateJson(key, e.currentTarget.value)}
                      class="input min-w-60 flex-1 font-mono" />
+              {#if invalid.includes(key)}<span class="text-error-300" role="alert">Enter valid JSON for {key}.</span>{/if}
             </div>
           {/each}
         </div>

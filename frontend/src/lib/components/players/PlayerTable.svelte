@@ -3,6 +3,7 @@
   import type { PlayerRecord } from '$types/index';
   import { ago, dateTime, duration } from '$lib/players/format';
   import { Ban, Copy, ListPlus, ListX, LogOut, Trash2, Zap } from '@lucide/svelte';
+  import PlayerCommand from '$components/paldefender/PlayerCommand.svelte';
   import { addToast } from '$stores/toast';
 
   type PlayerAction = 'kick' | 'ban' | 'unban' | 'whitelist_add' | 'whitelist_remove' | 'forget';
@@ -22,7 +23,7 @@
   });
 
   async function copy(text: string) {
-    try { await navigator.clipboard.writeText(text); addToast('Copied', 'success'); } catch { /* ignore */ }
+    try { await navigator.clipboard.writeText(text); addToast('Copied', 'success'); } catch { addToast('Select the player ID and copy manually.', 'info'); }
   }
 </script>
 
@@ -53,7 +54,7 @@
                 </p>
                 <p class="font-mono text-[10px] text-muted truncate max-w-[18rem]" title={p.user_id ?? ''}>{p.user_id ?? p.key}</p>
               </div>
-              <button class="btn btn-ghost btn-icon opacity-50 hover:opacity-100" title="Copy userId"
+              <button class="btn btn-ghost btn-icon opacity-50 hover:opacity-100" title="Copy userId" disabled={!p.user_id}
                       onclick={() => p.user_id && copy(p.user_id)}>
                 <Copy size={11} />
               </button>
@@ -76,10 +77,11 @@
           </td>
           <td class="py-2 px-3">
             <div class="flex justify-end gap-1">
-              {#if online && can.kick}
+              <PlayerCommand player={p.user_id} />
+              {#if online && can.kick && p.user_id}
                 <button class="btn btn-ghost btn-icon text-warning-300" title="Kick" onclick={() => onaction('kick', p)}><LogOut size={13} /></button>
               {/if}
-              {#if can.ban}
+              {#if can.ban && p.user_id}
                 {#if p.banned}
                   <button class="btn btn-ghost btn-icon text-success-300" title="Unban" onclick={() => onaction('unban', p)}><Zap size={13} /></button>
                 {:else}

@@ -6,7 +6,7 @@ use axum::{
     extract::{DefaultBodyLimit, Request},
     http::{Method, header},
     middleware::{self, Next},
-    response::{IntoResponse, Response},
+    response::Response,
     routing::{any, get},
 };
 use serde_json::json;
@@ -74,7 +74,7 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         // /health so tools and agents can discover the API without a source
         // dive. The inventory is derived from openapi.json at runtime.
         .route("/", get(routes_list::route_list))
-        .route("/openapi.json", get(|| async { openapi_doc() }))
+        .route("/openapi.json", get(routes_list::openapi_doc))
         // Embedded-UI fingerprint (matches the boot log's "UI build:" line),
         // public so a stale open page can detect a new backend and reload.
         .route(
@@ -94,8 +94,11 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         )
         // The OpenAPI document and the human /api-docs page live at the host
         // root (outside the configurable prefix) at stable, linkable URLs.
-        .route("/openapi.json", get(|| async { openapi_doc() }))
+        .route("/openapi.json", get(routes_list::openapi_doc))
         .route("/api-docs", get(docs::api_docs))
+        // Axum's nested root matches /api/v1 but not /api/v1/. OpenAPI
+        // clients normally append the slash for the inventory operation.
+        .route(&format!("{prefix}/"), get(routes_list::route_list))
         .nest(&prefix, api)
         // Everything that is not the API serves the embedded panel UI.
         .fallback(crate::bundle::serve)
@@ -137,19 +140,13 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
                     header::HeaderName::from_static("x-api-key"),
                     header::HeaderName::from_static("x-api-user"),
                     header::HeaderName::from_static("x-instance"),
+                    header::HeaderName::from_static(envelope::REQUEST_ID_HEADER),
+                ])
+                .expose_headers([
+                    header::HeaderName::from_static(envelope::REQUEST_ID_HEADER),
+                    header::RETRY_AFTER,
                 ])
                 .allow_credentials(true),
         )
         .with_state(state))
-}
-
-/// The static endpoint inventory served at `{prefix}/openapi.json`. Kept as a
-/// checked-in document (not generated) so each entry can carry the real
-/// permission gate and body keys; update it alongside `dispatch_authenticated`.
-fn openapi_doc() -> Response {
-    (
-        [(header::CONTENT_TYPE, "application/json")],
-        include_str!("../../openapi.json"),
-    )
-        .into_response()
 }

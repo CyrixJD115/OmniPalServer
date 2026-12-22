@@ -18,12 +18,17 @@
 
   // One probe on open: it is a read-only call and the answer is the point
   // of the card. Re-run after anything touching REST config.
+  let epoch = 0;
   async function run() {
+    const mine = ++epoch;
     busy = true;
     try {
-      report = await pd.testRest();
+      const next = await pd.testRest();
+      if (mine !== epoch) return;
+      report = next;
       if (report.ok) onok?.(report);
     } catch (e: any) {
+      if (mine !== epoch) return;
       report = { ok: false, port: 0, enabled: false, token: null, problem: 'error', message: e.message, version: null };
     }
     busy = false;

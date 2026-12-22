@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { trackDraft } from '$lib/drafts';
+  trackDraft(() => dirtyCount > 0 || rawDirty || engineDirty);
   /**
    * World settings: PalWorldSettings.ini as friendly, grouped entries
    * (plain-English names, the right control per type, per-line reset to the
@@ -105,9 +107,15 @@
     }
   }
 
+  const rawDirty = $derived(rawDraft !== rawText);
+  const engineDirty = $derived(engineRawDraft !== engineRawText);
+  const lockEngine = $derived(!canEdit || saving !== null || engineDirty);
   function refresh() {
-    void load(epoch);
-    void loadEngine(epoch);
+    if ((dirtyCount || rawDirty || engineDirty) && !window.confirm('Discard unsaved settings and reload both files?')) return;
+    const mine = ++epoch;
+    loading = engineLoading = true;
+    void load(mine);
+    void loadEngine(mine);
   }
 
   // The file can repeat a key (`Paths=` in [Core.System]), so section + key
@@ -156,7 +164,7 @@
   }
 
   async function saveAll() {
-    if (!dirtyCount) return;
+    if (!dirtyCount || rawDirty || saving) return;
     if (invalidCount) {
       addToast(`Fix ${invalidCount} invalid value${invalidCount === 1 ? '' : 's'} first`, 'error');
       return;
@@ -173,6 +181,7 @@
   }
 
   async function saveRaw() {
+    if (dirtyCount || saving) return;
     saving = 'raw';
     try {
       const r = await api.saveWorldSettingsRaw(rawDraft);
@@ -204,7 +213,7 @@
   <PageHeader title="World Settings" subtitle={`PalWorldSettings.ini${activeWorld ? ` · world ${activeWorld}` : ''} · changes apply at the next server start`}>
     {#snippet actions()}
       {#if running}<span class="chip chip-success">running — restart to apply</span>{/if}
-      <button type="button" onclick={refresh} class="btn btn-neutral btn-sm gap-2" title="Refresh"><RefreshCw size={13} /> Refresh</button>
+      <button type="button" onclick={refresh} disabled={saving !== null || loading || engineLoading} class="btn btn-neutral btn-sm gap-2" title="Refresh"><RefreshCw size={13} /> Refresh</button>
     {/snippet}
   </PageHeader>
 
@@ -217,6 +226,13 @@
   {/if}
 
   <Tabs tabs={TABS} param="tab" label="World settings views" />
+  {#if tab === 'world' && rawDirty}
+    <Callout tone="warning">Save or discard the Raw INI draft to edit individual settings.</Callout>
+  {:else if tab === 'raw' && dirtyCount}
+    <Callout tone="warning">Save or discard the changes in Typed to edit the raw file.</Callout>
+  {:else if tab === 'engine' && engineDirty}
+    <Callout tone="warning">Save or discard the Engine.ini draft to edit individual values.</Callout>
+  {/if}
 
   {#if tab === 'engine' ? engineLoading : loading}
     <div class="card h-64 flex items-center justify-center text-muted text-xs"><Loader2 size={16} class="inline animate-spin" /> Loading…</div>
@@ -261,7 +277,7 @@
             <h2 class="text-[11px] font-bold uppercase tracking-widest text-surface-300 pt-2">{groupLabel(sec.id)}</h2>
           {/if}
           {#each sec.items as e (e.key)}
-            <WorldSettingRow entry={e} edits={dirtyValues} {canEdit} {showKeys} onedit={edit} />
+            <WorldSettingRow entry={e} edits={dirtyValues} canEdit={canEdit && !rawDirty && saving === null} {showKeys} onedit={edit} />
           {/each}
         </section>
       {:else}
@@ -280,13 +296,14 @@
       <div class="flex items-center justify-between">
         <h2 class="card-header mb-0!">PalWorldSettings.ini</h2>
         {#if canEdit}
+          {#if rawDirty}<button class="btn btn-ghost btn-sm" disabled={!!saving} onclick={() => rawDraft = rawText}>Discard</button>{/if}
           <button onclick={saveRaw} disabled={saving !== null || rawDraft === rawText}
                   class="btn btn-primary flex items-center gap-1.5 disabled:opacity-40 btn-sm">
             <Save size={13} /> {saving === 'raw' ? 'Saving…' : 'Save'}
           </button>
         {/if}
       </div>
-      <textarea bind:value={rawDraft} rows="18" spellcheck="false"
+      <textarea bind:value={rawDraft} readonly={!canEdit || dirtyCount > 0 || saving !== null} rows="18" spellcheck="false"
                 class="input w-full font-mono text-xs leading-relaxed"
                 aria-label="PalWorldSettings.ini contents"></textarea>
       <p class="text-[10px] text-muted">
@@ -306,35 +323,40 @@
         {#each engineEntries as e, i (engineKeys[i])}
           <div class="flex flex-wrap items-center gap-2 p-2 well">
             <div class="min-w-0 flex-1 basis-64">
-              <p class="text-xs font-mono text-surface-50">{e.key}</p>
+              <p class="break-all text-xs font-mono text-surface-50">{e.key}</p>
               <p class="text-[10px] text-muted truncate" title={e.description}>{e.description}</p>
               <p class="text-[9px] text-surface-500 font-mono truncate">{e.section}</p>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex min-w-0 max-w-full flex-wrap items-center gap-2">
               {#if e.kind === 'bool'}
                 <button onclick={() => saveEngineKey(e, !(e.value as boolean))}
-                        disabled={!canEdit || saving !== null}
+                        disabled={lockEngine}
                         class="text-xs px-3 py-1.5 border {(e.value as boolean) ? 'border-success-500/40 text-success-300' : 'border-surface-600/40 text-surface-300'}">
                   {(e.value as boolean) ? 'true' : 'false'}
                 </button>
               {:else if e.kind === 'int'}
                 <input type="number" class="input w-32 text-xs py-1.5 font-mono" value={Number(e.value)}
-                       min={e.min ?? undefined} max={e.max ?? undefined} disabled={!canEdit}
-                       onchange={(ev) => saveEngineKey(e, Number(ev.currentTarget.value))} />
+                       required min={e.min ?? undefined} max={e.max ?? undefined} disabled={lockEngine}
+                       onchange={(ev) => {
+                         const input = ev.currentTarget;
+                         if (input.reportValidity()) void saveEngineKey(e, input.valueAsNumber);
+                         else input.value = String(e.value);
+                       }} />
               {:else}
-                <input class="input w-64 text-xs py-1.5 font-mono" value={String(e.value)} disabled={!canEdit}
+                <input class="input w-64 max-w-full text-xs py-1.5 font-mono" value={String(e.value)} disabled={lockEngine}
                        onchange={(ev) => saveEngineKey(e, ev.currentTarget.value)} />
               {/if}
-              {#if e.default !== null}<span class="text-[10px] text-surface-500">default {e.default}</span>{/if}
+              {#if e.default !== null}<span class="break-all text-[10px] text-surface-500">default {e.default}</span>{/if}
             </div>
           </div>
         {/each}
       </div>
       <details>
         <summary class="text-xs text-muted cursor-pointer hover:text-surface-200">Raw Engine.ini</summary>
-        <textarea bind:value={engineRawDraft} rows="12" spellcheck="false"
+        <textarea bind:value={engineRawDraft} readonly={!canEdit || saving !== null} rows="12" spellcheck="false"
                   class="input w-full font-mono text-xs leading-relaxed mt-2" aria-label="Engine.ini contents"></textarea>
         {#if canEdit}
+          {#if engineDirty}<button class="btn btn-ghost btn-sm" disabled={!!saving} onclick={() => engineRawDraft = engineRawText}>Discard</button>{/if}
           <button onclick={saveEngineRaw} disabled={saving !== null || engineRawDraft === engineRawText}
                   class="btn btn-primary mt-2 flex items-center gap-1.5 disabled:opacity-40 btn-sm">
             <Save size={13} /> {saving === 'engine' ? 'Saving…' : 'Save Engine.ini'}

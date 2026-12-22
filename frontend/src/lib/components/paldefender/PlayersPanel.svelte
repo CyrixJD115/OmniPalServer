@@ -14,6 +14,10 @@
   import Callout from '$components/ui/Callout.svelte';
   import EmptyState from '$components/ui/EmptyState.svelte';
 
+  import { getContext } from 'svelte';
+  import { OVERVIEW_KEY, type OverviewStore } from '$lib/paldefender/context';
+  const overview = getContext<OverviewStore>(OVERVIEW_KEY);
+  import PlayerCommand from './PlayerCommand.svelte';
   let players = $state<PdPlayer[]>([]);
   let meta = $state<{ PlayerCount?: number; OnlineCount?: number } | null>(null);
   let error = $state('');
@@ -31,12 +35,15 @@
   // "Online" is a judgement: PalDefender reports an IP only for a player
   // with a live connection, and its Status values are not documented.
   const isOnline = (p: PdPlayer) => !!p.IP;
-  const keyOf = (p: PdPlayer) => p.UserId || p.PlayerUID || p.Name || '';
+  const keyOf = (p: PdPlayer) => p.UserId || p.PlayerUID || '';
   const pos = (at?: { x?: number; y?: number; z?: number }) =>
     at && typeof at.x === 'number' ? `${at.x.toFixed(0)}, ${at.y?.toFixed(0) ?? '?'}, ${at.z?.toFixed(0) ?? '?'}` : '—';
 
+  let pending = false;
+  const ready = $derived($isServerRunning && $overview?.rest.enabled);
   async function load() {
-    if (document.hidden) return;
+    if (!ready || pending || document.hidden) return;
+    pending = true;
     try {
       const r = await pd.call<{ Meta?: { PlayerCount?: number; OnlineCount?: number }; Players?: PdPlayer[] }>('GET', 'players');
       players = r.Players ?? [];
@@ -45,14 +52,19 @@
     } catch (e: any) {
       error = e.message;
     }
+    pending = false;
     loading = false;
   }
 
   $effect(() => {
-    $isServerRunning;
+    if (!ready || !auto) return;
     void load();
-    const timer = auto ? setInterval(() => void load(), 5000) : undefined;
-    return () => { if (timer) clearInterval(timer); };
+    const timer = setInterval(load, 5000);
+    document.addEventListener('visibilitychange', load);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', load);
+    };
   });
 
   const shown = $derived.by(() => {
@@ -79,6 +91,7 @@
 
   async function submit(p: PdPlayer) {
     const id = keyOf(p);
+    if (!id || !ready || busy) return;
     busy = true;
     try {
       if (open?.endsWith(':kick')) await pd.call('POST', `kick/${encodeURIComponent(id)}`, { Reason: form.reason });
@@ -107,21 +120,23 @@
       <input type="checkbox" bind:checked={onlineOnly} /> Online only
     </label>
     <div class="flex items-center gap-1">
-      <button type="button" onclick={() => { auto = !auto; if (!auto) void load(); }} class="btn btn-ghost btn-icon"
+      <button type="button" onclick={() => { auto = !auto; }} class="btn btn-ghost btn-icon"
               title={auto ? 'Pause auto-refresh' : 'Auto-refresh every 5 s'} aria-label={auto ? 'Pause auto-refresh' : 'Resume auto-refresh'}>
         {#if auto}<Pause size={13} />{:else}<Play size={13} />{/if}
       </button>
-      <button type="button" onclick={load} class="btn btn-ghost btn-icon" title="Refresh now"><RefreshCw size={13} /></button>
+      <button type="button" onclick={load} disabled={!ready} class="btn btn-ghost btn-icon" title="Refresh now"><RefreshCw size={13} /></button>
     </div>
   </div>
-  {#if meta}
+  {#if ready && meta}
     <p class="hint mb-3">
       <b class="text-surface-100">{meta.OnlineCount ?? onlineCount} online</b> · {meta.PlayerCount ?? players.length} known to PalDefender.
       “Online” means the mod currently lists an IP for them; a position appears once it has seen them.
     </p>
   {/if}
 
-  {#if error}
+  {#if !ready}
+    <p class="hint">The player list will refresh when the server and REST API are available.</p>
+  {:else if error}
     <Callout tone="danger">{error}</Callout>
   {:else if loading}
     <div class="bg-surface-900/40 h-24 animate-pulse rounded"></div>
@@ -144,7 +159,7 @@
               <td>
                 <span class="status-dot {live ? 'running' : 'stopped'} mr-2 inline-block align-middle" title={live ? 'online' : 'offline / saved'}></span>
                 <span class="text-surface-50 font-medium">{p.Name || '—'}</span>
-                <button type="button" onclick={() => copy(p.UserId || p.PlayerUID || '')} class="text-muted hover:text-primary-200 block text-left font-mono text-xs" title="Copy id">
+                <button type="button" disabled={!keyOf(p)} onclick={() => copy(p.UserId || p.PlayerUID || '')} class="text-muted hover:text-primary-200 block text-left font-mono text-xs" title="Copy id">
                   {p.UserId || p.PlayerUID || 'no id'}
                 </button>
               </td>
@@ -153,9 +168,10 @@
               <td class="text-right font-mono">{pos(p.MapLocation)}</td>
               <td class="text-muted font-mono">{p.IP || '—'}</td>
               <td class="text-right whitespace-nowrap">
-                {#if canKick && live}<button type="button" class="btn btn-ghost btn-sm text-warning-300" onclick={() => toggle(`${key}:kick`)}>Kick</button>{/if}
-                {#if canBan}<button type="button" class="btn btn-ghost btn-sm text-error-300" onclick={() => toggle(`${key}:ban`)}>Ban</button>{/if}
-                {#if !canKick && !canBan}<span class="text-muted">—</span>{/if}
+                <PlayerCommand player={keyOf(p)} />
+                {#if canKick && live && keyOf(p)}<button type="button" class="btn btn-ghost btn-sm text-warning-300" onclick={() => toggle(`${key}:kick`)}>Kick</button>{/if}
+                {#if canBan && keyOf(p)}<button type="button" class="btn btn-ghost btn-sm text-error-300" onclick={() => toggle(`${key}:ban`)}>Ban</button>{/if}
+                {#if (!canKick && !canBan) || !keyOf(p)}<span class="text-muted">—</span>{/if}
               </td>
             </tr>
             {#if open === `${key}:kick` || open === `${key}:ban`}

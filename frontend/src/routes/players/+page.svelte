@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api } from '$lib/api/client';
+  import { isServerRunning } from '$stores/index';
   import { addToast } from '$stores/toast';
   import { activeInstance, activeInstanceId, activePermissions } from '$stores/instances';
   import type { PlayerRecord, WhitelistDoc, WhitelistEntry, BanEntry, Player } from '$types/index';
@@ -44,13 +45,12 @@
     if (!quiet) loading = true;
     try {
       const online = await api.listPlayers().catch((e: any) => {
-        restOk = false;
-        restError = e.message ?? '';
-        return { count: 0, players: [], rest_ok: false } as { count: number; players: Player[]; rest_ok: boolean };
+        return { count: 0, players: [], rest_ok: false, error: e.message };
       });
       if (mine !== epoch) return;
       onlinePlayers = online.players;
       restOk = online.rest_ok;
+      restError = online.error ?? '';
       const known = await api.knownPlayers();
       if (mine !== epoch) return;
       history = known.players;
@@ -67,16 +67,15 @@
   // Reload on instance switch; poll quietly while the server runs.
   $effect(() => {
     $activeInstanceId;
-    history = [];
+    $isServerRunning;
     void load();
     const t = setInterval(() => { if (running && !document.hidden) void load(true); }, 20_000);
     return () => clearInterval(t);
   });
 
-  const onlineKeys = $derived(new Set(onlinePlayers.map((p) => p.userId)));
-  const onlineNames = $derived(new Set(onlinePlayers.map((p) => p.name.toLowerCase())));
+  const onlineKeys = $derived(new Set(onlinePlayers.filter(p => !p.loading).map(p => p.user_id || `name:${p.name.toLowerCase()}`)));
   const onlineHistory = $derived(
-    history.filter((p) => p.online_since !== null || onlineNames.has(p.name.toLowerCase())),
+    history.filter((p) => p.online_since !== null || onlineKeys.has(p.user_id ?? `name:${p.name.toLowerCase()}`)),
   );
   const filtered = $derived.by(() => {
     const q = query.trim().toLowerCase();
@@ -103,9 +102,9 @@
     if (action === 'kick' || action === 'ban') {
       dialog = { action, player: p };
     } else if (action === 'forget') {
-      confirm = { action, target: p.name, title: `Forget ${p.name}?`, message: 'Removes their join history (sessions, playtime, ids). The whitelist and ban ledger are not touched.' };
+      confirm = { action, target: p.key, title: `Forget ${p.name}?`, message: 'Removes their join history (sessions, playtime, ids). The whitelist and ban ledger are not touched.' };
     } else {
-      void run(action, p.name, { userid: p.user_id ?? undefined });
+      void run(action, p.key, { userid: p.user_id ?? undefined });
     }
   }
 
@@ -120,7 +119,7 @@
       } catch (e: any) { addToast(e.message.replace(/^API Error \d+: /, ''), 'error'); }
       busy = false;
     } else {
-      confirm = { action, target: p.name, title: `Remove ${p.name} from the whitelist?`, message: 'They will be kicked at the next enforcement poll if they join again.' };
+      confirm = { action, target: p.key, title: `Remove ${p.name} from the whitelist?`, message: 'They will be kicked at the next enforcement poll if they join again.' };
     }
   }
 
@@ -129,11 +128,12 @@
     const userid = newUserId.trim();
     const name = newName.trim();
     if (!userid && !name) return;
-    newUserId = '';
-    newName = '';
+    if (busy || !can.ban) return;
     busy = true;
     try {
       await api.addWhitelistEntry({ userid: userid || undefined, name: name || undefined });
+      newUserId = '';
+      newName = '';
       addToast('Whitelist entry added', 'success');
       await load(true);
     } catch (e: any) { addToast(e.message.replace(/^API Error \d+: /, ''), 'error'); }
@@ -161,7 +161,7 @@
   }
 
   const tabs = $derived<TabItem<Tab>[]>([
-    { id: 'online', label: 'Online', icon: Users, count: onlinePlayers.length },
+    { id: 'online', label: 'Online', icon: Users, count: onlineHistory.length },
     { id: 'all', label: 'All players', icon: History, count: history.length },
     { id: 'whitelist', label: 'Whitelist', icon: ListChecks, count: whitelistEntries.length },
     { id: 'bans', label: 'Bans', icon: BanIcon, count: bans.length },
@@ -204,7 +204,7 @@
         <p class="text-muted flex items-center justify-center gap-2 py-8 text-sm"><Loader2 size={14} class="animate-spin" /> Loading…</p>
       {:else if filtered.length === 0}
         <p class="text-muted py-8 text-center text-sm">
-          {tab === 'online' ? 'Nobody is online right now.' : 'No player history yet — records appear when players join.'}
+          {query.trim() ? 'No players match this search.' : tab === 'online' ? 'Nobody is online right now.' : 'No player history yet — records appear when players join.'}
         </p>
       {:else}
         <PlayerTable players={filtered} {onlineKeys} {can}
@@ -221,11 +221,12 @@
         </div>
         <p class="hint mb-4">
           Palworld has no native whitelist. When enforced, the panel polls the game's online list every few seconds and
-          <b class="text-surface-100">kicks any player who is not on this list</b> (by userId or name — names can be spoofed,
-          so add the userId once they have joined once). There is a short window between join and kick.
+          <b class="text-surface-100">kicks any player who is not on this list</b>. When a userId is set, only that account matches.
+          Name-only entries can be spoofed. Add the same name with a userId to bind it to that account.
+          There is a short window between join and kick.
         </p>
         <div class="space-y-1.5">
-          {#each whitelistEntries as entry (entry.userid ?? entry.name)}
+          {#each whitelistEntries as entry (entry.userid ? 'id:' + entry.userid : 'name:' + entry.name)}
             <div class="well flex items-center justify-between gap-3 px-3 py-2 text-sm">
               <span class="min-w-0">
                 <span class="text-surface-100 block truncate font-mono">{entry.name ?? entry.userid}</span>
@@ -244,15 +245,15 @@
       <div class="card space-y-4 self-start">
         <h2 class="card-header">Add an entry</h2>
         <form onsubmit={addEntry} class="space-y-4">
-          <Field label="userId"><input bind:value={newUserId} class="input font-mono" placeholder="steam_7656…" /></Field>
-          <Field label="or name"><input bind:value={newName} class="input" placeholder="PlayerName" /></Field>
+          <Field label="userId"><input bind:value={newUserId} disabled={!can.ban || busy} class="input font-mono" placeholder="steam_7656…" /></Field>
+          <Field label="Player name"><input bind:value={newName} disabled={!can.ban || busy} class="input" placeholder="PlayerName" /></Field>
           <button type="submit" disabled={!can.ban || busy || (!newUserId.trim() && !newName.trim())} class="btn btn-primary w-full gap-1.5">
             <Plus size={13} /> Add to whitelist
           </button>
         </form>
         {#if whitelist}
           <Field label="Kick message" hint="Shown to a player who is kicked for not being on the list.">
-            <input value={whitelist.message} class="input" maxlength="200"
+            <input disabled={!can.ban || busy} value={whitelist.message} class="input" maxlength="200"
                    onchange={(e) => api.updateWhitelist({ message: (e.currentTarget as HTMLInputElement).value }).then(() => load(true)).catch((err: any) => addToast(err.message, 'error'))} />
           </Field>
         {/if}
@@ -289,8 +290,8 @@
 </div>
 
 <PlayerActionDialog action={dialog?.action === 'kick' ? 'kick' : dialog?.action === 'ban' ? 'ban' : null}
-  target={dialog?.player.name ?? ''} busy={busy}
-  onsubmit={(extra) => { const d = dialog; dialog = null; if (d) void run(d.action, d.player.name, { reason: extra.reason, userid: d.player.user_id ?? undefined }); }}
+  target={dialog ? `${dialog.player.name} (${dialog.player.user_id ?? 'no user ID'})` : ''} busy={busy}
+  onsubmit={(extra) => { const d = dialog; dialog = null; if (d) void run(d.action, d.player.key, { reason: extra.reason, userid: d.player.user_id ?? undefined }); }}
   oncancel={() => (dialog = null)} />
 <ConfirmDialog open={confirm !== null} title={confirm?.title ?? ''} message={confirm?.message ?? ''}
   confirmText="Confirm" variant={confirm?.action === 'whitelist_remove' ? 'warning' : 'danger'}

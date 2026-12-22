@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { trackDraft } from '$lib/drafts';
+  trackDraft(() => dirty);
   /** Scheduled backups: cadence, retention, and live scheduler status. */
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
@@ -11,9 +13,12 @@
   let saving = $state(false);
   let dirty = $state(false);
 
+  let epoch = 0;
   async function load() {
+    const mine = ++epoch;
     try {
       const c = await api.getSchedulerConfig();
+      if (mine !== epoch || dirty) return;
       cfg = {
         ...c,
         interval_minutes: c.interval_minutes ?? 30,
@@ -37,20 +42,21 @@
   $effect(() => {
     instanceId;
     void load();
-    const t = setInterval(() => { if (!dirty) void load(); }, 30_000);
+    const t = setInterval(() => { if (!dirty && !document.hidden && !saving) void load(); }, 30_000);
     return () => clearInterval(t);
   });
 
-  function touch() { dirty = true; }
+  function touch() { epoch++; dirty = true; }
 
   async function save() {
     if (!cfg) return;
+    const mine = ++epoch;
     saving = true;
     try {
       const { status: _status, ...body } = cfg;
       await api.updateScheduler(body as SchedulerConfig);
       addToast('Schedule saved', 'success');
-      await load();
+      if (mine === epoch) { dirty = false; await load(); }
     } catch (e: any) {
       addToast(`Save failed: ${e.message.replace(/^API Error \d+: /, '')}`, 'error');
     }

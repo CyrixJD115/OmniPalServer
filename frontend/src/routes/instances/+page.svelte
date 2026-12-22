@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount } from 'svelte';
   import { api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { currentUser, userPermissions, isPanelOwner, canManageInfrastructure } from '$stores/auth';
@@ -28,8 +28,7 @@
   let deleting = $state<Instance | null>(null);
   /** The instance whose game-update dialog is open. */
   let updating = $state<Instance | null>(null);
-  let deleteKeepData = $state(false);
-  let poll: ReturnType<typeof setInterval> | undefined;
+  let deleteKeepData = $state(true);
 
   let form = $state<CreateInstanceForm>(emptyForm());
 
@@ -87,9 +86,7 @@
     }
     try { roleCatalog = (await api.listRoles()) as never; } catch { /* chips degrade gracefully */ }
     loading = false;
-    poll = setInterval(() => void refreshInstances(), 5000);
   });
-  onDestroy(() => { if (poll) clearInterval(poll); });
 
   /**
    * The server computes what this account may do with each instance
@@ -354,9 +351,8 @@
     try {
       const res = await api.deleteInstance(deleting.id, deleteKeepData);
       addToast(res.message ?? 'Instance deleted', 'success');
-      if ($activeInstanceId === deleting.id) switchInstance('');
       deleting = null;
-      deleteKeepData = false;
+      deleteKeepData = true;
       await refreshInstances();
     } catch (e) {
       addToast(`Delete failed: ${(e as Error).message}`, 'error');
@@ -413,7 +409,7 @@
                     onact={(action) => act(i, action)}
                     onopen={() => open(i)}
                     onedit={() => openEdit(i)}
-                    ondelete={() => { deleting = i; deleteKeepData = false; }}
+                    ondelete={() => { deleting = i; deleteKeepData = true; }}
                     onupdate={() => (updating = i)} />
     {:else}
       {#if loading}

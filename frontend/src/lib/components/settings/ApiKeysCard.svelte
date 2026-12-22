@@ -8,7 +8,7 @@
    * plaintext is shown exactly once, and keys can't manage keys.
    */
   import { onMount } from 'svelte';
-  import { api } from '$lib/api/client';
+  import { API_BASE, api } from '$lib/api/client';
   import { addToast } from '$stores/toast';
   import { currentUser, userPermissions } from '$stores/auth';
   import { activeInstance } from '$stores/instances';
@@ -21,8 +21,8 @@
   let loading = $state(true);
   let showAll = $state(false);
   let name = $state('');
-  let scope = $state<'full' | 'read_only'>('full');
-  let expiresDays = $state(0);
+  let scope = $state<'full' | 'read_only'>('read_only');
+  let expiresDays = $state(30);
   let busy = $state(false);
   let created = $state<{ key: string; record: ApiKeyRecord } | null>(null);
   let revokeTarget = $state<ApiKeyRecord | null>(null);
@@ -30,21 +30,22 @@
   const canSeeAll = $derived($userPermissions.includes('USERS_EDIT'));
   const username = $derived(($currentUser?.username as string | undefined) ?? 'Admin');
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:17754';
-  const baseUrl = `${origin}/api/v1`;
+  const baseUrl = `${origin}${API_BASE}`;
   const instanceId = $derived($activeInstance?.id ?? '');
 
-  function curlExample(key: string): string {
-    return `curl -s ${baseUrl}/server/status \\\n  -H "X-API-User: ${username}" \\\n  -H "X-API-Key: ${key}" \\\n  -H "X-Instance: ${instanceId}"`;
-  }
+  const curlExample = $derived(`curl -fsS "${baseUrl}/server/status" \\\n  -H "Authorization: Bearer $OP_TOKEN" \\\n  -H "X-Instance: ${instanceId || '<instance-id>'}"`);
 
+  let loadId = 0;
   async function load() {
+    const mine = ++loadId;
     loading = true;
     try {
-      keys = await api.listApiKeys(showAll && canSeeAll);
+      const list = await api.listApiKeys(showAll && canSeeAll);
+      if (mine === loadId) keys = list;
     } catch (e: any) {
       addToast(`Could not load API keys: ${e.message}`, 'error');
     }
-    loading = false;
+    if (mine === loadId) loading = false;
   }
 
   async function create() {
@@ -80,7 +81,8 @@
   }
 
   function copy(text: string, what = 'Copied') {
-    navigator.clipboard?.writeText(text).then(
+    if (!navigator.clipboard) { addToast('Select and copy manually', 'info'); return; }
+    navigator.clipboard.writeText(text).then(
       () => addToast(what, 'success'),
       () => addToast('Clipboard unavailable — select and copy manually', 'error'),
     );
@@ -116,10 +118,26 @@
       <dt class="text-muted">X-Instance</dt><dd class="text-surface-200 truncate">{instanceId} <span class="text-muted">(optional — picks the server)</span></dd>
     </dl>
     <p class="hint">
-      <code>Authorization: Bearer op_…</code> works too. For WebSockets call
+      <code>Authorization: Bearer op_…</code> works too. For WebSockets, use a full key to call
       <code>POST /auth/download-token</code> with your key and pass the result as <code>?dt=</code>.
     </p>
   </div>
+
+  <details class="well p-4 text-sm">
+    <summary class="cursor-pointer font-medium">Connect an AI agent or script</summary>
+    <div class="mt-3 space-y-3">
+      <p>Set <code>OP_URL</code> to <code class="break-all">{origin}</code> and put the key in the agent’s secret store as <code>OP_TOKEN</code>.</p>
+      <p>Start with a read-only key for status, logs and ID lookup. Previews use POST and require full access. Full keys inherit your permissions on every server you can access.</p>
+      <div class="flex flex-wrap gap-3 text-primary-300">
+        <a class="underline" href="/skills/omnipal/SKILL.md" download="SKILL.md">Download agent skill</a>
+        <a class="underline" href="/skills/omnipal/scripts/omnipal_mcp.py" download="omnipal_mcp.py">Download MCP server</a>
+        <a class="underline" href="/openapi.json" target="_blank" rel="noopener">OpenAPI</a>
+      </div>
+      <p class="hint">Place SKILL.md in an omnipal skill folder. For optional MCP inspection tools, use <code>uv run /path/to/omnipal_mcp.py</code> with the same environment.</p>
+      <pre class="code-pane">{curlExample}</pre>
+      <button type="button" onclick={() => copy(curlExample, 'Example copied')} class="btn btn-neutral btn-sm gap-2"><Copy size={12} /> Copy status check</button>
+    </div>
+  </details>
 
   <!-- Freshly created key (shown once) -->
   {#if created}
@@ -131,9 +149,9 @@
         <code class="code-pane flex-1 select-all">{created.key}</code>
         <button type="button" onclick={() => copy(created!.key, 'API key copied')} class="btn btn-primary btn-sm shrink-0 gap-1.5"><Copy size={12} /> Copy</button>
       </div>
-      <pre class="code-pane">{curlExample(created.key)}</pre>
+      <pre class="code-pane">{curlExample}</pre>
       <div class="flex items-center justify-between">
-        <button type="button" onclick={() => copy(curlExample(created!.key), 'curl example copied')} class="text-primary-400 hover:underline text-xs">copy curl example</button>
+        <button type="button" onclick={() => copy(curlExample, 'curl example copied')} class="text-primary-400 hover:underline text-xs">copy curl example</button>
         <button type="button" onclick={() => (created = null)} class="btn btn-ghost btn-sm">I saved it — hide</button>
       </div>
     </div>
@@ -141,8 +159,8 @@
 
   <!-- Create -->
   <form class="flex flex-wrap items-start gap-3" onsubmit={(e) => { e.preventDefault(); void create(); }}>
-    <Field label="Name" optional class="min-w-40 flex-1">
-      <input bind:value={name} maxlength="64" placeholder="discord-bot, uptime-check" class="input" />
+    <Field label="Name" class="min-w-40 flex-1">
+      <input required bind:value={name} maxlength="64" placeholder="discord-bot, uptime-check" class="input" />
     </Field>
     <Field label="Access">
       <select bind:value={scope} class="input w-44">

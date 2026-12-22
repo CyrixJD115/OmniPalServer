@@ -1,0 +1,4 @@
+interface:
+  display_name: "OmniPal Server"
+  short_description: "Manage Palworld instances and preview PalDefender commands"
+  default_prompt: "Use $omnipal to check server status and preview a PalDefender command."

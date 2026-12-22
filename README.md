@@ -174,9 +174,9 @@ docker:
 
 - `container` defaults to `host` and `proto` defaults to `tcp`. Each list fully replaces the
   previous one: send `[]` or `null` to clear it.
-- PalDefender has no port setting of its own: its `/v1/pdapi/*` routes share the REST API port.
-  A second host port mapped to that same container port (the `17994:17993` line) gives it its own
-  external address.
+- PalDefender uses a separate REST port, normally `17993` inside the container.
+  The panel reaches it internally. The example above publishes it on host port `17994`
+  for external clients. Keep it private when only the panel needs it.
 - An extra port that republishes the REST API's or RCON's container port needs the same
   acknowledgement as exposing them directly.
 - Published ports bypass host firewalls on `0.0.0.0` binds. Use a bind IP or a firewall rule on
@@ -275,8 +275,9 @@ of the INI for most settings — the World Settings page shows this condition.
 
 Palworld ships no native whitelist. OmniPal implements the common kick-on-join pattern: when
 enabled, it polls the game's online list every few seconds and kicks anyone not on the instance's
-whitelist (matched by `userId` — `steam_…`/`gdk_…`/`ps5_…` — or by name). Add the userId once a
-player has joined once; names are matched case-insensitively but can be spoofed. There is an
+whitelist. **Entries with a userId now match only that account.** The name alongside it is
+a display label. Name-only entries still match case-insensitively and can be spoofed. Add a name
+with the player's userId to convert a name-only entry to an account entry. There is an
 unavoidable window between join and kick. For hardened in-server alternatives see PalDefender's
 own whitelist, which you can install as a native mod and configure through Files.
 
@@ -351,7 +352,10 @@ replaced files to `Win64/ue4ss-<old>-backup/`). Pin a different version per inst
 (instances → edit → UE4SS version; a version change force-reinstalls on the next start).
 UE4SS writes its own log to `Pal/Binaries/Win64/UE4SS.log` — the Console page's *UE4SS log* tab
 tails it. PalDefender's own logs are on PalDefender › Logs: the newest `PalDefender/Logs/*.log`,
-or the REST API log (`Logs/RESTAPI/`) on builds that write one.
+or the REST API log (`Logs/RESTAPI/`) on builds that write one. Scroll up to hold the displayed
+lines while output continues. Use **Jump to latest** to resume. The console and file logs
+keep the text you were reading even if it falls out of the live buffer. File logs require
+`FILES_VIEW` on the selected server.
 
 ## Restarts
 
@@ -411,16 +415,74 @@ authenticated, on port 17993 by default, and not published unless you list the p
   messages to one or more players.
 - **MOTD**: the lines a player is sent when they join, with the mod's `{Placeholder}` values
   picked from a list and a live preview.
-- **Commands**: its 78 admin commands over the game's RCON (the wiki's list, with the syntax and
-  each argument's meaning); RCON has no player character, so targets and coordinates are passed
-  explicitly. One click turns `RCONEnabled` on if needed. PalDefender has no `/save`,
-  `/shutdown` or `/info` — the panel's own server controls cover those.
+- **Commands** includes the [PalDefender command reference](https://ultimeit.github.io/PalDefender/Commands/),
+  a searchable builder, pasted lines, previews and session history. Chat-only commands are marked.
+  Select a player from either roster or enter their platform ID. Try `/give steam_1 Gold Coin 10`,
+  `/giveitems steam_1 "Gold Coin":50 Sword:1`, `/tp steam_1 gdk_2`, or `/tp steam_1 Hill of Beginnings`
+  with your own IDs. In bundles, quote names with spaces to keep them together as one item.
+  A travel point uses approximate map X and Y, leaving ground height to the mod.
+  **Level** calculates the difference between current total XP and the target threshold, then previews a
+  positive `/give_exp` grant. Enter total XP manually or use **Read player XP** when
+  [player progression](https://ultimeit.github.io/PalDefender/RESTAPI/Endpoints/progression/)
+  is available. The panel checks the returned ID, level and XP range. Custom XP rules and server
+  caps can change the result. Enabling RCON requires a restart. Run `/getrconcmds` to check an
+  installed build before relying on version-specific commands.
 - **Settings**: its `Config.json` (anti-cheat enforcement, logging, announcements, admin
   whitelist, gameplay limits, anti-cheat switches, Discord webhooks) edited by key with every
   value kept in its type. The mod writes this file back itself; reload or restart after saving.
 - **Logs**: its main log and, on builds that write one, the REST API log.
 - **Pals**: templates, summons and import rules, plus "give a template to a player" and
   "summon at coordinates".
+
+### Command data
+
+The panel bundles an offline English index generated from [PalStudio](https://github.com/oMaN-Rod/PalStudio)
+(GPL-3.0, see its license for project terms). The index includes game IDs and names, cumulative
+player XP and map coordinates derived with PalStudio's coordinate conversion. Palworld assets and
+game data belong to their respective owners. No save files or network lookups are required.
+Refresh the snapshot from a local PalStudio checkout with
+`python3 scripts/import_palstudio.py /path/to/PalStudio/data/json` and rebuild the panel.
+Edit [commands.json](backend/omnipal-api/src/api/pd_commands/commands.json) to update forms and
+choices. The API, command builder, CLI and MCP tools share this catalog.
+
+### Agents, CLI and MCP
+
+Start at **Settings → Security → API keys**. New keys in the panel default to read-only access
+for 30 days. Use a separate account with the minimum needed instance permissions. Set `OP_URL`
+to the panel origin and provide `OP_TOKEN` from a secret store. Use HTTPS outside localhost.
+A read-only key works for GET requests. Previews use POST and need a full key or a login JWT.
+
+The [agent skill](frontend/static/skills/omnipal/SKILL.md) is available through
+`.agents/skills/omnipal` in this checkout and at `/skills/omnipal/SKILL.md` on the panel.
+For another client, put the downloaded file in its `omnipal` skill folder. API discovery works
+without a login at `/api-docs`, `/openapi.json` and `/api/v1?q=paldefender`. Use
+`GET /auth/me` for the current key scope and `GET /instances` for IDs and permissions. Supply
+`X-Instance` explicitly. For example, set an instance ID in `OP_INSTANCE` to try these previews on a default installation.
+
+```sh
+opctl -i "$OP_INSTANCE" pd lookup pal Chillet
+opctl -i "$OP_INSTANCE" pd preview '/give steam_1 Gold Coin 10'
+opctl -i "$OP_INSTANCE" pd preview '{"name":"level","args":{"player":"steam_1","level":3,"current_xp":65}}'
+
+curl -fsS "$OP_URL/api/v1/paldefender/command/preview" \
+  -H "Authorization: Bearer $OP_TOKEN" -H "X-Instance: $OP_INSTANCE" \
+  -H "Content-Type: application/json" \
+  --data '{"name":"tp","args":{"player":"steam_1","location":"FTPoint23"}}'
+```
+
+Preview requires `MODS_VIEW` and an installed mod. It works offline. Check the returned
+`command`, `notes`, `known` and `destructive` fields. To execute, send the reviewed line in
+`{"command":"<line>"}` to `POST /paldefender/command` or use `opctl -i "$OP_INSTANCE" pd send '<line>'`.
+This requires `MODS_MANAGE` and working RCON. **Destructive commands now require `"confirm":true`
+or the CLI flag `--confirm`.** Check `ok`, `result` and `output`. An empty reply or timeout leaves
+the effect uncertain. Verify in game before repeating a grant.
+
+For optional local MCP tools, configure the client to launch `uv` with arguments
+`["run", "/absolute/path/to/omnipal_mcp.py"]` and pass the same environment. Download
+[the script](frontend/static/skills/omnipal/scripts/omnipal_mcp.py) at
+`/skills/omnipal/scripts/omnipal_mcp.py`. It uses stdio and exposes `instances`, `status`,
+`players`, `console_tail`, `commands`, `lookup` and `preview`. All changes go through the
+panel API. Set `OP_API_PREFIX` for the CLI and MCP if the deployment uses a custom prefix.
 
 ## API
 

@@ -4,6 +4,7 @@ type MessageHandler = (data: Record<string, unknown>) => void;
 interface Connection {
   path: string;
   ws?: WebSocket;
+  opening?: boolean;
   handlers: Set<MessageHandler>;
   reconnectTimer?: ReturnType<typeof setTimeout>;
   watchdog?: ReturnType<typeof setInterval>;
@@ -28,7 +29,7 @@ class WebSocketManager {
       this.connections.set(key, entry);
     }
     entry.handlers.add(onMessage);
-    if (!entry.ws && !entry.reconnectTimer) this.open(key, entry);
+    if (!entry.ws && !entry.opening && !entry.reconnectTimer) this.open(key, entry);
     const subscription = entry;
     return () => {
       subscription.handlers.delete(onMessage);
@@ -40,9 +41,13 @@ class WebSocketManager {
     if (entry.closed || this.connections.get(key) !== entry) return;
     // A fresh short-lived download token per attempt: a reconnect hours
     // later works, and the long-lived login bearer never touches a URL.
+    entry.opening = true;
     void getDownloadToken()
       .catch(() => '')
-      .then(token => this.openWithToken(key, entry, token));
+      .then(token => {
+        entry.opening = false;
+        this.openWithToken(key, entry, token);
+      });
   }
 
   private openWithToken(key: string, entry: Connection, token: string) {
@@ -57,7 +62,7 @@ class WebSocketManager {
       entry.reconnectTimer = setTimeout(() => {
         entry.reconnectTimer = undefined;
         this.open(key, entry);
-      }, 1000 + Math.random() * 500);
+      }, Math.min(30000, 1000 * 2 ** Math.min(entry.attempts++, 5)) + Math.random() * 500);
       return;
     }
     if (entry.sequence !== undefined && entry.streamId) {
@@ -104,6 +109,7 @@ class WebSocketManager {
 
   private close(key: string, entry: Connection) {
     entry.closed = true;
+    entry.handlers.clear();
     if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer);
     if (entry.watchdog) clearInterval(entry.watchdog);
     entry.ws?.close();

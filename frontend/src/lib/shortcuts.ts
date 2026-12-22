@@ -1,6 +1,3 @@
-let active = true;
-let listeners: Array<() => void> = [];
-
 interface Shortcut {
   key: string;
   ctrl?: boolean;
@@ -20,7 +17,9 @@ export function registerShortcut(s: Shortcut): () => void {
 }
 
 function handleKey(e: KeyboardEvent) {
-  if (!active) return;
+  if (e.defaultPrevented || e.isComposing || e.repeat || e.altKey || e.metaKey) return;
+  if (e.key !== 'Escape' && document.querySelector('[aria-modal="true"]')) return;
+  if (e.target instanceof HTMLSelectElement || (e.target instanceof HTMLElement && e.target.isContentEditable)) return;
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
     if (e.key === 'Escape') {
       (e.target as HTMLElement).blur();
@@ -32,7 +31,7 @@ function handleKey(e: KeyboardEvent) {
     if (
       e.key.toLowerCase() === s.key.toLowerCase() &&
       !!e.ctrlKey === !!s.ctrl &&
-      !!e.shiftKey === !!s.shift
+      (s.key === '?' || e.shiftKey === !!s.shift)
     ) {
       e.preventDefault();
       s.handler();

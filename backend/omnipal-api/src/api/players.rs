@@ -82,7 +82,7 @@ pub(super) async fn known(svc: &Arc<Instance>) -> Result<Value> {
                 "account_name": r.account_name, "level": r.level, "last_ip": r.last_ip,
                 "first_seen": r.first_seen, "last_seen": r.last_seen,
                 "sessions": r.sessions, "playtime_secs": r.playtime_secs, "online_since": r.online_since,
-                "whitelisted": r.user_id.as_deref().is_some_and(|u| whitelist.allowed(u, &r.name)),
+                "whitelisted": whitelist.allowed(r.user_id.as_deref().unwrap_or_default(), &r.name),
                 "banned": r.user_id.as_deref().is_some_and(|u| bans.is_banned(u)),
             })
         })
@@ -169,19 +169,17 @@ pub(super) async fn action(
     let reason = clean_reason(optional_string(b, "reason", ""))?;
     // Resolve the target to a userId: explicit `userid`, a history record
     // (by userId or name), or the raw target when it already looks like one.
-    let record = svc.players.find(&target).or_else(|| {
-        svc.players
-            .list()
-            .into_iter()
-            .find(|r| r.name.eq_ignore_ascii_case(&target))
-    });
-    let userid = b["userid"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+    let explicit = clean_identity(b["userid"].as_str())?;
+    let record = svc
+        .players
+        .resolve_target(&target, explicit.as_deref())
+        .map_err(|e| ApiError::conflict(e.to_string()))?;
+    let userid = explicit
         .or_else(|| record.as_ref().and_then(|r| r.user_id.clone()))
-        .or_else(|| (!target.is_empty() && target.contains('_')).then(|| target.clone()));
+        .or_else(|| {
+            (record.is_none() && target.contains('_') && !target.contains(':'))
+                .then(|| target.clone())
+        });
     let name = record.as_ref().map(|r| r.name.clone());
     let running = svc.server.snapshot().status == Status::Running;
     let message = match action {
@@ -213,7 +211,11 @@ pub(super) async fn action(
             return super::whitelist::add(s, svc, u, &body).await;
         }
         "whitelist_remove" => {
-            let body = json!({"userid": userid, "name": name});
+            let list = whitelist::Whitelist::load(&svc.paths.whitelist_path);
+            // An entry can still identify a player by name only.
+            let bound =
+                userid.filter(|id| list.entries.iter().any(|e| e.userid.as_ref() == Some(id)));
+            let body = json!({"userid": bound, "name": name});
             return super::whitelist::remove(s, svc, u, &body).await;
         }
         "forget" => {

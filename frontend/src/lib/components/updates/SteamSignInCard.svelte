@@ -23,7 +23,7 @@
   let username = $state('');
   let password = $state('');
   let busy = $state(false);
-  let pane = $state<HTMLElement | null>(null);
+  import LogPane from '$components/ui/LogPane.svelte';
 
   const live = $derived(info?.live ?? null);
   const running = $derived(!!live?.running);
@@ -42,11 +42,6 @@
     if (running && !document.hidden) void refresh();
   }, 1500);
   onDestroy(() => clearInterval(timer));
-
-  $effect(() => {
-    live?.lines.length;
-    if (pane) pane.scrollTop = pane.scrollHeight;
-  });
 
   async function begin() {
     if (!method) return;
@@ -124,7 +119,7 @@
         <p class="hint">Talking to Steam…</p>
       {/if}
       {#if live.lines.length}
-        <pre bind:this={pane} class="bg-surface-900/60 max-h-40 overflow-auto rounded p-2 font-mono text-[11px] whitespace-pre-wrap">{live.lines.join('\n')}</pre>
+        <LogPane content={live.lines.join('\n')} label="Steam output" maxHeight="max-h-40" />
       {/if}
       {#if canEdit}
         <div class="flex justify-end">

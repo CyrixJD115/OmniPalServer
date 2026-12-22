@@ -325,8 +325,8 @@ export type RestoreTarget =
 export interface Player {
   name: string;
   account_name?: string | null;
-  playerId?: string | null;
-  userId: string;
+  player_id?: string | null;
+  user_id: string;
   ip?: string | null;
   ping?: number | null;
   level?: number | null;

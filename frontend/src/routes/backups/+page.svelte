@@ -4,7 +4,7 @@
   import { addToast } from '$stores/toast';
   import { formatBytes } from '$lib/utils';
   import { activeInstance, activeInstanceId, activePermissions } from '$stores/instances';
-  import { backupEvents, backupRunning, backupSettings, connectBackupWs, disconnectBackupWs } from '$stores/backup';
+  import { backupEvents, latestBackupEvent, backupRunning, backupSettings, connectBackupWs, disconnectBackupWs } from '$stores/backup';
   import CommandEditor from '$lib/components/backups/CommandEditor.svelte';
   import BackupTable from '$lib/components/backups/BackupTable.svelte';
   import CreateBackupCard from '$lib/components/backups/CreateBackupCard.svelte';
@@ -56,9 +56,13 @@
   $effect(() => {
     $activeInstanceId;
     const mine = ++epoch;
+    backupEvents.set([]);
+    latestBackupEvent.set(null);
+    backupSettings.set(null);
+    backupRunning.set(false);
     void loadAll(mine);
   });
-  onDestroy(() => disconnectBackupWs());
+  onDestroy(() => { epoch++; disconnectBackupWs(); });
 
   async function loadAll(mine: number) {
     loading = true;

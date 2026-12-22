@@ -29,6 +29,7 @@ pub(super) async fn update(
     u: &User,
     b: &Value,
 ) -> Result<Value> {
+    let _lock = s.edits.lock().await;
     let mut list = load(svc);
     if let Some(enabled) = b["enabled"].as_bool() {
         list.enabled = enabled;
@@ -49,6 +50,7 @@ pub(super) async fn update(
     list.save(&svc.paths.whitelist_path)
         .await
         .map_err(|e| anyhow::anyhow!("serialize: {e}"))?;
+    drop(_lock);
     s.audit(
         u,
         "whitelist.update",
@@ -71,6 +73,7 @@ pub(super) async fn add(s: &AppState, svc: &Arc<Instance>, u: &User, b: &Value) 
     if userid.is_none() && name.is_none() {
         return Err(ApiError::bad("'userid' or 'name' is required"));
     }
+    let _lock = s.edits.lock().await;
     let mut list = load(svc);
     if !list.add(userid.clone(), name.clone(), &u.username) {
         return Err(ApiError::conflict("That player is already whitelisted"));
@@ -78,6 +81,7 @@ pub(super) async fn add(s: &AppState, svc: &Arc<Instance>, u: &User, b: &Value) 
     list.save(&svc.paths.whitelist_path)
         .await
         .map_err(|e| anyhow::anyhow!("serialize: {e}"))?;
+    drop(_lock);
     let who = userid.clone().or(name.clone()).unwrap_or_default();
     s.audit(u, "whitelist.add", &who, "player").await.ok();
     Ok(success(format!("Added {who} to the whitelist")))
@@ -92,6 +96,7 @@ pub(super) async fn remove(
 ) -> Result<Value> {
     let userid = clean_identity(b["userid"].as_str())?;
     let name = clean_name(b["name"].as_str())?;
+    let _lock = s.edits.lock().await;
     let mut list = load(svc);
     if list.remove(userid.as_deref(), name.as_deref()) == 0 {
         return Err(ApiError::missing("No matching whitelist entry"));
@@ -99,6 +104,7 @@ pub(super) async fn remove(
     list.save(&svc.paths.whitelist_path)
         .await
         .map_err(|e| anyhow::anyhow!("serialize: {e}"))?;
+    drop(_lock);
     let who = userid.or(name).unwrap_or_default();
     s.audit(u, "whitelist.remove", &who, "player").await.ok();
     Ok(success(format!("Removed {who} from the whitelist")))

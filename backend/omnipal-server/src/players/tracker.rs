@@ -185,6 +185,32 @@ impl Players {
             .cloned()
     }
 
+    /// Panel rows supply stable record keys, while scripts can supply a
+    /// raw platform ID or an unambiguous display name.
+    pub fn resolve_target(
+        &self,
+        target: &str,
+        explicit_id: Option<&str>,
+    ) -> anyhow::Result<Option<PlayerRecord>> {
+        if let Some(id) = explicit_id {
+            return Ok(self.find(&key_of(id, "")));
+        }
+        if let Some(record) = self.find(target).or_else(|| self.find(&key_of(target, ""))) {
+            return Ok(Some(record));
+        }
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut matches = state
+            .records
+            .values()
+            .filter(|r| r.name.eq_ignore_ascii_case(target));
+        let record = matches.next();
+        anyhow::ensure!(
+            matches.next().is_none(),
+            "Several players share this name. Supply a userId."
+        );
+        Ok(record.cloned())
+    }
+
     /// Make the online set exactly `players`. Returns (joined, left) names
     /// for the console feed.
     pub fn reconcile(
@@ -297,6 +323,24 @@ mod tests {
             state: Arc::new(Mutex::new(State::default())),
             path: std::env::temp_dir().join(format!("players-{}.json", uuid::Uuid::new_v4())),
         }
+    }
+
+    #[test]
+    fn player_actions_prefer_ids_and_reject_ambiguous_names() {
+        let p = players();
+        p.reconcile(&[player("Pal", "steam_1"), player("PAL", "gdk_2")], 1000);
+        assert!(p.resolve_target("pal", None).is_err());
+        for (target, id) in [("id:gdk_2", None), ("gdk_2", None), ("Pal", Some("gdk_2"))] {
+            assert_eq!(
+                p.resolve_target(target, id)
+                    .unwrap()
+                    .unwrap()
+                    .user_id
+                    .as_deref(),
+                Some("gdk_2")
+            );
+        }
+        assert!(p.resolve_target("Pal", Some("steam_3")).unwrap().is_none());
     }
 
     #[test]

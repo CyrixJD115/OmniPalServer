@@ -186,11 +186,7 @@ export function createConsoleFeed(max: number): ConsoleFeed {
     scheduled = false;
     if (pending.length === 0) return;
     const batch = pending.splice(0);
-    store.update(lines => {
-      lines.push(...batch);
-      if (lines.length > max) lines.splice(0, lines.length - max);
-      return lines;
-    });
+    store.update(lines => lines.concat(batch).slice(-max));
   }
 
   function push(text: string, level?: ConsoleLine['level'], extra?: Partial<ConsoleLine>) {
@@ -201,6 +197,8 @@ export function createConsoleFeed(max: number): ConsoleFeed {
       timestamp: Date.now() / 1000,
       ...extra,
     });
+    // A hidden tab may not get an animation frame for hours.
+    if (pending.length >= max * 2) pending.splice(0, max);
     if (!scheduled) {
       scheduled = true;
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(flush);

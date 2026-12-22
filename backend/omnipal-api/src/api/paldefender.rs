@@ -34,6 +34,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc};
 
 use super::helpers::{data_response, optional_string, success, value_string};
+use super::pd_commands;
 use super::rest::rest_unavailable;
 use super::state::AppState;
 use crate::auth::User;
@@ -189,6 +190,17 @@ pub(super) async fn proxy(
     let Some((permission, required)) = route_gate(route) else {
         return Err(ApiError::missing("Unknown PalDefender route"));
     };
+    let expected = if required.ends_with(".Read") {
+        Method::GET
+    } else {
+        Method::POST
+    };
+    if *m != expected {
+        return Err(ApiError::new(
+            StatusCode::METHOD_NOT_ALLOWED,
+            format!("Use {expected} for {route}"),
+        ));
+    }
     s.require_for(u, permission, svc).await?;
     let status = svc.server.snapshot().status;
     if status != Status::Running {
@@ -704,14 +716,9 @@ fn rcon_facts(svc: &Instance) -> (bool, u16, bool) {
     let doc = WorldSettings::parse(
         &std::fs::read_to_string(svc.paths.palworld_settings_path()).unwrap_or_default(),
     );
-    let enabled = doc
-        .get("RCONEnabled")
-        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-    let port = doc
-        .get("RCONPort")
-        .and_then(|p| p.parse::<u16>().ok())
-        .unwrap_or(25575);
-    let password = doc.get("AdminPassword").is_some_and(|p| !p.is_empty());
+    let enabled = doc.rcon_enabled();
+    let port = doc.rcon_port();
+    let password = !doc.admin_password().is_empty();
     (enabled, port, password)
 }
 
@@ -719,27 +726,34 @@ fn rcon_facts(svc: &Instance) -> (bool, u16, bool) {
 pub(super) async fn commands(svc: &Arc<Instance>) -> Result<Value> {
     let pd = require_installed(svc)?;
     let (enabled, port, password) = rcon_facts(svc);
-    Ok(json!({
-        "rcon": {
-            "enabled": enabled,
-            "port": port,
-            // Never the password itself.
-            "password_set": password,
-            // The mod decodes base64 commands when this is on.
-            "base64": pd.status()["rcon_base64"],
-        },
-        "running": svc.server.snapshot().status == Status::Running,
-    }))
+    let mut catalog = pd_commands::catalog();
+    catalog["rcon"] = json!({
+        "enabled": enabled, "port": port, "password_set": password,
+        "base64": pd.status()["rcon_base64"],
+    });
+    catalog["running"] = json!(svc.server.snapshot().status == Status::Running);
+    Ok(catalog)
 }
 
 /// `POST /paldefender/rcon/enable`: switch the game's RCON on. The mod's
 /// commands travel over it; the setting only applies at the next start.
 pub(super) async fn rcon_enable(s: &AppState, svc: &Arc<Instance>, u: &User) -> Result<Value> {
-    require_installed(svc)?;
+    let pd = require_installed(svc)?;
     let _lock = s.edits.lock().await;
-    let mut doc = WorldSettings::parse(
-        &std::fs::read_to_string(svc.paths.palworld_settings_path()).unwrap_or_default(),
-    );
+    let text = tokio::fs::read_to_string(svc.paths.palworld_settings_path())
+        .await
+        .map_err(|_| {
+            ApiError::conflict(
+                "Could not read PalWorldSettings.ini. Check the server files before enabling RCON.",
+            )
+        })?;
+    let mut doc = WorldSettings::parse(&text);
+    let rest = pd.read_rest_config();
+    if (rest.enabled && rest.port == doc.rcon_port()) || doc.rest_api_port() == doc.rcon_port() {
+        return Err(ApiError::conflict(
+            "RCON needs a different port from both REST APIs",
+        ));
+    }
     doc.set_bool("RCONEnabled", true)
         .map_err(|e| ApiError::bad(e.to_string()))?;
     atomic_write_shared(
@@ -766,17 +780,23 @@ pub(super) async fn command(
     b: &Value,
 ) -> Result<Value> {
     let pd = require_installed(svc)?;
-    let command = value_string(b, "command")?.trim().to_owned();
-    if command.is_empty() || command.len() > 1000 || command.contains(['\n', '\r', '\0']) {
-        return Err(ApiError::bad(
-            "'command' must be one line of at most 1000 characters",
+    let plan = pd_commands::preview(b)?;
+    if plan["destructive"] == true && b["confirm"] != true {
+        return Err(ApiError::conflict(
+            "This removes data. Review the preview, then supply confirm=true to execute it.",
         ));
     }
-    let (enabled, port, _) = rcon_facts(svc);
+    let command = plan["command"].as_str().expect("validated command");
+    let (enabled, port, password) = rcon_facts(svc);
     if !enabled {
         return Err(ApiError::conflict(
             "RCON is switched off for this server, so PalDefender's commands cannot be sent. \
              Enable it first (PalDefender → Commands → Enable RCON), then restart the server.",
+        ));
+    }
+    if !password {
+        return Err(ApiError::conflict(
+            "RCON requires a nonempty AdminPassword in World Settings",
         ));
     }
     let status = svc.server.snapshot().status;
@@ -784,19 +804,41 @@ pub(super) async fn command(
         return Err(rest_unavailable(status));
     }
     let base64 = pd.status()["rcon_base64"] == true;
-    let output = svc
-        .rest
-        .rcon(port, &command, base64)
-        .await
-        .map_err(|e| explain(e, port))?;
-    s.audit(u, "paldefender.command", &command, "mods")
-        .await
-        .ok();
+    let output = svc.rest.rcon(port, command, base64).await.map_err(|e| {
+        use omnipal_server::palworld::rest::PdFailure;
+        match e {
+            PdFailure::Refused => ApiError::conflict(format!("RCON is not listening on port {port}. Check RCONPort and restart after enabling RCON.")),
+            PdFailure::NoAnswer => ApiError::new(StatusCode::GATEWAY_TIMEOUT,
+                "RCON did not return a complete reply. Check the game before repeating this command."),
+            _ => explain(e, port),
+        }
+    })?;
+    // Audit the verb and instance, never private messages or raw credentials.
+    s.audit_instance(
+        u,
+        "paldefender.command",
+        plan["name"].as_str().unwrap_or_default(),
+        "mods",
+        &svc.record().id,
+    )
+    .await
+    .ok();
+    let parsed = serde_json::from_str::<Value>(&output).ok();
+    let refused = parsed.as_ref().is_some_and(|v| {
+        v["success"] == false || v["ok"] == false || !v["Error"].is_null() || v["Success"] == false
+    }) || [
+        "error:",
+        "unknown command",
+        "invalid command",
+        "invalid argument",
+        "command not found",
+    ]
+    .iter()
+    .any(|prefix| output.to_ascii_lowercase().starts_with(prefix));
     Ok(json!({
-        "command": command,
-        // RCON reports a refused command in the body rather than by status.
-        "output": output,
-        "success": true,
+        "command": command, "output": output, "data": parsed,
+        "success": !refused, "ok": !refused,
+        "result": if refused { "rejected" } else if output.is_empty() { "empty" } else { "reply" },
     }))
 }
 
@@ -817,7 +859,7 @@ pub(super) async fn dispatch(
     u: &User,
     m: &Method,
     p: &[&str],
-    _q: &HashMap<String, String>,
+    q: &HashMap<String, String>,
     b: &Value,
 ) -> Result<Value> {
     let read = *m == Method::GET;
@@ -879,6 +921,16 @@ pub(super) async fn dispatch(
         ["paldefender", "commands"] if read => {
             s.require_for(u, "MODS_VIEW", svc).await?;
             commands(svc).await?
+        }
+        ["paldefender", "catalog"] if read => {
+            s.require_for(u, "MODS_VIEW", svc).await?;
+            require_installed(svc)?;
+            pd_commands::search(q)?
+        }
+        ["paldefender", "command", "preview"] if create => {
+            s.require_for(u, "MODS_VIEW", svc).await?;
+            require_installed(svc)?;
+            pd_commands::preview(b)?
         }
         ["paldefender", "command"] if create => {
             s.require_for(u, "MODS_MANAGE", svc).await?;

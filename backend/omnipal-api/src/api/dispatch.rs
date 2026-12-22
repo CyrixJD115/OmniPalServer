@@ -26,7 +26,7 @@ use super::state::AppState;
 /// holding a renamed/deleted instance used to lose its whole session to this
 /// check (the identity call the login screen validates with returned 404 and
 /// the client wiped its token, forever).
-fn instance_scoped(segments: &[&str]) -> bool {
+pub(super) fn instance_scoped(segments: &[&str]) -> bool {
     match segments.first().copied() {
         Some("settings") => segments.get(1) == Some(&"server"),
         Some(first) => matches!(

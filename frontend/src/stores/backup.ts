@@ -1,6 +1,6 @@
 import { writable, derived } from 'svelte/store';
 import type { BackupEvent, BackupSettings } from '$types/index';
-import { getInstance } from '$lib/api/client';
+import { API_BASE, getInstance } from '$lib/api/client';
 import { wsManager } from '$lib/websocket';
 
 export const backupEvents = writable<BackupEvent[]>([]);
@@ -13,7 +13,7 @@ function getBackupWsUrl(): string {
   // instance scope must be explicit here or the stream follows another
   // instance after a switch.
   const instance = getInstance() || '';
-  return `/api/v1/backups/ws?instance=${encodeURIComponent(instance)}`;
+  return `${API_BASE}/backups/ws?instance=${encodeURIComponent(instance)}`;
 }
 
 let disconnectWs: (() => void) | null = null;

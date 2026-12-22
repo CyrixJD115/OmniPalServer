@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { trackDraft } from '$lib/drafts';
+  trackDraft(() => dirty);
   /**
    * PalDefender's REST API: switch it on, pick its port, manage the bearer
    * tokens, and reach any route by hand. The mod reads this configuration
@@ -20,6 +22,9 @@
 
   const canManage = $derived($activePermissions.includes('MODS_MANAGE'));
 
+  import { getContext } from 'svelte';
+  import { OVERVIEW_KEY, type OverviewStore } from '$lib/paldefender/context';
+  const overview = getContext<OverviewStore>(OVERVIEW_KEY);
   let rest = $state<PdRestStatus | null>(null);
   let enabled = $state(false);
   let port = $state(17993);
@@ -35,11 +40,17 @@
   let rawBody = $state('{}');
   let rawOut = $state<{ ok: boolean; text: string } | null>(null);
 
-  async function load() {
+  async function load(reset = false) {
     try {
-      rest = await pd.rest();
-      enabled = rest.enabled;
-      port = rest.port;
+      const next = await pd.rest();
+      if (reset || !dirty) {
+        enabled = next.enabled;
+        port = next.port;
+      }
+      rest = next;
+      overview.update(o => o && ({ ...o, rest: {
+        exists: next.exists, enabled: next.enabled, port: next.port, tokens: next.tokens.length,
+      }}));
     } catch (e: any) {
       addToast(e.message, 'error');
     }
@@ -61,7 +72,7 @@
     try {
       const r = await pd.saveRest({ enabled, port });
       addToast(r.message, 'success', 7000);
-      await load();
+      await load(true);
     } catch (e: any) { addToast(`Save failed: ${e.message}`, 'error'); }
     busy = false;
   }
@@ -85,10 +96,13 @@
 
   async function remove(name: string) {
     deleting = null;
+    busy = true;
     try {
       addToast((await pd.deleteToken(name)).message, 'success', 7000);
+      if (secret?.name === name) secret = null;
       await load();
     } catch (e: any) { addToast(`Delete failed: ${e.message}`, 'error'); }
+    finally { busy = false; }
   }
 
   async function sendRaw() {
@@ -134,7 +148,7 @@
         <Callout tone="warning">Restart the server after saving: the mod reads <code>RESTConfig.json</code> when it boots.</Callout>
       {/if}
       {#if canManage}
-        <button type="button" onclick={save} disabled={busy || !dirty} class="btn btn-primary gap-2"><Save size={13} /> Save</button>
+        <button type="button" onclick={save} disabled={busy || !dirty || !Number.isInteger(port) || port < 1 || port > 65535} class="btn btn-primary gap-2"><Save size={13} /> Save</button>
       {:else}
         <p class="hint">Read-only: you need <code>MODS_MANAGE</code> to change the REST API.</p>
       {/if}
@@ -215,7 +229,7 @@
   </div>
 
   <div class="space-y-4">
-    <RestTestCard />
+    {#if rest}{#key rest}<RestTestCard />{/key}{/if}
     <div class="card text-sm leading-relaxed">
       <h2 class="card-header">Good to know</h2>
       <ul class="text-surface-200 list-disc space-y-1.5 pl-5">

@@ -4,9 +4,8 @@
  * backend answers 404 "not installed" when the mod is absent, so callers
  * only need to handle that one case.
  */
-import { errorDetail, rawHeaders } from '$lib/api/client';
+import { API_BASE as BASE, errorDetail, rawHeaders } from '$lib/api/client';
 
-const BASE = '/api/v1';
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
@@ -62,6 +61,38 @@ export interface PdTestReport {
   message: string;
   version: unknown;
 }
+
+export interface PdCommand {
+  name: string;
+  category: string;
+  summary: string;
+  syntax: string;
+  forms: string[][];
+  rcon: boolean;
+  destructive?: boolean;
+  helper?: boolean;
+}
+
+export interface PdCatalog {
+  rcon: PdRcon;
+  running: boolean;
+  commands: PdCommand[];
+  player_xp: number[];
+  choices: Record<string, string[]>;
+}
+
+export type CommandRequest = { command: string } | { name: string; args: Record<string, unknown> };
+export interface CommandPreview {
+  name: string;
+  command: string;
+  args?: Record<string, string | { item: string; amount?: string }[]>;
+  variant?: number;
+  known: boolean;
+  destructive: boolean;
+  notes: string[];
+}
+
+export interface Suggestion { id: string; name: string; x?: number; y?: number }
 
 export interface PdRcon {
   enabled: boolean;
@@ -137,9 +168,12 @@ export const pd = {
   deletePal: (kind: PalsKind, name: string) =>
     request<{ message: string }>(`/paldefender/pals/${kind}/${encodeURIComponent(name)}`, { method: 'DELETE' }),
 
-  commands: () => request<{ rcon: PdRcon; running: boolean }>('/paldefender/commands'),
-  runCommand: (command: string) =>
-    request<{ command: string; output: string }>('/paldefender/command', json('POST', { command })),
+  commands: () => request<PdCatalog>('/paldefender/commands'),
+  search: (kind: string, q: string) =>
+    request<{ results: Suggestion[] }>(`/paldefender/catalog?${new URLSearchParams({ kind, q, limit: '16' })}`),
+  preview: (body: CommandRequest) => request<CommandPreview>('/paldefender/command/preview', json('POST', body)),
+  runCommand: (body: CommandRequest, confirm = false) =>
+    request<{ command: string; output: string; data: unknown; success: boolean }>('/paldefender/command', json('POST', { ...body, confirm })),
   enableRcon: () => request<{ message: string }>('/paldefender/rcon/enable', json('POST')),
 
   /** The proxy: relays to the mod's `/v1/pdapi/<route>`. Route names are

@@ -2,7 +2,7 @@
   import { page } from '$app/stores';
   import { serverStatus } from '$stores/index';
   import { currentUser, userPermissions } from '$stores/auth';
-  import { instances, activeInstanceId, activeInstance, switchInstance } from '$stores/instances';
+  import { instances, activePermissions, activeInstanceId, activeInstance, switchInstance } from '$stores/instances';
   import {
     LayoutDashboard, Terminal, FileCode, HardDrive, Package, Globe,
     UserCog, FileText, BarChart3, Settings, ChevronLeft, LogOut,
@@ -42,8 +42,8 @@
         { href: '/restarts', icon: CalendarClock, label: 'Restart Schedule', perm: 'SERVER_VIEW' },
         { href: '/updates', icon: Download, label: 'Game Updates', perm: 'SERVER_VIEW' },
         { href: '/players', icon: Users, label: 'Players', perm: 'PLAYERS_VIEW' },
-        { href: '/saves', icon: Globe, label: 'Saves', perm: '' },
-        { href: '/performance', icon: BarChart3, label: 'Performance', perm: '' },
+        { href: '/saves', icon: Globe, label: 'Saves', perm: 'SERVER_VIEW' },
+        { href: '/performance', icon: BarChart3, label: 'Performance', perm: 'SERVER_VIEW' },
       ],
     },
     {
@@ -57,8 +57,8 @@
     {
       label: 'Panel',
       items: [
-        { href: '/users', icon: UserCog, label: 'Users & Roles', perm: 'USERS_VIEW' },
-        { href: '/audit', icon: ClipboardList, label: 'Audit', perm: 'AUDIT_VIEW' },
+        { href: '/users', icon: UserCog, label: 'Users & Roles', perm: 'USERS_VIEW', global: true },
+        { href: '/audit', icon: ClipboardList, label: 'Audit', perm: 'AUDIT_VIEW', global: true },
         // Every instance's updates and the Steam sign-in: a global grant only.
         { href: '/settings/updates', icon: Download, label: 'All Game Updates', perm: 'SETTINGS_EDIT', global: true },
         // No gate: appearance and API keys are everyone's own, and what the
@@ -79,13 +79,11 @@
     return () => cancelAnimationFrame(id);
   });
 
-  /** A page is offered when the account may use it somewhere: through its
-   *  global role, or on any instance it owns or is shared on. Which
-   *  instance's data it then shows is decided per page. */
+  /** A grant on another instance does not make the current page available. */
   function canAccess(perm: string, global = false): boolean {
     if (!perm) return true;
     if (global) return $userPermissions.includes(perm);
-    return $userPermissions.includes(perm) || $instances.some((i) => i.permissions?.includes(perm));
+    return !!$activeInstance && $activePermissions.includes(perm);
   }
 
   /** The anti-cheat's pages exist only for an instance that has the mod. */
@@ -153,7 +151,7 @@
         <select
           class="input w-full cursor-pointer appearance-none pr-8 text-xs"
           value={$activeInstanceId}
-          onchange={(e) => switchInstance((e.currentTarget as HTMLSelectElement).value)}
+          onchange={(e) => { if (!switchInstance(e.currentTarget.value)) e.currentTarget.value = $activeInstanceId; }}
           aria-label="Active instance">
           {#each $instances as i (i.id)}
             <option value={i.id}>{i.name}</option>
